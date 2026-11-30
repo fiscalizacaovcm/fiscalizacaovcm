@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.18';
+const VERSAO_SERVIDOR = '1.19';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -549,14 +549,22 @@ function obraFiscalizada(o, regs) {
 /* ============================ registros ============================ */
 function registrar(p, req) {
   const r = req.registro || {};
-  if (!r.id || !r.obra || !r.tipo) return { ok: false, erro: 'registro incompleto' };
-  if (TIPOS_EXEC.indexOf(r.tipo) < 0 && TIPOS_FISC.indexOf(r.tipo) < 0) return { ok: false, erro: 'tipo inválido' };
-  if (TIPOS_FISC.indexOf(r.tipo) >= 0 && p.papel === 'empreiteira') return { ok: false, erro: 'só a fiscalização pode aprovar ou reprovar postes' };
+  // codigo 'recusado' = recusa definitiva: o celular descarta. Qualquer outro erro (servidor ocupado, cota, falha do Google) ele guarda e reenvia.
+  const recusa = function (msg) { return { ok: false, erro: msg, codigo: 'recusado' }; };
+  if (!r.id || !r.obra || !r.tipo) return recusa('registro incompleto');
+  if (TIPOS_EXEC.indexOf(r.tipo) < 0 && TIPOS_FISC.indexOf(r.tipo) < 0) return recusa('tipo inválido');
+  if (TIPOS_FISC.indexOf(r.tipo) >= 0 && p.papel === 'empreiteira') return recusa('só a fiscalização pode aprovar ou reprovar postes');
   const obra = ler('obras').filter(function (o) { return o.id === r.obra; })[0];
-  if (!obra) return { ok: false, erro: 'obra não encontrada ou já concluída' };
-  if (p.papel === 'empreiteira' && norm(obra.empreiteira) !== norm(p.empresa)) return { ok: false, erro: 'esta obra não é da sua empresa' };
+  if (!obra) return recusa('obra não encontrada ou já concluída');
+  if (p.papel === 'empreiteira' && norm(obra.empreiteira) !== norm(p.empresa)) return recusa('esta obra não é da sua empresa');
   // idempotente: o celular pode reenviar o mesmo registro quando o sinal volta
   if (buscarLinha('registros', r.id)) return { ok: true, id: r.id, repetido: true };
+  // poste já aprovado pelo fiscal fica travado para a empreiteira: um novo registro derrubaria a aprovação (e a medição).
+  // Para refazer, o fiscal reprova o poste.
+  if (p.papel === 'empreiteira' && r.poste && r.tipo !== 'novo' && TIPOS_EXEC.indexOf(r.tipo) >= 0) {
+    const ap = aprovacaoPoste(ler('registros').filter(function (x) { return x.obra === r.obra && x.poste === r.poste; }));
+    if (ap && String(r.marcadoEm || agoraIso()) > ap) return recusa('o poste ' + String(r.poste).replace(/^P/, '') + ' já foi aprovado pelo fiscal; para refazer, o fiscal precisa reprovar');
+  }
   let fotoId = '';
   if (req.foto && req.foto.b64) {
     const nome = obra.projeto + '_' + String(r.poste || 'novo').replace(/[^A-Za-z0-9]/g, '') + '_' + r.id + '.jpg';
@@ -583,6 +591,16 @@ function registrar(p, req) {
     }
   });
   return { ok: true, id: r.id, fotoId: fotoId, fiscalizada: fiscalizada };
+}
+
+/** Data da aprovação que vale hoje para o poste (aprovação posterior à última execução), ou '' se não estiver aprovado. */
+function aprovacaoPoste(regsPoste) {
+  const quando = function (r) { return String(r.marcadoEm || r.recebidoEm); };
+  let e = null, f = null;
+  regsPoste.filter(function (r) { return r.invalido !== 'SIM' && r.invalido !== true; })
+    .sort(function (a, b) { return quando(a).localeCompare(quando(b)); })
+    .forEach(function (r) { if (TIPOS_FISC.indexOf(r.tipo) >= 0) f = r; else e = r; });
+  return f && e && f.tipo === 'aprovado' && quando(f) >= quando(e) ? quando(f) : '';
 }
 
 /** Fiscal aprova/reprova vários postes de uma vez (botão "Aprovar todos os executados"). */
@@ -1146,7 +1164,12 @@ function analisarPde(p, req) {
   if (!d) return { ok: false, erro: 'pedido não encontrado' };
   if (d.status === 'cancelado') return { ok: false, erro: 'pedido cancelado pela empreiteira' };
   const agora = agoraIso(); let campos;
-  if (req.decisao === 'aprovar') campos = { status: 'aprovado', numeroPde: String(req.numeroPde || '').trim(), motivo: '', analisadoEm: agora, analisadoPor: p.responsavel || p.papel, alteradoEm: agora };
+  if (req.decisao === 'aprovar') {
+    // o encarregado usa esse número para ligar na central: sem ele o PDE aprovado não serve em campo
+    const num = String(req.numeroPde || '').trim();
+    if (!num) return { ok: false, erro: 'informe o nº do ' + (d.tipo || 'PDE') + ' criado no sistema' };
+    campos = { status: 'aprovado', numeroPde: num, motivo: '', analisadoEm: agora, analisadoPor: p.responsavel || p.papel, alteradoEm: agora };
+  }
   else if (req.decisao === 'devolver') {
     if (!String(req.motivo || '').trim()) return { ok: false, erro: 'informe o motivo da devolução' };
     campos = { status: 'devolvido', motivo: String(req.motivo).trim(), analisadoEm: agora, analisadoPor: p.responsavel || p.papel, alteradoEm: agora };

@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.18.3';
+const VERSAO_APP = '1.19.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -193,21 +193,28 @@ async function carregarFila() {
   } catch (e) { S.fila = [] }
 }
 let enviando = false;
+/** Recusa definitiva do servidor (o registro nunca vai entrar): só nesses casos o celular descarta o registro.
+ *  Erro passageiro (servidor do Google ocupado, cota, falha momentânea) mantém o registro para reenviar. */
+const RECUSA_DEF = /obra não encontrada|já concluída|não é da sua empresa|tipo inválido|registro incompleto|só a fiscalização|já foi aprovado pelo fiscal/i;
+const recusaDefinitiva = e => e && !e.rede && (e.codigo === 'recusado' || RECUSA_DEF.test(e.message || ''));
 async function enviarFila() {
   if (enviando || !S.fila.length) return;
-  enviando = true; let enviados = 0;
+  enviando = true; let enviados = 0, adiados = 0;
   for (const it of [...S.fila]) {
     const s = sessDe(it.pref); if (!s) continue;
     try {
       await api(s, 'registrar', { registro: it.registro, foto: it.fotoB64 ? { b64: it.fotoB64 } : null });
       await IDB.del('fila:' + it.registro.id); enviados++;
     } catch (e) {
-      if (e.rede) break;
-      toast('Registro recusado pelo servidor: ' + e.message, 1);
-      await IDB.del('fila:' + it.registro.id);
+      if (e.rede || e.codigo === 'chave') break;            // sem sinal ou código bloqueado: tenta de novo depois
+      if (recusaDefinitiva(e)) {
+        toast('Registro do poste ' + String(it.registro.poste || 'novo').replace(/^P/, '') + ' recusado pelo servidor: ' + e.message, 1);
+        await IDB.del('fila:' + it.registro.id);
+      } else adiados++;                                       // erro passageiro: fica guardado no celular
     }
   }
   enviando = false;
+  if (adiados) { toast(adiados + ' registro(s) não entraram agora (servidor ocupado). Ficam guardados no celular e serão reenviados.'); setSt('servidor ocupado · ' + adiados + ' a enviar', true) }
   await carregarFila();
   if (enviados) { toast(enviados + ' registro(s) pendente(s) enviado(s)'); sincronizar() } else { reindex(); render(true) }
 }
@@ -1269,6 +1276,8 @@ function abrirPoste(o, key, novoPos, rasc) {
   const I = S.idx[o.id]; const st = key ? I.postes.get(key) : null;
   const pp = key && key.startsWith('P') ? (o.postes.find(p => 'P' + p.n === key) || {}) : {};
   const fiscal = papelObra(o) !== 'empreiteira'; const executado = !!(st && st.last && EXEC.has(st.last.tipo)); const fAtual = fiscPoste(I, key);
+  // poste aprovado (medido) fica travado para a empreiteira: um novo registro derrubaria a aprovação e a medição
+  const travado = !fiscal && !novo && fAtual === 'aprovado';
   const prev = pp.nota || ''; const ret = pp.acao === 'retirar';
   const F = { tipo: novo ? 'novo' : null, alt: [], obs: '', foto: null, dataExec: hoje(), gps: null };
   if (rasc) { F.tipo = rasc.tipo || F.tipo; F.alt = rasc.alt || []; F.obs = rasc.obs || ''; F.dataExec = rasc.dataExec || F.dataExec }
@@ -1284,6 +1293,8 @@ function abrirPoste(o, key, novoPos, rasc) {
     ${st && st.last ? `<div class="small" style="margin-top:6px">Situação atual: <span class="chip ${TIPO_CH[st.last.tipo]}">${esc(tipoTx(o, st.last))}</span>${st.last.pendente ? ' <span class="chip">aguardando envio</span>' : ''}</div>` : ''}
     ${fAtual ? `<div class="small" style="margin-top:6px">Fiscalização: <span class="chip ${TIPO_CH[fAtual]}">${esc(TIPO_TX[fAtual])}</span></div>` : ''}
     ${fiscal && executado ? `<div class="fiscbox"><div class="lbl">Fiscalização</div><div class="bigbtns"><button class="b1" data-t="aprovado">✔️ Aprovar · medido</button><button class="b3" data-t="reprovado">✖️ Reprovar</button></div></div>${novo ? '' : '<div class="lbl" style="margin-top:12px">Registrar execução</div>'}` : ''}
+    ${travado ? `<div class="note" style="margin-top:12px">✔️ Este poste já foi <b>aprovado pelo fiscal</b> e está medido. Não precisa registrar de novo. Se precisar refazer algo, peça ao fiscal para reprovar o poste.</div>` : ''}
+    <div class="${travado ? 'hidden' : ''}">
     ${novo ? `<div class="small muted" style="margin-top:6px">Registre o poste implantado fora do projeto. Descreva o que foi feito e tire a foto.</div>` : `
     <div class="bigbtns"><button class="b1" data-t="conforme">✅ ${ret ? 'Retirado' : 'Executado'} conforme projeto</button><button class="b2" data-t="alterado">✏️ ${ret ? 'Retirado' : 'Executado'} com alteração</button><button class="b3" data-t="nao">⛔ ${ret ? 'Não retirado' : 'Não executado'}</button></div>`}
     <div id="dyn"></div>
@@ -1293,6 +1304,7 @@ function abrirPoste(o, key, novoPos, rasc) {
     <div class="photo"><img id="fprev" class="hidden"><button type="button" class="fbtn" id="fcam">📷 <span id="flbl">Tirar foto</span></button><label class="fbtn gal"><input type="file" accept="image/*" id="fgal" class="hidden">🖼️ Galeria</label><input type="file" accept="image/*" capture="environment" id="ffoto" class="hidden"></div>
     <div class="small muted" id="fgps2" style="margin-top:6px">Buscando GPS do celular…</div>
     <button class="btn pri" id="shok" style="width:100%;margin-top:16px;padding:14px;font-size:15px" disabled>Salvar registro</button>
+    </div>
     ${st && st.hist.length ? `<div class="hist"><b class="small">Histórico</b>${[...st.hist].reverse().map(r => `<div>${dtBR(r.em)} · ${esc(tipoTx(o, r))} · ${esc(r.equipe || '')}${r.alt && r.alt.length ? ' · ' + esc(r.alt.join(', ')) : ''}</div>`).join('')}</div>` : ''}
   </div></div>`);
   const fechar = () => { descartar(); closeLayer() };
@@ -1348,7 +1360,8 @@ function abrirPoste(o, key, novoPos, rasc) {
       else { toast(F.tipo === 'aprovado' ? 'Poste aprovado' : F.tipo === 'reprovado' ? 'Poste reprovado' : 'Registro salvo'); sincronizar() }
     } catch (e) {
       if (e.rede) { toast('Sem sinal: registro guardado no celular e será enviado sozinho.'); setSt('sem conexão', true) }
-      else { await IDB.del('fila:' + reg.id).catch(() => { }); S.fila = S.fila.filter(x => x.registro.id !== reg.id); reindex(); render(true); toast(msgServidor(e), 1) }
+      else if (recusaDefinitiva(e)) { await IDB.del('fila:' + reg.id).catch(() => { }); S.fila = S.fila.filter(x => x.registro.id !== reg.id); reindex(); render(true); toast(msgServidor(e), 1) }
+      else { toast('O servidor não respondeu agora: registro guardado no celular e será enviado sozinho.'); setSt('servidor ocupado', true) }
     }
   };
 }
@@ -1552,12 +1565,16 @@ const funcaoDe = s => s.funcao || (s.papel === 'gestor' ? 'gestor' : s.papel ===
 const ORDEM_F = ['gestor', 'supervisor_obra', 'fiscal', 'dono', 'supervisor_emp', 'encarregado'];
 function minhaFuncao() { const fs = S.sess.map(funcaoDe); return ORDEM_F.find(f => fs.includes(f)) || 'supervisor_emp' }
 const todasPdes = () => S.sess.flatMap(s => ((S.raw[s.pref] || {}).pdes || []).map(d => Object.assign({ pref: s.pref }, d, { postes: Array.isArray(d.postes) ? d.postes : [], itens: d.itens || {} })));
+/** PDEs das obras ainda ativas: obra encerrada não tem mais equipe em campo nem postes a programar */
+const pdesIni = () => todasPdes().filter(d => { const o = getObra(d.obra); return o && o.status !== 'concluida' && o.status !== 'cancelada' });
+/** mês (aaaa-mm) no horário local, a partir de uma data ISO (as aprovações são gravadas em UTC) */
+const mesLocal = v => { const t = String(v || ''); if (t.length <= 10) return t.slice(0, 7); const d = new Date(t); return isNaN(d) ? t.slice(0, 7) : d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') };
 const ativasIni = () => obrasVisiveis().filter(o => o.status !== 'concluida' && o.status !== 'cancelada' && S.idx[o.id]);
 const normNome = v => String(v || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
 const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 function rotData(d) { if (d === hoje()) return 'Hoje'; if (d === amanha()) return 'Amanhã'; const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${SEMANA[new Date(d + 'T12:00:00').getDay()]} ${m[3]}/${m[2]}` : '—' }
 function abrirObraIni(id) { go(S.mode === 'campo' ? 'campo-' + id : 'obra-' + id) }
-const usPosteIni = (o, key) => { const I = S.idx[o.id]; const sm = I && I.sim; if (sm && key.startsWith('P')) return Number(sm.postes[key.slice(1)]) || 0; return I && I.tot ? (o.us || 0) / I.tot : 0 };
+const usPosteIni = (o, key, I0) => { const I = I0 || S.idx[o.id]; const sm = I && I.sim; if (sm && key.startsWith('P')) return Number(sm.postes[key.slice(1)]) || 0; return I && I.tot ? (o.us || 0) / I.tot : 0 };
 function pdeProg(d) {
   const o = getObra(d.obra); if (!o || !S.idx[o.id]) return { o: null, feitos: 0, tot: d.postes.length };
   const I = S.idx[o.id]; let f = 0; for (const k of d.postes) { const st = I.postes.get(k); if (st && st.last && EXEC.has(st.last.tipo)) f++ }
@@ -1610,7 +1627,7 @@ function vInicio(app) {
   const fn = { encarregado: iniEncarregado, supervisor_emp: iniSupEmp, dono: iniDono, fiscal: iniFiscal, supervisor_obra: iniSupObra, gestor: iniGestor }[f] || iniSupEmp;
   const body = fn();
   app.innerHTML = `<div class="hini ${S.mode === 'campo' ? 'campo' : 'gestao'}">${cabecalhoIni(f, body.subt)}${body.html}</div>`;
-  ligarPdeCards(app, todasPdes());
+  ligarPdeCards(app, pdesIni());
   $('#envf') && ($('#envf').onclick = () => enviarFila());
   $('#inst') && mostrarInstalar($('#inst'));
   body.depois && body.depois(app);
@@ -1620,7 +1637,7 @@ function vInicio(app) {
 function iniEncarregado() {
   const s0 = S.sess[0] || {}; const eu = [normNome(S.nome), normNome(s0.responsavel)].filter(Boolean);
   const meu = d => { const a = normNome(d.encarregado); return a && eu.some(b => a === b || a.startsWith(b + ' ') || b.startsWith(a + ' ')) };
-  const L = todasPdes().filter(d => d.status !== 'cancelado');
+  const L = pdesIni().filter(d => d.status !== 'cancelado');
   const hojeL = L.filter(d => d.data === hoje()), amL = L.filter(d => d.data === amanha());
   const meusHoje = hojeL.filter(meu), meusAm = amL.filter(meu);
   const ordem = (a, b) => String(a.horaIni).localeCompare(String(b.horaIni));
@@ -1636,7 +1653,7 @@ function iniEncarregado() {
 
 /* --- Supervisor da empreiteira: o que pedir de PDE, o que está pendente, hoje e amanhã das equipes --- */
 function iniSupEmp() {
-  const L = todasPdes().filter(d => d.status !== 'cancelado');
+  const L = pdesIni().filter(d => d.status !== 'cancelado');
   const ordem = (a, b) => String(a.data + a.horaIni).localeCompare(String(b.data + b.horaIni));
   const dev = L.filter(d => d.status === 'devolvido').sort(ordem);
   const hj = L.filter(d => d.data === hoje() && d.status === 'aprovado').sort(ordem);
@@ -1667,8 +1684,8 @@ function iniDono() {
   const aMedir = Math.max(0, usE - usMC);
   const venc = A.filter(o => { const d = diasAte(o.prazo); return d != null && d < 0 && S.idx[o.id].pct < 1 });
   const vencendo = A.filter(o => { const d = diasAte(o.prazo); return d != null && d >= 0 && d <= 15 && S.idx[o.id].pct < 1 });
-  const L = todasPdes().filter(d => d.status === 'aprovado' && String(d.data) >= hoje() && String(d.data) <= diaMais(6));
-  const dp = docsPend(), dev = todasPdes().filter(d => d.status === 'devolvido').length;
+  const L = pdesIni().filter(d => d.status === 'aprovado' && String(d.data) >= hoje() && String(d.data) <= diaMais(6));
+  const dp = docsPend(), dev = pdesIni().filter(d => d.status === 'devolvido').length;
   const kpis = `<div class="grid k4 hk">
     <div class="kpi"><b>${A.length}</b><span>obras em andamento</span><small>${fmt(pe)} de ${fmt(pt)} postes executados (${pt ? fmt1(pe / pt * 100) : 0}%)</small></div>
     <div class="kpi"><b>${fmt(usP)}</b><span>US previstas</span><small>carteira das obras em andamento</small></div>
@@ -1688,7 +1705,7 @@ function iniDono() {
 function iniFiscal() {
   const meus = S.sess.filter(s => s.papel !== 'empreiteira').map(s => normNome(s.responsavel)).filter(Boolean);
   const souEu = d => meus.includes(normNome(d.fiscal));
-  const P = todasPdes();
+  const P = pdesIni();
   const anal = P.filter(d => d.status === 'solicitado').sort((a, b) => (souEu(b) - souEu(a)) || String(a.data + a.horaIni).localeCompare(String(b.data + b.horaIni)));
   const A = ativasIni();
   const afis = A.map(o => ({ o, n: aFiscalizar(o).length })).filter(x => x.n).sort((a, b) => b.n - a.n);
@@ -1713,7 +1730,7 @@ function iniSupObra() {
   const venc = A.filter(o => { const d = diasAte(o.prazo); return d != null && d < 0 && S.idx[o.id].pct < 1 }).sort((a, b) => diasAte(a.prazo) - diasAte(b.prazo));
   const vencendo = A.filter(o => { const d = diasAte(o.prazo); return d != null && d >= 0 && d <= 15 && S.idx[o.id].pct < 1 }).sort((a, b) => diasAte(a.prazo) - diasAte(b.prazo));
   const semIni = A.filter(o => S.idx[o.id].etapa === 'empenhada' && o.empenhoEm && diasAte(String(o.empenhoEm).slice(0, 10)) <= -7);
-  const P = todasPdes();
+  const P = pdesIni();
   const campo = P.filter(d => d.status === 'aprovado' && d.data === hoje());
   const anal = P.filter(d => d.status === 'solicitado').length;
   const afis = A.reduce((n, o) => n + aFiscalizar(o).length, 0);
@@ -1733,28 +1750,67 @@ function iniSupObra() {
 }
 
 /* --- Gestor (macro): o mês — executado, medido, a medir, prazos — e o painel completo embaixo --- */
-function iniGestor() {
-  const mes = hoje().slice(0, 7); const A = ativasIni();
-  let pMes = 0, usMedMes = 0, usPrev = 0, aMedir = 0, mob = 0;
-  for (const o of S.obras) {
-    const I = S.idx[o.id]; if (!I) continue;
+/** Números do mês de uma lista de obras [{ o, I }]: postes executados e US medidas no mês (horário local). */
+function numerosMes(lista, mes) {
+  let pMes = 0, usMedMes = 0;
+  for (const { o, I } of lista) {
+    if (!I) continue;
     for (const [k, st] of I.postes) {
       if (st.first && String(st.first).slice(0, 7) === mes) pMes++;
-      if (fiscPoste(I, k) === 'aprovado' && String(st.fisc.em || '').slice(0, 7) === mes) usMedMes += usPosteIni(o, k);
+      if (fiscPoste(I, k) === 'aprovado' && mesLocal(st.fisc.em) === mes) usMedMes += usPosteIni(o, k, I);
     }
   }
+  return { pMes, usMedMes };
+}
+/** Obras encerradas neste mês, com os registros (para os números do mês não caírem quando a obra sai das ativas). 10 min de cache. */
+let MES_HIST = null;
+async function encerradasNoMes(mes) {
+  const sig = S.obras.map(o => o.id).join();   // obra saiu das ativas (encerrada): busca de novo na hora
+  if (MES_HIST && MES_HIST.mes === mes && MES_HIST.sig === sig && Date.now() - MES_HIST.t < 600000) return MES_HIST.L;
+  const L = [];
+  for (const s of S.sess.filter(x => x.papel !== 'empreiteira')) {
+    let lista = []; try { lista = (await api(s, 'historico')).obras || [] } catch (e) { continue }
+    for (const h of lista.filter(h => mesLocal(h.concluidaEm) === mes)) {
+      try {
+        const j = await api(s, 'obraHistorico', { id: h.id });
+        const n = normalizar(s.pref, { obras: [j.obra], registros: j.registros }); const o = n.obras[0];
+        const I = novoIdx(); [...n.regs].sort(porData).forEach(r => acumular(I, r)); fechar(o, I);
+        L.push({ o, I });
+      } catch (e) { }
+    }
+  }
+  MES_HIST = { mes, sig, t: Date.now(), L };
+  return L;
+}
+function iniGestor() {
+  const mes = hoje().slice(0, 7); const A = ativasIni();
+  let usPrev = 0, aMedir = 0, mob = 0;
+  const ativos = S.obras.map(o => ({ o, I: S.idx[o.id] }));
+  const { pMes, usMedMes } = numerosMes(ativos, mes);
   A.forEach(o => { const I = S.idx[o.id]; usPrev += I.usPrev; aMedir += Math.max(0, I.usExec - I.usMedCampo); if (!I.encerr) mob += I.usMob });
-  // programados: postes ainda não executados que estão em PDE aprovado ou pedido daqui até o fim do mês
-  const prog = new Set(); todasPdes().filter(d => (d.status === 'aprovado' || d.status === 'solicitado') && String(d.data).slice(0, 7) === mes && String(d.data) >= hoje()).forEach(d => { const o = getObra(d.obra); const I = o && S.idx[o.id]; d.postes.forEach(k => { const st = I && I.postes.get(k); if (!(st && st.last && EXEC.has(st.last.tipo))) prog.add(d.obra + '|' + k) }) });
+  // programados: postes ainda não executados que estão em PDE aprovado ou pedido daqui até o fim do mês (só obras ativas)
+  const prog = new Set(); pdesIni().filter(d => (d.status === 'aprovado' || d.status === 'solicitado') && String(d.data).slice(0, 7) === mes && String(d.data) >= hoje()).forEach(d => { const o = getObra(d.obra); const I = o && S.idx[o.id]; d.postes.forEach(k => { const st = I && I.postes.get(k); if (!(st && st.last && EXEC.has(st.last.tipo))) prog.add(d.obra + '|' + k) }) });
   const fechaMes = A.filter(o => String(o.prazo || '').slice(0, 7) === mes && S.idx[o.id].pct < 1);
   const venc = A.filter(o => { const d = diasAte(o.prazo); return d != null && d < 0 && S.idx[o.id].pct < 1 });
   const nomeMes = new Date(hoje() + 'T12:00:00').toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
   const html = `<div class="hmes"><div class="hsec-t">Este mês · ${nomeMes}</div><div class="grid k4 hk">
-    <div class="kpi"><b>${fmt(pMes)}</b><span>postes executados no mês</span><small>${prog.size ? `+ ${prog.size} programado(s) em PDE até o fim do mês` : 'data de execução informada em campo'}</small></div>
-    <div class="kpi"><b>${fmt(usMedMes)}</b><span>US medidas no mês</span><small>postes aprovados pelo fiscal</small></div>
+    <div class="kpi"><b id="kpmes">${fmt(pMes)}</b><span>postes executados no mês</span><small>${prog.size ? `+ ${prog.size} programado(s) em PDE até o fim do mês` : 'data de execução informada em campo'}</small></div>
+    <div class="kpi"><b id="kusmes">${fmt(usMedMes)}</b><span>US medidas no mês</span><small id="kusmes2">postes aprovados pelo fiscal</small></div>
     <div class="kpi"><b>${fmt(aMedir)}</b><span>US a medir</span><small>executadas, aguardando fiscal${mob ? ` · + ${fmt(mob)} de mobilização` : ''}</small></div>
     <div class="kpi"><b>${fechaMes.length}</b><span>obras com prazo neste mês</span><small>${venc.length ? `<b style="color:#fca5a5">${venc.length} já vencida(s)</b> · ` : ''}${fmt(usPrev)} US em carteira</small></div></div></div><div id="painelIni"></div>`;
-  return { html, depois: app => { const el = $('#painelIni', app); if (el) vPainel(el) } };
+  return {
+    html, depois: app => {
+      const el = $('#painelIni', app); if (el) vPainel(el);
+      // soma as obras encerradas neste mês (já saíram das ativas, mas foram executadas/medidas no mês)
+      encerradasNoMes(mes).then(H => {
+        if (!H.length || S.view !== 'inicio') return;
+        const t = numerosMes(ativos.concat(H), mes);
+        const a = $('#kpmes'), b = $('#kusmes'), c = $('#kusmes2');
+        if (a) a.textContent = fmt(t.pMes); if (b) b.textContent = fmt(t.usMedMes);
+        if (c) c.textContent = 'postes aprovados pelo fiscal · inclui ' + H.length + ' obra(s) encerrada(s) no mês';
+      }).catch(() => { });
+    }
+  };
 }
 
 /* --- barra de abas do campo (celular) --- */
@@ -2364,7 +2420,7 @@ function detalhePde(d) {
      <label class="f">Serviços a serem executados</label>${d.itens && Object.keys(d.itens).some(k => k[0] !== '_') ? `<div class="small" style="background:#f4f6f9;border-radius:8px;padding:8px">${d.postes.map(k => `<div style="margin:2px 0"><b>${esc(o ? rotuloPoste(o, k) : k)}</b>: ${esc((d.itens[k] || []).join('; '))}</div>`).join('')}${d.itens._complemento ? `<div style="margin-top:6px;white-space:pre-wrap"><b>Complemento</b>: ${esc(d.itens._complemento)}</div>` : ''}</div>`
        : `<div class="small" style="white-space:pre-wrap;background:#f4f6f9;border-radius:8px;padding:8px">${esc(d.servicos)}</div>`}
      ${d.status === 'solicitado' || d.status === 'devolvido' ? `<div style="background:#f4f6f9;border-radius:10px;padding:10px;margin-top:12px">
-       <label class="f" style="margin-top:0">Nº do ${esc(d.tipo)} criado no sistema</label><input class="i" id="pnum" placeholder="opcional, para a empreiteira ver">
+       <label class="f" style="margin-top:0">Nº do ${esc(d.tipo)} criado no sistema *</label><input class="i" id="pnum" placeholder="obrigatório: o encarregado usa para ligar na central">
        <button class="btn pri" id="papr" style="width:100%;margin-top:10px">✔️ Aprovar</button>
        <label class="f">Ou devolver para correção</label><input class="i" id="pmot" placeholder="motivo (ex.: falta ponto de aterramento)">
        <button class="btn sm" id="pdev" style="margin-top:8px;background:var(--bad);color:#fff">Devolver à empreiteira</button></div>` : ''}
@@ -2373,7 +2429,7 @@ function detalhePde(d) {
   if (o) { FOLHA = folhaDe(o, d.postes[0]); const sel = new Set(d.postes); VIEWER = montarPlanta(o, { decorar: L => L.map(m => Object.assign({}, m, { cls: (m.cls || '') + (sel.has(m.key) ? ' pdesel' : ' dim') })), onMarker: () => { } }) }
   const s = sessDe(d.pref);
   const acao = async (b, req) => { b.disabled = true; try { await api(s, 'analisarPde', Object.assign({ id: d.id }, req)); closeLayer(); toast(req.decisao === 'aprovar' ? 'Pedido aprovado' : 'Pedido devolvido à empreiteira'); await sincronizar(); vPdes($('#app')) } catch (e) { toast(msgServidor(e), 1); b.disabled = false } };
-  $('#papr') && ($('#papr').onclick = e => acao(e.currentTarget, { decisao: 'aprovar', numeroPde: $('#pnum').value }));
+  $('#papr') && ($('#papr').onclick = e => { const n = $('#pnum').value.trim(); if (!n) { $('#pnum').focus(); return toast('Informe o nº do ' + d.tipo + ': o encarregado precisa dele para ligar na central', 1) } acao(e.currentTarget, { decisao: 'aprovar', numeroPde: n }) });
   $('#pdev') && ($('#pdev').onclick = e => { const m = $('#pmot').value.trim(); if (!m) return toast('Informe o motivo', 1); acao(e.currentTarget, { decisao: 'devolver', motivo: m }) });
 }
 
