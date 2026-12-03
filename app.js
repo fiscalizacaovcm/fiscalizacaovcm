@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.19.0';
+const VERSAO_APP = '1.20.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -1144,6 +1144,27 @@ function msgServidor(e) {
 /* ---------- fiscalização pela tela da obra (gestão) ---------- */
 const podeFiscalizar = o => ['gestor', 'fiscal'].includes(papelObra(o));
 /** Postes executados que ainda não têm aprovação nem reprovação válida. */
+/** Pendências de campo antes da medição final (MIT 163101, seção 9: final só com os defeitos corrigidos).
+ *  Só lê o que já está no app (aprovações do fiscal); a medição em si continua no GEO/SAP. */
+function pendFinal(o) {
+  const I = S.idx[o.id]; const rep = [], semAp = [], naoExec = [];
+  if (!I) return { rep, semAp, naoExec, pronta: false };
+  const keys = (o.postes || []).map(p => 'P' + p.n).concat(I.novos.map(n => n.key));
+  for (const k of keys) {
+    const st = I.postes.get(k), f = fiscPoste(I, k);
+    if (f === 'reprovado') rep.push(k);
+    else if (st && st.last && EXEC.has(st.last.tipo)) { if (f !== 'aprovado') semAp.push(k) }
+    else if (k[0] === 'P') naoExec.push(k);
+  }
+  return { rep, semAp, naoExec, pronta: keys.length > 0 && !rep.length && !semAp.length && !naoExec.length };
+}
+const nomePostes = L => L.slice(0, 6).map(k => k[0] === 'P' ? k.slice(1) : 'novo').join(', ') + (L.length > 6 ? '…' : '');
+function pendFinalTxt(o) {
+  const p = pendFinal(o); if (p.pronta) return '';
+  return [p.rep.length && `<b style="color:var(--bad)">${p.rep.length} reprovado(s) aguardando correção</b> (${nomePostes(p.rep)})`,
+    p.semAp.length && `${p.semAp.length} executado(s) sem aprovação (${nomePostes(p.semAp)})`,
+    p.naoExec.length && `${p.naoExec.length} não executado(s)`].filter(Boolean).join(' · ');
+}
 function aFiscalizar(o) { const I = S.idx[o.id]; const L = []; for (const [k, st] of I.postes) if (st.last && EXEC.has(st.last.tipo) && !st.last.pendente && !fiscPoste(I, k)) L.push(k); return L }
 function fiscalWebHtml(o) {
   if (!SEL || S.view === 'hobra' || !podeFiscalizar(o)) return '';
@@ -1671,7 +1692,7 @@ function iniSupEmp() {
     ${secIni('h-am', `Amanhã · ${dBR(amanha())} · preparar`, am.length ? am.map(d => pdeCardHtml(d, 'sup')).join('') : vazioIni('Nada programado para amanhã.'))}
     ${secIni('h-sol', 'Aguardando o fiscal', sol.map(d => pdeCardHtml(d, 'sup')).join(''))}
     ${secIni('h-prog', 'Precisa programar PDE', prog.slice(0, 12).map(x => obraLinhaIni(x.o, `<span class="chip or">${x.n} poste(s) sem PDE</span>`, `<div style="margin-top:8px"><button class="btn sm pri" data-opde="${esc(x.o.id)}">Pedir PDE/PLV</button></div>`)).join(''))}
-    ${secIni('h-rep', 'Reprovados pelo fiscal: refazer', rep.map(o => obraLinhaIni(o, `<span class="chip bad">${S.idx[o.id].rep} reprovado(s)</span>`)).join(''), 'alerta')}
+    ${secIni('h-rep', 'Reprovados pelo fiscal: refazer', rep.map(o => obraLinhaIni(o, `<span class="chip bad">${S.idx[o.id].rep} reprovado(s)</span>${!pendFinal(o).naoExec.length ? ' <span class="chip bad">trava a medição final</span>' : ''}`)).join(''), 'alerta')}
     ${secIni('h-doc', 'Documentos', dp ? `<a class="fcard" href="#assinar" style="display:block;text-decoration:none;color:inherit;background:#fff7ed;border:1px solid #fed7aa"><b>📄 ${dp} documento(s) aguardando assinatura</b><div class="small muted">AES, BMD, FF e vistoria · toque para assinar</div></a>` : (!assTotal() ? `<a class="fcard" href="#assinatura" style="display:block;text-decoration:none;color:inherit;background:#eff6ff;border:1px solid #bfdbfe"><b>✍️ Cadastre a assinatura da empresa</b><div class="small muted">Uma vez só: desenha a assinatura e cria um PIN.</div></a>` : ''))}
   </div>`;
   return { html };
@@ -1691,10 +1712,12 @@ function iniDono() {
     <div class="kpi"><b>${fmt(usP)}</b><span>US previstas</span><small>carteira das obras em andamento</small></div>
     <div class="kpi"><b>${fmt(usE)}</b><span>US executadas</span><small>${usP ? fmt1(usE / usP * 100) + '%' : '—'} do previsto</small></div>
     <div class="kpi"><b>${fmt(usM)}</b><span>US medidas</span><small>${fmt(aMedir)} US executadas aguardando medição</small></div></div>`;
+  const travadas = A.filter(o => { const p = pendFinal(o); return !p.naoExec.length && p.rep.length });
   const atenc = [venc.length && `<div class="fcard" style="border-left:4px solid var(--bad)"><b>${venc.length} obra(s) com prazo vencido</b><div class="small muted">${venc.slice(0, 4).map(o => esc(o.projeto)).join(', ')}${venc.length > 4 ? '…' : ''}</div></div>`,
     vencendo.length && `<div class="fcard" style="border-left:4px solid var(--or)"><b>${vencendo.length} obra(s) vencendo em até 15 dias</b><div class="small muted">${vencendo.slice(0, 4).map(o => `${esc(o.projeto)} (${dBR(o.prazo)})`).join(', ')}</div></div>`,
     dp && `<a class="fcard" href="#assinar" style="display:block;text-decoration:none;color:inherit;border-left:4px solid var(--or)"><b>${dp} documento(s) para assinar</b><div class="small muted">toque para assinar</div></a>`,
-    dev && `<div class="fcard" style="border-left:4px solid var(--bad)"><b>${dev} PDE devolvido(s) pelo fiscal</b><div class="small muted">o supervisor precisa corrigir</div></div>`].filter(Boolean).join('');
+    dev && `<div class="fcard" style="border-left:4px solid var(--bad)"><b>${dev} PDE devolvido(s) pelo fiscal</b><div class="small muted">o supervisor precisa corrigir</div></div>`,
+    travadas.length && `<div class="fcard" style="border-left:4px solid var(--bad)"><b>${travadas.length} obra(s) com poste reprovado travando a medição final</b><div class="small muted">${travadas.slice(0, 4).map(o => esc(o.projeto)).join(', ')}${travadas.length > 4 ? '…' : ''}</div></div>`].filter(Boolean).join('');
   const porDia = {}; L.forEach(d => { (porDia[d.data] = porDia[d.data] || []).push(d) });
   const semana = Object.keys(porDia).sort().map(dt => `<div class="fcard"><div class="t"><b>${rotData(dt)} ${dBR(dt)}</b><span class="small">${porDia[dt].length} PDE · ${porDia[dt].reduce((n, d) => n + d.postes.length, 0)} postes</span></div><div class="small muted">${porDia[dt].map(d => `${esc(d.encarregado || '—')} (${esc(d.projeto)})`).join(' · ')}</div></div>`).join('');
   const obras = A.slice().sort((a, b) => (diasAte(a.prazo) ?? 999) - (diasAte(b.prazo) ?? 999)).map(o => { const I = S.idx[o.id]; return obraLinhaIni(o, `<span class="small"><b>${fmt(I.usMed)}</b> / ${fmt(I.usPrev)} US</span>`, `<div class="bar" style="height:8px;margin-top:6px"><i class="b-ok" style="width:${I.pct * 100}%"></i></div><div class="small muted" style="margin-top:4px">${I.exec}/${I.tot} postes · ${I.fis} medidos</div>`) }).join('');
@@ -1709,15 +1732,17 @@ function iniFiscal() {
   const anal = P.filter(d => d.status === 'solicitado').sort((a, b) => (souEu(b) - souEu(a)) || String(a.data + a.horaIni).localeCompare(String(b.data + b.horaIni)));
   const A = ativasIni();
   const afis = A.map(o => ({ o, n: aFiscalizar(o).length })).filter(x => x.n).sort((a, b) => b.n - a.n);
-  const enc = A.filter(o => S.idx[o.id].etapa === 'medida');
+  const enc = A.filter(o => pendFinal(o).pronta);
+  const corr = A.filter(o => { const p = pendFinal(o); return !p.naoExec.length && p.rep.length });
   const campo = P.filter(d => d.status === 'aprovado' && d.data === hoje()).sort((a, b) => String(a.horaIni).localeCompare(String(b.horaIni)));
   const npost = afis.reduce((n, x) => n + x.n, 0);
-  const strip = stripIni([[npost, 'postes a fiscalizar', npost ? 'or' : '', 'h-fis'], [anal.length, 'PDE para analisar', anal.length ? 'or' : '', 'h-an'], [enc.length, 'prontas p/ encerrar', enc.length ? 'ok' : '', 'h-enc'], [campo.length, 'equipes em campo hoje', '', 'h-cam']]);
+  const strip = stripIni([[npost, 'postes a fiscalizar', npost ? 'or' : '', 'h-fis'], [anal.length, 'PDE para analisar', anal.length ? 'or' : '', 'h-an'], [enc.length, 'prontas para a final', enc.length ? 'ok' : '', 'h-enc'], [campo.length, 'equipes em campo hoje', '', 'h-cam']]);
   const html = strip + `<div class="hgrid"><div class="hcol">
     ${secIni('h-an', 'PDE/PLV para analisar', anal.length ? anal.map(d => pdeCardHtml(d, 'cop')).join('') : vazioIni('Nenhum pedido aguardando análise ✓'))}
     ${secIni('h-fis', 'Postes executados aguardando fiscalização', afis.length ? afis.map(x => obraLinhaIni(x.o, `<span class="chip or">${x.n} a fiscalizar</span>`)).join('') : vazioIni('Nada aguardando fiscalização ✓'))}
    </div><div class="hcol">
-    ${secIni('h-enc', 'Todos os postes aprovados: enviar BMD final + FF + vistoria', enc.map(o => obraLinhaIni(o, '<span class="chip ok">pronta p/ encerrar</span>')).join(''))}
+    ${secIni('h-enc', 'Prontas para a medição final (todos os postes aprovados)', enc.map(o => obraLinhaIni(o, '<span class="chip ok">pronta para a final</span>')).join(''))}
+    ${corr.length ? secIni('h-corr', 'Executadas, aguardando correção da empreiteira para a final', corr.map(o => obraLinhaIni(o, `<span class="chip bad">${pendFinal(o).rep.length} reprovado(s)</span>`)).join(''), 'alerta') : ''}
     ${secIni('h-cam', `Em campo hoje · ${dBR(hoje())}`, campo.length ? campo.map(d => pdeCardHtml(d, 'cop')).join('') : vazioIni('Nenhum PDE aprovado para hoje.'))}
    </div></div>`;
   return { html };
@@ -1925,19 +1950,21 @@ async function cardDocsObra(o) {
   const s = sessObra(o); const pode = s && s.papel !== 'empreiteira'; const hist = S.view === 'hobra';
   const I = S.idx[o.id];
   const aprov = I ? [...I.postes.keys()].filter(k => fiscPoste(I, k) === 'aprovado') : [];
-  const medida = I && I.etapa === 'medida';
+  const pf = pendFinal(o), medida = pf.pronta;
   const arqBox = (id, rot) => `<div><label class="f" style="margin-top:0">${rot}</label><label class="btn sm ghost" style="display:block;text-align:center;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><input type="file" accept="application/pdf" id="${id}" class="hidden"><span id="${id}n">Escolher PDF</span></label></div>`;
   const boxParcial = `<div id="fparc" style="background:#f4f6f9;border-radius:10px;padding:10px;margin-top:10px"><b class="small">BMD parcial</b>${arqBox('fpb', 'PDF do BMD parcial')}<div id="dinfo" class="small muted" style="margin-top:8px"></div>
      <button class="btn sm pri" id="penv" style="width:100%;margin-top:10px" disabled>Enviar BMD parcial para ${esc(o.empreiteira)} assinar</button>
      <div style="text-align:center;margin-top:8px"><a href="#" class="small" id="vaienc">Encerrar a obra (BMD final, FF e vistoria)</a></div></div>`;
   const boxEnc = `<div id="fenc" style="background:#f4f6f9;border-radius:10px;padding:10px;margin-top:10px"><b class="small">Encerramento da obra</b>
-     <div class="small muted" style="margin:2px 0 8px">${medida ? 'Todos os postes estão aprovados.' : `<b style="color:var(--bad)">Atenção:</b> ${I ? I.tot - I.fis : ''} poste(s) ainda sem aprovação.`} Envie os três documentos juntos; a obra é encerrada e vai para o Histórico.</div>
+     <div class="small muted" style="margin:2px 0 8px">${medida ? '✔️ Todos os postes aprovados: pronta para a medição final.' : `<b style="color:var(--bad)">Antes da medição final:</b> ${pendFinalTxt(o)}.`} Envie os três documentos juntos; a obra é encerrada e vai para o Histórico.</div>
      <div class="row2">${arqBox('feb', 'BMD final')}${arqBox('fef', 'FF')}</div><div style="margin-top:8px">${arqBox('fev', 'Vistoria')}</div>
      <button class="btn sm pri" id="eenv" style="width:100%;margin-top:10px" disabled>Enviar os 3 e encerrar a obra</button>
      ${medida ? `<div style="text-align:center;margin-top:8px"><a href="#" class="small" id="vaiparc">Emitir um BMD parcial</a></div>` : ''}</div>`;
   const boxHist = `<div style="background:#f4f6f9;border-radius:10px;padding:10px;margin-top:10px"><div class="row2"><div><label class="f" style="margin-top:0">Tipo</label><select class="i" id="dtipo">${['BMD final', 'FF', 'Vistoria', 'Outro'].map(t => `<option>${t}</option>`).join('')}</select></div>${arqBox('fhd', 'PDF')}</div>
      <button class="btn sm pri" id="henv" style="width:100%;margin-top:10px" disabled>Enviar para ${esc(o.empreiteira)} assinar</button></div>`;
-  el.innerHTML = `<h3>${hist ? 'Documentos' : 'Medições e documentos'}</h3><div id="dresumo" class="small" style="margin-bottom:6px"></div><div id="dlist" class="small muted">Carregando…</div>
+  // obra toda executada mas com pendência de campo: avisa antes de o fiscal fazer a medição final no GEO
+  const avisoFinal = !hist && pode && !pf.naoExec.length && !pf.pronta ? `<div class="note" style="margin-bottom:8px"><b>Pendências para a medição final:</b> ${pendFinalTxt(o)}.</div>` : '';
+  el.innerHTML = `<h3>${hist ? 'Documentos' : 'Medições e documentos'}</h3>${avisoFinal}<div id="dresumo" class="small" style="margin-bottom:6px"></div><div id="dlist" class="small muted">Carregando…</div>
    ${pode ? (hist ? boxHist : (medida ? boxEnc + boxParcial.replace('id="fparc" style="', 'id="fparc" style="display:none;') : boxParcial + boxEnc.replace('id="fenc" style="', 'id="fenc" style="display:none;'))) : ''}`;
   const c = DOCS_CACHE[o.id]; let L, erro;
   if (c && Date.now() - c.t < 30000) ({ L, erro } = c); else { ({ L, erro } = await listarDocs({ obra: o.id, pref: o.pref })); if (!erro) DOCS_CACHE[o.id] = { t: Date.now(), L, erro } }
