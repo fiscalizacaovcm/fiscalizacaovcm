@@ -1,6 +1,6 @@
 /* Service worker · Fiscalização de Obras
  * Ao publicar uma versão nova do app, troque o número abaixo para os celulares atualizarem. */
-const VERSAO = 'v39';
+const VERSAO = 'v40';
 // a homologação (pasta /homolog/) tem o próprio cache, separado do da produção
 const PREFIXO = 'fisc-app-' + (/\/homolog\/$/.test(self.registration.scope) ? 'homolog-' : '');
 const APP = PREFIXO + VERSAO;
