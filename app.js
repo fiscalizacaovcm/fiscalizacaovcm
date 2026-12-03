@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.20.0';
+const VERSAO_APP = '1.20.1';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -1165,6 +1165,27 @@ function pendFinalTxt(o) {
     p.semAp.length && `${p.semAp.length} executado(s) sem aprovação (${nomePostes(p.semAp)})`,
     p.naoExec.length && `${p.naoExec.length} não executado(s)`].filter(Boolean).join(' · ');
 }
+/** Resumo do que mudou em campo (postes novos, alterados e não executados), para o fiscal escrever a
+ *  justificativa no BMD do SAP quando a medição passa do autorizado (MIT 163101, seção 9). Só lê os registros da equipe. */
+function resumoAlteracoes(o) {
+  const I = S.idx[o.id]; if (!I) return '';
+  const det = r => { const a = (r.alt || []).filter(Boolean).join(', '); const ob = String(r.obs || '').trim(); return [a, ob && '"' + ob.slice(0, 80) + '"'].filter(Boolean).join(': ') };
+  const alt = [], nao = [];
+  for (const p of (o.postes || [])) {
+    const st = I.postes.get('P' + p.n), l = st && st.last; if (!l) continue;
+    if (l.tipo === 'alterado') alt.push('P' + p.n + ' (' + (det(l) || 'sem motivo informado') + ')');
+    else if (l.tipo === 'nao') nao.push('P' + p.n + ' (' + (det(l) || 'sem motivo informado') + ')');
+  }
+  const nov = I.novos.map(n => String(n.desc || 'sem descrição').trim().slice(0, 80));
+  return [nov.length && nov.length + ' poste(s) novo(s) fora do projeto: ' + nov.join('; '),
+    alt.length && alt.length + ' poste(s) alterado(s): ' + alt.join('; '),
+    nao.length && nao.length + ' poste(s) não executado(s): ' + nao.join('; ')].filter(Boolean).join('\n');
+}
+async function copiarTexto(t) {
+  try { await navigator.clipboard.writeText(t); return true } catch (e) { }
+  const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
+  let ok = false; try { ok = document.execCommand('copy') } catch (e) { } ta.remove(); return ok;
+}
 function aFiscalizar(o) { const I = S.idx[o.id]; const L = []; for (const [k, st] of I.postes) if (st.last && EXEC.has(st.last.tipo) && !st.last.pendente && !fiscPoste(I, k)) L.push(k); return L }
 function fiscalWebHtml(o) {
   if (!SEL || S.view === 'hobra' || !podeFiscalizar(o)) return '';
@@ -1964,7 +1985,11 @@ async function cardDocsObra(o) {
      <button class="btn sm pri" id="henv" style="width:100%;margin-top:10px" disabled>Enviar para ${esc(o.empreiteira)} assinar</button></div>`;
   // obra toda executada mas com pendência de campo: avisa antes de o fiscal fazer a medição final no GEO
   const avisoFinal = !hist && pode && !pf.naoExec.length && !pf.pronta ? `<div class="note" style="margin-bottom:8px"><b>Pendências para a medição final:</b> ${pendFinalTxt(o)}.</div>` : '';
-  el.innerHTML = `<h3>${hist ? 'Documentos' : 'Medições e documentos'}</h3>${avisoFinal}<div id="dresumo" class="small" style="margin-bottom:6px"></div><div id="dlist" class="small muted">Carregando…</div>
+  // o que mudou em campo, pronto para copiar para as OBSERVAÇÕES do BMD no SAP
+  const ra = pode ? resumoAlteracoes(o) : '';
+  const boxAlt = ra ? `<details style="background:#f4f6f9;border-radius:10px;padding:8px 10px;margin-bottom:8px"><summary class="small" style="cursor:pointer"><b>Alterações de campo</b> · para a justificativa do BMD no SAP</summary>
+     <div id="ralt" class="small" style="white-space:pre-wrap;margin-top:6px">${esc(ra)}</div><button class="btn sm ghost" id="ralc" style="margin-top:8px">Copiar texto</button></details>` : '';
+  el.innerHTML = `<h3>${hist ? 'Documentos' : 'Medições e documentos'}</h3>${avisoFinal}${boxAlt}<div id="dresumo" class="small" style="margin-bottom:6px"></div><div id="dlist" class="small muted">Carregando…</div>
    ${pode ? (hist ? boxHist : (medida ? boxEnc + boxParcial.replace('id="fparc" style="', 'id="fparc" style="display:none;') : boxParcial + boxEnc.replace('id="fenc" style="', 'id="fenc" style="display:none;'))) : ''}`;
   const c = DOCS_CACHE[o.id]; let L, erro;
   if (c && Date.now() - c.t < 30000) ({ L, erro } = c); else { ({ L, erro } = await listarDocs({ obra: o.id, pref: o.pref })); if (!erro) DOCS_CACHE[o.id] = { t: Date.now(), L, erro } }
@@ -2021,6 +2046,7 @@ async function cardDocsObra(o) {
   };
   const troca = (mostra, esconde) => ev => { ev.preventDefault(); $('#' + mostra).style.display = ''; $('#' + esconde).style.display = 'none' };
   $('#vaienc') && ($('#vaienc').onclick = troca('fenc', 'fparc'));
+  $('#ralc') && ($('#ralc').onclick = async () => toast(await copiarTexto(ra) ? 'Texto copiado: cole nas OBSERVAÇÕES do BMD' : 'Não deu para copiar; selecione o texto e copie', !1));
   $('#vaiparc') && ($('#vaiparc').onclick = troca('fparc', 'fenc'));
 }
 /* Empreiteira: lista para assinar */
