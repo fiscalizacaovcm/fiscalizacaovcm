@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.21.0';
+const VERSAO_APP = '1.22.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -90,7 +90,7 @@ async function api(sess, acao, dados = {}) {
   } catch (e) { const er = new Error('sem conexão'); er.rede = true; throw er }
   if (!r.ok) { const er = new Error('servidor respondeu ' + r.status); er.rede = r.status >= 500; throw er }
   let j; try { j = await r.json() } catch (e) { const er = new Error('resposta inválida do servidor'); er.rede = true; throw er }
-  if (!j.ok) { const er = new Error(j.erro || 'erro no servidor'); er.codigo = j.codigo; throw er }
+  if (!j.ok) { const er = new Error(j.erro || 'erro no servidor'); er.codigo = j.codigo; er.dados = j; throw er }
   return j;
 }
 function blobB64(b) { return new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1]); fr.onerror = () => ko(fr.error); fr.readAsDataURL(b) }) }
@@ -1320,7 +1320,7 @@ function vFobra(app) {
   const foco = S.focoPde && S.focoPde.obra === o.id ? S.focoPde : null;
   app.innerHTML = `<div class="fobra"><div class="fbar"><a href="#campo" class="btn sm ghost" style="text-decoration:none">←</a><div style="flex:1;min-width:0"><b>${esc(o.projeto)}</b><div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(o.descricao || '')} · ${esc(o.empreiteira || '')}</div></div>${o.pdf ? `<a class="btn sm ghost" href="${esc(driveVer(o.pdf.id))}" target="_blank" rel="noopener" style="text-decoration:none">PDF</a>` : ''}</div>
    ${foco ? `<div class="pdefoco"><b>${esc(foco.rot)}</b> · ${foco.postes.length} poste(s) destacado(s) na planta<button class="btn sm ghost" id="fcx">×</button></div>` : ''}
-   <div id="vw"></div><div class="fbot"><div style="flex:1" id="fsum"></div>${souCopel() || minhaFuncao() === 'encarregado' ? '' : '<button class="btn sm ghost" id="pdebt">PDE/PLV</button>'}<button class="btn sm dk" id="novo">+ Poste não previsto</button></div></div>`;
+   <div id="vw"></div><div class="fbot"><div style="flex:1" id="fsum"></div>${minhaFuncao() === 'encarregado' ? '' : souCopel() ? '<button class="btn sm ghost" id="pdebt">DEC voluntário</button>' : '<button class="btn sm ghost" id="pdebt">PDE/PLV</button>'}<button class="btn sm dk" id="novo">+ Poste não previsto</button></div></div>`;
   FOLHA = 0;
   if (foco) { const f0 = folhaDe(o, foco.postes[0]); if (f0 > 0) FOLHA = f0 }
   const marcar = foco ? new Set(foco.postes) : null;
@@ -1691,7 +1691,9 @@ function pdeCardHtml(d, modo) {
   const quem = modo === 'enc' ? '' : `<div class="small">👷 ${esc(d.encarregado || '—')}${d.telefone ? ` · <a href="tel:${esc(d.telefone)}">${esc(d.telefone)}</a>` : ''}${modo === 'cop' ? ` · ${esc(d.empreiteira || '')}` : ''}</div>`;
   const prog = tot ? `<div class="pdeprog"><div class="bar" style="height:7px;flex:1"><i class="b-ok" style="width:${feitos / tot * 100}%"></i></div><span class="small">${feitos}/${tot} postes</span></div>` : '';
   const lista = modo === 'enc' && o ? `<div class="pdepostes">${d.postes.map(k => { const st = S.idx[o.id].postes.get(k); const ok = st && st.last && EXEC.has(st.last.tipo); const it = d.itens[k] || []; return `<div class="pp${ok ? ' ok' : ''}"><b>${ok ? '✓ ' : ''}${esc(rotuloPoste(o, k))}</b>${it.length ? `<span>${esc(it.join(' · '))}</span>` : ''}</div>` }).join('')}${d.itens._complemento ? `<div class="pp"><b>Complemento</b><span>${esc(d.itens._complemento)}</span></div>` : ''}</div>` : '';
-  const dev = d.status === 'devolvido' && d.motivo ? `<div class="small" style="color:var(--bad);margin-top:4px"><b>Motivo:</b> ${esc(d.motivo)}</div>` : '';
+  const dev = (d.status === 'devolvido' && d.motivo ? `<div class="small" style="color:var(--bad);margin-top:4px"><b>Motivo:</b> ${esc(d.motivo)}</div>` : '')
+    + (modo === 'cop' && esperaTx(d) ? `<div>${esperaTx(d)}</div>` : '')
+    + (modo !== 'enc' && aprov && d.tipo !== 'DEC Voluntário' && d.data >= hoje() ? `<div class="small muted">programação confirma até ${dBR(confirmarAte(d))}</div>` : '');
   const bts = [];
   if (o && (modo === 'enc' || modo === 'sup')) bts.push(`<button class="btn sm ${modo === 'enc' ? 'pri' : 'ghost'}" data-pfoco="${esc(d.id)}">📍 ${modo === 'enc' ? 'Abrir postes no mapa' : 'Ver no mapa'}</button>`);
   if (modo === 'sup' && d.status === 'devolvido') bts.push(`<button class="btn sm pri" data-pcor="${esc(d.id)}">Corrigir e reenviar</button>`);
@@ -2393,6 +2395,62 @@ async function alertaArmazenamento(app) {
 
 /* ================= PDE / PLV: pedido da empreiteira → análise do fiscal ================= */
 const TIPOS_PDE = ['PDE', 'PLV', 'DEC Voluntário'];
+/* prazos (MIT 160806) em dias úteis: mesma regra do servidor, que é quem decide; os valores vêm da aba config */
+const PRAZOS_PADRAO = { prazoPde: 10, prazoPlv: 5, prazoComplexo: 15, confirmarAntes: 3, feriadosExtras: '' };
+const prazos = pref => Object.assign({}, PRAZOS_PADRAO, (S.raw[pref] || {}).prazosPde || {});
+const isoU = d => d.toISOString().slice(0, 10);
+function pascoaU(a) {
+  const b = a % 19, c = Math.floor(a / 100), d = a % 100, e = Math.floor(c / 4), f = c % 4, g = Math.floor((c + 8) / 25), h = Math.floor((c - g + 1) / 3);
+  const i = (19 * b + c - e - h + 15) % 30, k = Math.floor(d / 4), l = d % 4, m = (32 + 2 * f + 2 * k - i - l) % 7, n = Math.floor((b + 11 * i + 22 * m) / 451);
+  return new Date(Date.UTC(a, Math.floor((i + m - 7 * n + 114) / 31) - 1, ((i + m - 7 * n + 114) % 31) + 1));
+}
+const FER_CACHE = {};
+function feriados(a, extras) {
+  const ck = a + '|' + extras; if (FER_CACHE[ck]) return FER_CACHE[ck];
+  const L = ['01-01', '04-21', '05-01', '09-07', '10-12', '11-02', '11-15', '11-20', '12-19', '12-25'].map(md => a + '-' + md);
+  const p = pascoaU(a).getTime(); [-48, -47, -2, 60].forEach(n => L.push(isoU(new Date(p + n * 864e5))));   // carnaval, sexta santa, corpus christi
+  String(extras || '').split(/[,;\s]+/).forEach(x => { const m = x.match(/^(\d{4})-(\d{2})-(\d{2})$/) || x.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); if (m) L.push(m[1].length === 4 ? `${m[1]}-${m[2]}-${m[3]}` : `${m[3]}-${m[2]}-${m[1]}`) });
+  return (FER_CACHE[ck] = new Set(L));
+}
+const diaUtil = (iso, ex) => { const d = new Date(iso + 'T12:00:00Z'), w = d.getUTCDay(); return w !== 0 && w !== 6 && !feriados(d.getUTCFullYear(), ex).has(iso) };
+function somarUteis(iso, n, ex) { let d = new Date(iso + 'T12:00:00Z'); const passo = n < 0 ? -1 : 1; let f = Math.abs(n); while (f > 0) { d = new Date(d.getTime() + passo * 864e5); if (diaUtil(isoU(d), ex)) f-- } return isoU(d) }
+function dataMinimaPde(tipo, pref, base) {
+  const P = prazos(pref), b = base || hoje();
+  if (tipo === 'DEC Voluntário') return isoU(new Date(new Date(b + 'T12:00:00Z').getTime() + 864e5));
+  return somarUteis(b, tipo === 'PLV' ? P.prazoPlv : P.prazoPde, P.feriadosExtras);
+}
+const prazoTx = (tipo, pref) => { const P = prazos(pref); return tipo === 'DEC Voluntário' ? 'de um dia para o outro' : `${tipo === 'PLV' ? P.prazoPlv : P.prazoPde} dias úteis de antecedência` };
+/** Até quando a programação precisa confirmar (MIT 160806: confirmação até 3 dias úteis antes). */
+const confirmarAte = d => d.data ? somarUteis(d.data, -prazos(d.pref).confirmarAntes, prazos(d.pref).feriadosExtras) : '';
+/** Há quantas horas o pedido espera análise do fiscal (vermelho depois de 24 h). */
+function esperaTx(d) {
+  if (d.status !== 'solicitado' || !d.solicitadoEm) return '';
+  const h = Math.max(0, Math.floor((Date.now() - new Date(d.solicitadoEm).getTime()) / 36e5));
+  const t = h < 1 ? 'há menos de 1 h' : h < 48 ? `há ${h} h` : `há ${Math.floor(h / 24)} dias`;
+  return `<span class="small" style="color:${h >= 24 ? 'var(--bad)' : 'var(--muted,#6b7280)'};font-weight:${h >= 24 ? 700 : 400}">aguardando ${t}</span>`;
+}
+const DIAS_SEM = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+const duracaoTx = (a, b) => { const m = (+b.slice(0, 2) * 60 + +b.slice(3, 5)) - (+a.slice(0, 2) * 60 + +a.slice(3, 5)); return m > 0 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : '' };
+/** Texto na ordem do modelo do PDE (MIT 160806, Anexos I e II), para colar no sistema de programação. */
+function pdeTexto(d) {
+  const o = getObra(d.obra);
+  const postes = d.postes.map(k => o ? rotuloPoste(o, k).replace(/^Poste /, '') : k).join(', ');
+  return [
+    `${d.tipo === 'PDE' ? 'PEDIDO DE DESLIGAMENTO PARA REDE DE DISTRIBUIÇÃO' : d.tipo === 'PLV' ? 'PEDIDO DE LINHA VIVA' : 'DEC VOLUNTÁRIO'}${d.complexo === 'sim' ? ' (desligamento complexo)' : ''}`,
+    `Solicitante: ${[(sessDe(d.pref) || {}).div, d.empreiteira].filter(Boolean).join(' · ')}`,
+    `Instalação a ser interditada: ${d.tensao || 'MT'} · chave ${d.operacional || '—'}`,
+    `Local dos serviços: ${d.local || '—'}${d.municipio ? ' · ' + d.municipio : ''}`,
+    `Data do desligamento: ${dBR(d.data)} (${DIAS_SEM[new Date(d.data + 'T12:00:00').getDay()]})`,
+    `Período: das ${d.horaIni} às ${d.horaFim} · duração ${duracaoTx(d.horaIni, d.horaFim)}`,
+    `Nº de homens no trabalho: ${d.pessoas}`,
+    `Nº do desenho: ${d.projeto}${d.pep ? ' (PEP ' + d.pep + ')' : ''} · Nº das folhas: ${d.folhas || '—'}`,
+    `Postes: ${postes}`,
+    `Serviços a serem executados:\n${d.servicos || ''}`,
+    `Responsável pelo trabalho: ${d.encarregado} · ${d.telefone}`,
+    d.obs ? `Observações: ${d.obs}` : '',
+    `Aprovado: ${d.fiscal}`
+  ].filter(Boolean).join('\n');
+}
 const PDE_ST = { solicitado: ['alt', 'aguardando fiscal'], aprovado: ['ok', 'aprovado'], devolvido: ['bad', 'devolvido'], cancelado: ['', 'cancelado'] };
 const pdeChip = d => `<span class="chip ${PDE_ST[d.status] ? PDE_ST[d.status][0] : ''}">${PDE_ST[d.status] ? PDE_ST[d.status][1] : esc(d.status)}</span>`;
 const pdeResumo = () => S.sess.reduce((a, s) => { const r = (S.raw[s.pref] || {}).pde || {}; a.sol += r.solicitados || 0; a.dev += r.devolvidos || 0; a.tot += r.total || 0; return a }, { sol: 0, dev: 0, tot: 0 });
@@ -2436,7 +2494,7 @@ function iniciarPde(o, base) {
   VIEWER = montarPlanta(o, opts);
   const bot = $('.fbot');
   const barra = () => {
-    bot.innerHTML = `<div style="flex:1"><b>${base ? 'Corrigir pedido' : 'Novo PDE/PLV'}</b><div class="small muted">${sel.size ? sel.size + ' poste(s) marcado(s)' + (multi ? ' · use as abas para marcar postes das outras folhas' : '') : 'Toque nos postes onde a equipe vai trabalhar' + (multi ? ' (use as abas para trocar de folha)' : '')}</div></div>
+    bot.innerHTML = `<div style="flex:1"><b>${base ? 'Corrigir pedido' : souCopel() ? 'Novo DEC voluntário' : 'Novo PDE/PLV'}</b><div class="small muted">${sel.size ? sel.size + ' poste(s) marcado(s)' + (multi ? ' · use as abas para marcar postes das outras folhas' : '') : 'Toque nos postes onde a equipe vai trabalhar' + (multi ? ' (use as abas para trocar de folha)' : '')}</div></div>
       <button class="btn sm ghost" id="pdex">Cancelar</button><button class="btn sm pri" id="pdeok" ${sel.size ? '' : 'disabled'}>Continuar</button>`;
     $('#pdex').onclick = () => render();
     $('#pdeok').onclick = () => formPde(o, [...sel], base);
@@ -2445,7 +2503,10 @@ function iniciarPde(o, base) {
 }
 function formPde(o, keys, base) {
   const s = sessObra(o); const fis = fiscaisDe(s.pref); const ult = lsGet('fisc.pdeUlt', {});
-  const v = Object.assign({ tipo: 'PDE', fiscal: ult.fiscal || '', data: amanha(), horaIni: '08:00', horaFim: '17:00', pessoas: '', encarregado: ult.encarregado || S.nome || '', telefone: ult.telefone || lsGet('fisc.tel', ''), operacional: '', obs: '' }, base || {});
+  const copel = s.papel !== 'empreiteira';   // Copel (fiscalização/manutenção) só pede DEC voluntário
+  const tipos = copel ? ['DEC Voluntário'] : TIPOS_PDE;
+  const v = Object.assign({ tipo: copel ? 'DEC Voluntário' : 'PDE', fiscal: copel ? (s.responsavel || '') : ult.fiscal || '', horaIni: '08:00', horaFim: '17:00', pessoas: '', encarregado: ult.encarregado || (copel ? '' : S.nome) || '', telefone: ult.telefone || (copel ? '' : lsGet('fisc.tel', '')), operacional: '', tensao: 'MT', local: (lsGet('fisc.pdeLocal', {}) || {})[o.id] || '', obs: '' }, base || {});
+  if (!v.data || v.data < dataMinimaPde(v.tipo, s.pref)) v.data = dataMinimaPde(v.tipo, s.pref);
   const G = Object.fromEntries(keys.map(k => [k, gruposPoste(o, k)]));
   const bi = base && base.itens && Object.keys(base.itens).length ? base.itens : null;
   const marcado = (k, g) => g.fixo || !bi || !bi[k] || bi[k].includes(g.rot);
@@ -2455,21 +2516,25 @@ function formPde(o, keys, base) {
     <div style="display:flex;justify-content:space-between;align-items:center"><h4>${base ? 'Corrigir' : 'Solicitar'} PDE / PLV · ${esc(o.projeto)}</h4><button class="btn sm ghost" id="pfx">Voltar</button></div>
     ${base && base.motivo ? `<div class="note" style="background:#fee2e2;border-color:#fecaca;color:#991b1b">Devolvido pelo fiscal: ${esc(base.motivo)}</div>` : ''}
     <div class="small muted" style="margin:4px 0 8px">${esc(o.descricao || '')} · ${esc(o.municipio || '')} · ${keys.length} poste(s): ${esc(keys.map(k => rotuloPoste(o, k).replace(/^Poste /, '')).join(', '))} · folha ${esc(folhasTx(o, keys))}</div>
-    <div class="row2"><div><label class="f">Tipo</label><select class="i" id="ptipo">${opt(TIPOS_PDE, v.tipo)}</select></div>
-      <div><label class="f">Fiscal</label><select class="i" id="pfis"><option value="">Selecione…</option>${opt(fis, v.fiscal)}</select></div></div>
-    <label class="f">Nº operacional / PS / referência elétrica</label><input class="i" id="pop" value="${esc(v.operacional)}">
-    <div class="row2"><div><label class="f">Data dos trabalhos</label><input class="i" id="pdata" type="date" value="${esc(v.data)}"></div><div><label class="f">Pessoas na obra</label><input class="i" id="ppes" type="number" min="1" inputmode="numeric" value="${esc(v.pessoas)}" placeholder="obras + manutenção"></div></div>
+    <div class="row2"><div><label class="f">Tipo</label><select class="i" id="ptipo">${opt(tipos, v.tipo)}</select></div>
+      ${copel ? `<div><label class="f">Nº do DEC (se já criado)</label><input class="i" id="pnumc" placeholder="opcional"></div>` : `<div><label class="f">Fiscal</label><select class="i" id="pfis"><option value="">Selecione…</option>${opt(fis, v.fiscal)}</select></div>`}</div>
+    <div class="row2"><div style="flex:0 0 90px"><label class="f">Rede</label><select class="i" id="pten">${opt(['MT', 'BT'], v.tensao)}</select></div><div><label class="f">Chave que desliga o trecho</label><input class="i" id="pop" value="${esc(v.operacional)}" placeholder="nº operacional da chave"></div></div>
+    <label class="f">Local dos serviços (endereço e bairro)</label><input class="i" id="ploc" value="${esc(v.local)}">
+    <div class="row2"><div><label class="f">Data dos trabalhos</label><input class="i" id="pdata" type="date" value="${esc(v.data)}" min="${esc(dataMinimaPde(v.tipo, s.pref))}"><div class="small muted" id="pmin"></div></div><div><label class="f">Pessoas na obra</label><input class="i" id="ppes" type="number" min="1" inputmode="numeric" value="${esc(v.pessoas)}" placeholder="obras + manutenção"></div></div>
     <div class="row2"><div><label class="f">Início</label><select class="i" id="phi">${opt(HORAS, v.horaIni)}</select></div><div><label class="f">Término</label><select class="i" id="phf">${opt(HORAS, v.horaFim)}</select></div></div>
     <label class="f">O que será feito em cada poste neste dia</label>
     <div class="small muted">Desmarque o que fica para outro dia (ex.: hoje a troca do poste no PLV, amanhã o transformador no PDE). Retirada e instalação da mesma estrutura andam juntas.</div>
     <div id="pits">${keys.map(k => `<div class="pit" data-k="${esc(k)}"><b>${esc(rotuloPoste(o, k))}</b> <span class="small muted">· folha ${folhaDe(o, k) + 1}</span>
       ${G[k].map((g, j) => g.fixo ? `<div class="small" style="padding:4px 0">${esc(g.rot)}</div>` : `<label><input type="checkbox" data-g="${j}" ${marcado(k, g) ? 'checked' : ''}><span>${esc(g.rot)}</span></label>`).join('')}</div>`).join('')}</div>
-    <label class="f">Complemento</label><textarea class="i" id="pcomp" rows="3" placeholder="Pontos de aterramento, serviços com linha viva, desligamentos etc.">${esc(comp0)}</textarea>
+    <label class="f">Complemento</label><textarea class="i" id="pcomp" rows="3" placeholder="Informações para a programação: serviços com linha viva, manobras, observações etc.">${esc(comp0)}</textarea>
     <div class="row2"><div><label class="f">Encarregado</label><input class="i" id="penc" list="lenc" value="${esc(v.encarregado)}" autocomplete="off"><datalist id="lenc">${((S.raw[o.pref] || {}).encarregados || []).map(n => `<option value="${esc(n)}">`).join('')}</datalist></div><div><label class="f">Telefone do encarregado</label><input class="i" id="ptel" type="tel" inputmode="numeric" value="${esc(v.telefone)}"></div></div>
     <label class="f">Observações</label><input class="i" id="pobs" value="${esc(v.obs)}">
-    <label style="display:flex;gap:10px;align-items:flex-start;margin-top:14px;font-size:13.5px"><input type="checkbox" id="ptermo" style="width:22px;height:22px;flex:none;margin-top:1px"><span>Declaro que todas as informações preenchidas acima são fiéis ao projeto que me foi entregue.</span></label>
-    <button class="btn pri" id="penv" style="width:100%;margin-top:14px;padding:13px">${base ? 'Reenviar ao fiscal' : 'Enviar ao fiscal'}</button></div></div>`);
+    ${copel ? '' : `<label style="display:flex;gap:10px;align-items:flex-start;margin-top:14px;font-size:13.5px"><input type="checkbox" id="ptermo" style="width:22px;height:22px;flex:none;margin-top:1px"><span>Declaro que todas as informações preenchidas acima são fiéis ao projeto que me foi entregue.</span></label>`}
+    <button class="btn pri" id="penv" style="width:100%;margin-top:14px;padding:13px">${copel ? 'Registrar DEC voluntário' : base ? 'Reenviar ao fiscal' : 'Enviar ao fiscal'}</button></div></div>`);
   $('#pfx').onclick = closeLayer;
+  // data mínima conforme o tipo (PDE 10 / PLV 5 dias úteis; DEC voluntário de um dia para o outro)
+  const minUpd = () => { const t = $('#ptipo').value, m = dataMinimaPde(t, s.pref); $('#pdata').min = m; if (!$('#pdata').value || $('#pdata').value < m) $('#pdata').value = m; $('#pmin').textContent = `${t}: ${prazoTx(t, s.pref)} · a partir de ${dBR(m)}` };
+  $('#ptipo').onchange = minUpd; minUpd();
   const lerItens = () => { const it = {}; keys.forEach(k => { const box = $(`.pit[data-k="${CSS.escape(k)}"]`); it[k] = G[k].filter((g, j) => g.fixo || $(`input[data-g="${j}"]`, box).checked).map(g => g.rot) }); return it };
   $('#penv').onclick = async e => {
     const itens = lerItens(), comp = $('#pcomp').value.trim();
@@ -2477,19 +2542,25 @@ function formPde(o, keys, base) {
     if (vazio.length) return toast(`${vazio.map(k => rotuloPoste(o, k)).join(', ')} sem serviço marcado: marque um serviço ou volte e desmarque o poste`, 1);
     const servicos = [servicosDeItens(o, keys, itens), comp].filter(Boolean).join('\n');
     itens._complemento = comp;
-    const d = { id: base ? base.id : null, obra: o.id, tipo: $('#ptipo').value, fiscal: $('#pfis').value, postes: keys, folhas: folhasTx(o, keys), operacional: $('#pop').value.trim(), data: $('#pdata').value, horaIni: $('#phi').value, horaFim: $('#phf').value,
+    const d = { id: base ? base.id : null, obra: o.id, tipo: $('#ptipo').value, fiscal: copel ? v.fiscal : $('#pfis').value, postes: keys, folhas: folhasTx(o, keys), operacional: $('#pop').value.trim(), tensao: $('#pten').value, local: $('#ploc').value.trim(), data: $('#pdata').value, horaIni: $('#phi').value, horaFim: $('#phf').value,
       pessoas: $('#ppes').value, servicos, itens, encarregado: $('#penc').value.trim(), telefone: $('#ptel').value.replace(/\D/g, ''), obs: $('#pobs').value.trim(), nome: S.nome };
-    const falta = [!d.fiscal && 'fiscal', !d.operacional && 'nº operacional', !d.data && 'data', !(+d.pessoas > 0) && 'pessoas', !d.servicos && 'serviços', !d.encarregado && 'encarregado', d.telefone.length < 10 && 'telefone (com DDD)'].filter(Boolean);
+    if (copel) d.numeroPde = $('#pnumc').value.trim();
+    const falta = [!d.fiscal && (copel ? 'seu nome na chave de acesso' : 'fiscal'), !d.operacional && 'chave que desliga o trecho', !d.local && 'local dos serviços', !d.data && 'data', !(+d.pessoas > 0) && 'pessoas', !d.servicos && 'serviços', !d.encarregado && (copel ? 'responsável' : 'encarregado'), d.telefone.length < 10 && 'telefone (com DDD)'].filter(Boolean);
     if (falta.length) return toast('Preencha: ' + falta.join(', '), 1);
     if (d.horaFim <= d.horaIni) return toast('O término deve ser depois do início', 1);
-    if (d.data < hoje()) return toast('A data não pode ser no passado', 1);
-    if (!$('#ptermo').checked) return toast('Marque o termo de compromisso', 1);
+    const dm = dataMinimaPde(d.tipo, s.pref);
+    if (d.data < dm) return toast(`${d.tipo} precisa de ${prazoTx(d.tipo, s.pref)}: escolha a partir de ${dBR(dm)}`, 1);
+    if (!copel && !$('#ptermo').checked) return toast('Marque o termo de compromisso', 1);
     const b = e.currentTarget; b.disabled = true; b.textContent = 'Enviando…';
     try {
-      await api(s, 'solicitarPde', { pde: d });
-      lsSet('fisc.pdeUlt', { fiscal: d.fiscal, encarregado: d.encarregado, telefone: d.telefone });
-      closeLayer(); toast(`${d.tipo} enviado ao fiscal ${d.fiscal}`); await sincronizar(); go('pdes');
-    } catch (err) { toast(err.rede ? 'Sem conexão: o pedido precisa de internet.' : msgServidor(err), 1); b.disabled = false; b.textContent = base ? 'Reenviar ao fiscal' : 'Enviar ao fiscal' }
+      const j = await api(s, 'solicitarPde', { pde: d });
+      if (!copel) lsSet('fisc.pdeUlt', { fiscal: d.fiscal, encarregado: d.encarregado, telefone: d.telefone });
+      lsSet('fisc.pdeLocal', Object.assign(lsGet('fisc.pdeLocal', {}) || {}, { [o.id]: d.local }));   // o próximo pedido da mesma obra já vem com o endereço
+      closeLayer(); toast(copel ? (j.status === 'aprovado' ? `DEC voluntário nº ${d.numeroPde} registrado` : 'DEC voluntário registrado: informe o nº quando criar no sistema') : `${d.tipo} enviado ao fiscal ${d.fiscal}`); await sincronizar(); go('pdes');
+    } catch (err) {
+      if (err.codigo === 'prazo' && err.dados && err.dados.dataMinima) { $('#pdata').value = err.dados.dataMinima; $('#pdata').min = err.dados.dataMinima }
+      toast(err.rede ? 'Sem conexão: o pedido precisa de internet.' : msgServidor(err), 1); b.disabled = false; b.textContent = copel ? 'Registrar DEC voluntário' : base ? 'Reenviar ao fiscal' : 'Enviar ao fiscal'
+    }
   };
 }
 /* --- Campo: meus pedidos --- */
@@ -2521,7 +2592,7 @@ async function vPdes(app) {
       .sort((a, b) => String(a.data + a.horaIni).localeCompare(String(b.data + b.horaIni)));
     $('#ptb').innerHTML = erro && !L.length ? `<div class="empty">${esc(erro)}</div>` : V.length ? `<div style="overflow:auto"><table><thead><tr><th>Data</th><th>Tipo</th><th>Projeto</th><th>Empreiteira</th><th>Postes</th><th>Fiscal</th><th>Situação</th></tr></thead><tbody>${V.map(d => `<tr class="cl" data-pd="${esc(d.id)}">
       <td><b>${dBR(d.data)}</b><div class="small muted">${esc(d.horaIni)}–${esc(d.horaFim)}</div></td><td>${esc(d.tipo)}</td><td>${esc(d.projeto)}<div class="small muted">${esc(d.municipio)}</div></td><td>${esc(d.empreiteira)}<div class="small muted">${esc(d.encarregado)}</div></td>
-      <td class="n">${d.postes.length}<div class="small muted">folha ${esc(d.folhas)}</div></td><td>${esc(d.fiscal)}</td><td>${pdeChip(d)}${d.numeroPde ? `<div class="small muted">nº ${esc(d.numeroPde)}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+      <td class="n">${d.postes.length}<div class="small muted">folha ${esc(d.folhas)}</div></td><td>${esc(d.fiscal)}</td><td>${pdeChip(d)}${d.numeroPde ? `<div class="small muted">nº ${esc(d.numeroPde)}</div>` : ''}${esperaTx(d) ? `<div>${esperaTx(d)}</div>` : ''}${d.status === 'aprovado' && d.tipo !== 'DEC Voluntário' && d.data >= hoje() ? `<div class="small muted">confirmar até ${dBR(confirmarAte(d))}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : `<div class="empty">Nenhum pedido${st === 'solicitado' ? ' aguardando análise' : ''}${meus ? ' para você' : ''}.</div>`;
     $$('[data-pd]', app).forEach(r => r.onclick = () => detalhePde(L.find(x => x.id === r.dataset.pd)));
   };
@@ -2533,23 +2604,33 @@ function detalhePde(d) {
     <div style="position:relative;background:#eef1f5">${o ? '<div id="vw" data-h="min(80vh,760px)"></div>' : '<div class="empty">Obra não está mais ativa: planta indisponível.</div>'}</div>
     <div style="padding:18px;overflow:auto;max-height:86vh"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">${esc(d.tipo)} · ${esc(d.projeto)}</h2><button class="btn sm ghost" id="pdx">Fechar</button></div>
      <div style="margin:6px 0 10px">${pdeChip(d)}</div>
-     <div class="kv">${kv('Data', `${dBR(d.data)} · ${esc(d.horaIni)} às ${esc(d.horaFim)}`)}${kv('Empreiteira', esc(d.empreiteira))}${kv('Município', esc(d.municipio))}${kv('PEP', esc(d.pep))}
-      ${kv('Postes', `${d.postes.length} · ${esc(o ? d.postes.map(k => rotuloPoste(o, k).replace(/^Poste /, '')).join(', ') : d.postes.join(', '))}`)}${kv('Folha', esc(d.folhas))}${kv('Nº operacional', esc(d.operacional))}
+     <div style="margin:-4px 0 8px">${esperaTx(d)}</div>
+     <div class="kv">${kv('Data', `${dBR(d.data)} · ${esc(d.horaIni)} às ${esc(d.horaFim)}`)}${d.status === 'aprovado' && d.tipo !== 'DEC Voluntário' ? kv('Confirmação', `programação confirma até <b>${dBR(confirmarAte(d))}</b>`) : ''}${kv('Empreiteira', esc(d.empreiteira))}${kv('Local', esc(d.local))}${kv('Município', esc(d.municipio))}${kv('PEP', esc(d.pep))}
+      ${kv('Postes', `${d.postes.length} · ${esc(o ? d.postes.map(k => rotuloPoste(o, k).replace(/^Poste /, '')).join(', ') : d.postes.join(', '))}`)}${kv('Folha', esc(d.folhas))}${kv('Chave', esc((d.tensao ? d.tensao + ' · ' : '') + (d.operacional || '')))}${d.complexo === 'sim' ? kv('Complexo', 'sim') : ''}
       ${kv('Pessoas', esc(d.pessoas))}${kv('Encarregado', `${esc(d.encarregado)} · <a href="tel:${esc(d.telefone)}">${esc(d.telefone)}</a>`)}${kv('Fiscal', esc(d.fiscal))}${kv('Solicitado', `${dtBR(d.solicitadoEm)} por ${esc(d.solicitadoPor)}`)}
       ${kv('Observações', esc(d.obs))}${d.analisadoEm ? kv('Análise', `${dtBR(d.analisadoEm)} · ${esc(d.analisadoPor)}`) : ''}${d.motivo ? kv('Motivo', esc(d.motivo)) : ''}</div>
      <label class="f">Serviços a serem executados</label>${d.itens && Object.keys(d.itens).some(k => k[0] !== '_') ? `<div class="small" style="background:#f4f6f9;border-radius:8px;padding:8px">${d.postes.map(k => `<div style="margin:2px 0"><b>${esc(o ? rotuloPoste(o, k) : k)}</b>: ${esc((d.itens[k] || []).join('; '))}</div>`).join('')}${d.itens._complemento ? `<div style="margin-top:6px;white-space:pre-wrap"><b>Complemento</b>: ${esc(d.itens._complemento)}</div>` : ''}</div>`
        : `<div class="small" style="white-space:pre-wrap;background:#f4f6f9;border-radius:8px;padding:8px">${esc(d.servicos)}</div>`}
+     ${d.status === 'aprovado' ? `<button class="btn sm ghost" id="pcopy" style="width:100%;margin-top:12px">📋 Copiar PDE pronto (modelo do MIT 160806)</button>` : ''}
      ${d.status === 'solicitado' || d.status === 'devolvido' ? `<div style="background:#f4f6f9;border-radius:10px;padding:10px;margin-top:12px">
+       <button class="btn sm ghost" id="pcopy" style="width:100%;margin-bottom:8px">📋 Copiar PDE pronto (modelo do MIT 160806)</button>
        <label class="f" style="margin-top:0">Nº do ${esc(d.tipo)} criado no sistema *</label><input class="i" id="pnum" placeholder="obrigatório: o encarregado usa para ligar na central">
+       ${d.tipo === 'PDE' ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="pcpx"> Desligamento complexo (pede ${prazos(d.pref).prazoComplexo} dias úteis)</label><div id="pcpxn"></div>` : ''}
        <button class="btn pri" id="papr" style="width:100%;margin-top:10px">✔️ Aprovar</button>
-       <label class="f">Ou devolver para correção</label><input class="i" id="pmot" placeholder="motivo (ex.: falta ponto de aterramento)">
+       <label class="f">Ou devolver para correção</label><input class="i" id="pmot" placeholder="motivo (ex.: data fora do prazo)">
        <button class="btn sm" id="pdev" style="margin-top:8px;background:var(--bad);color:#fff">Devolver à empreiteira</button></div>` : ''}
     </div></div></div></div>`);
   $('#pdx').onclick = closeLayer; $('#pdov').onclick = e => { if (e.target.id === 'pdov') closeLayer() };
   if (o) { FOLHA = folhaDe(o, d.postes[0]); const sel = new Set(d.postes); VIEWER = montarPlanta(o, { decorar: L => L.map(m => Object.assign({}, m, { cls: (m.cls || '') + (sel.has(m.key) ? ' pdesel' : ' dim') })), onMarker: () => { } }) }
   const s = sessDe(d.pref);
   const acao = async (b, req) => { b.disabled = true; try { await api(s, 'analisarPde', Object.assign({ id: d.id }, req)); closeLayer(); toast(req.decisao === 'aprovar' ? 'Pedido aprovado' : 'Pedido devolvido à empreiteira'); await sincronizar(); vPdes($('#app')) } catch (e) { toast(msgServidor(e), 1); b.disabled = false } };
-  $('#papr') && ($('#papr').onclick = e => { const n = $('#pnum').value.trim(); if (!n) { $('#pnum').focus(); return toast('Informe o nº do ' + d.tipo + ': o encarregado precisa dele para ligar na central', 1) } acao(e.currentTarget, { decisao: 'aprovar', numeroPde: n }) });
+  $('#pcopy') && ($('#pcopy').onclick = async () => toast(await copiarTexto(pdeTexto(d)) ? 'PDE copiado: cole no sistema de programação' : 'Não deu para copiar', !1));
+  // complexo: 15 dias úteis contados do pedido; fora disso, oferece devolver já pedindo a nova data
+  const minCpx = () => somarUteis(String(d.solicitadoEm || '').slice(0, 10) || hoje(), prazos(d.pref).prazoComplexo, prazos(d.pref).feriadosExtras);
+  const devNova = m => `<div class="note" style="margin-top:8px;background:#fee2e2;border-color:#fecaca;color:#991b1b">Complexo pede a data a partir de <b>${dBR(m)}</b>; o pedido é para ${dBR(d.data)}.<button class="btn sm" id="pdevn" style="margin-top:8px;width:100%;background:var(--bad);color:#fff">Devolver pedindo nova data a partir de ${dBR(m)}</button></div>`;
+  const ligarDevNova = m => $('#pdevn') && ($('#pdevn').onclick = e => acao(e.currentTarget, { decisao: 'devolver', motivo: `Desligamento complexo: precisa de ${prazos(d.pref).prazoComplexo} dias úteis. Escolha uma data a partir de ${dBR(m)}.` }));
+  $('#pcpx') && ($('#pcpx').onchange = e => { const m = minCpx(); $('#pcpxn').innerHTML = e.target.checked && d.data < m ? devNova(m) : ''; $('#papr').disabled = e.target.checked && d.data < m; ligarDevNova(m) });
+  $('#papr') && ($('#papr').onclick = e => { const n = $('#pnum').value.trim(); if (!n) { $('#pnum').focus(); return toast('Informe o nº do ' + d.tipo + ': o encarregado precisa dele para ligar na central', 1) } acao(e.currentTarget, { decisao: 'aprovar', numeroPde: n, complexo: !!($('#pcpx') && $('#pcpx').checked) }) });
   $('#pdev') && ($('#pdev').onclick = e => { const m = $('#pmot').value.trim(); if (!m) return toast('Informe o motivo', 1); acao(e.currentTarget, { decisao: 'devolver', motivo: m }) });
 }
 
