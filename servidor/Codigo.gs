@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.19';
+const VERSAO_SERVIDOR = '1.20';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -20,8 +20,50 @@ const TIPOS_DOC = ['AES', 'BMD parcial', 'BMD final', 'BMD', 'FF', 'Vistoria', '
 const COLS_ASS = ['id', 'empresa', 'nome', 'cargo', 'imgId', 'pinHash', 'sal', 'criadoEm', 'criadoPor', 'ativo', 'tentativas', 'ultimoUso', 'aceiteTermo'];
 const TERMO_VERSAO = 'termo-v1';
 const COLS_PDE = ['id', 'obra', 'projeto', 'pep', 'municipio', 'empreiteira', 'tipo', 'fiscal', 'postes', 'folhas', 'operacional', 'data', 'horaIni', 'horaFim',
-  'pessoas', 'servicos', 'encarregado', 'telefone', 'obs', 'status', 'numeroPde', 'motivo', 'solicitadoEm', 'solicitadoPor', 'analisadoEm', 'analisadoPor', 'alteradoEm', 'itens'];
+  'pessoas', 'servicos', 'encarregado', 'telefone', 'obs', 'status', 'numeroPde', 'motivo', 'solicitadoEm', 'solicitadoPor', 'analisadoEm', 'analisadoPor', 'alteradoEm', 'itens',
+  'local', 'tensao', 'complexo'];
 const TIPOS_PDE = ['PDE', 'PLV', 'DEC Voluntário'];
+/* ---------- prazos de PDE/PLV (MIT 160806) em dias úteis: sem sábado, domingo e feriados nacionais + PR ---------- */
+const PRAZOS_PDE_PADRAO = { prazoPde: 10, prazoPlv: 5, prazoComplexo: 15, confirmarAntes: 3 };
+function prazosPde() {
+  const c = lerConfig(); const o = {};
+  Object.keys(PRAZOS_PDE_PADRAO).forEach(function (k) { const v = parseInt(c[k], 10); o[k] = v >= 0 ? v : PRAZOS_PDE_PADRAO[k]; });
+  o.feriadosExtras = String(c.feriadosExtras || '');   // datas aaaa-mm-dd ou dd/mm/aaaa separadas por vírgula (feriado municipal etc.)
+  return o;
+}
+function pascoa(a) {
+  const b = a % 19, c = Math.floor(a / 100), d = a % 100, e = Math.floor(c / 4), f = c % 4, g = Math.floor((c + 8) / 25), h = Math.floor((c - g + 1) / 3);
+  const i = (19 * b + c - e - h + 15) % 30, k = Math.floor(d / 4), l = d % 4, m = (32 + 2 * f + 2 * k - i - l) % 7, n = Math.floor((b + 11 * i + 22 * m) / 451);
+  const mes = Math.floor((i + m - 7 * n + 114) / 31), dia = ((i + m - 7 * n + 114) % 31) + 1;
+  return new Date(Date.UTC(a, mes - 1, dia));
+}
+function isoUTC(d) { return d.toISOString().slice(0, 10); }
+/** Feriados nacionais, Sexta-feira Santa, Carnaval e Corpus Christi, e 19/12 (Emancipação do Paraná). */
+function feriadosAno(a, extras) {
+  const L = ['01-01', '04-21', '05-01', '09-07', '10-12', '11-02', '11-15', '11-20', '12-19', '12-25'].map(function (md) { return a + '-' + md; });
+  const p = pascoa(a).getTime(), dd = function (n) { return isoUTC(new Date(p + n * 864e5)); };
+  L.push(dd(-48), dd(-47), dd(-2), dd(60));
+  String(extras || '').split(/[,;\s]+/).forEach(function (x) {
+    const m = x.match(/^(\d{4})-(\d{2})-(\d{2})$/) || x.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (m) L.push(m[1].length === 4 ? m[1] + '-' + m[2] + '-' + m[3] : m[3] + '-' + m[2] + '-' + m[1]);
+  });
+  return L;
+}
+function diaUtil(iso, extras) { const d = new Date(iso + 'T12:00:00Z'), w = d.getUTCDay(); return w !== 0 && w !== 6 && feriadosAno(d.getUTCFullYear(), extras).indexOf(iso) < 0; }
+/** Soma n dias úteis a uma data (aaaa-mm-dd); n < 0 volta. */
+function somarUteis(iso, n, extras) {
+  let d = new Date(iso + 'T12:00:00Z'); const passo = n < 0 ? -1 : 1; let falta = Math.abs(n);
+  while (falta > 0) { d = new Date(d.getTime() + passo * 864e5); if (diaUtil(isoUTC(d), extras)) falta--; }
+  return isoUTC(d);
+}
+function hojeLocal() { return Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'America/Sao_Paulo', 'yyyy-MM-dd'); }
+/** Primeira data permitida para o tipo, contando a partir de uma data-base (aaaa-mm-dd). */
+function dataMinimaPde(tipo, base, P) {
+  P = P || prazosPde();
+  if (tipo === 'DEC Voluntário') return isoUTC(new Date(new Date(base + 'T12:00:00Z').getTime() + 864e5));
+  return somarUteis(base, tipo === 'PLV' ? P.prazoPlv : P.prazoPde, P.feriadosExtras);
+}
+const dBRs = function (iso) { const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[3] + '/' + m[2] + '/' + m[1] : iso; };
 const COLS_SIM = ['projeto', 'versao', 'pep_status', 'us_prevista', 'us_mobilizacao', 'us_campo', 'postes', 'atualizadoEm'];
 const PEP_FINAIS = ['CONC', 'ENCE']; // status PEP que tiram o projeto da fila do simulacao_ps
 const COLS_AES = ['id', 'aes', 'emitidaEm', 'orgao', 'empreiteiraAes', 'cnpj', 'empreiteira', 'contrato', 'item', 'progOrc', 'pep', 'pepOdd',
@@ -140,6 +182,10 @@ function garantirEstrutura() {
     if (nome === 'chaves') sh.getRange(2, 2, sh.getMaxRows() - 1, 1).setDataValidation(
       SpreadsheetApp.newDataValidation().requireValueInList(PAPEIS, true).setAllowInvalid(true).build());
   });
+  // prazos do PDE/PLV ficam visíveis (e editáveis) na aba config
+  const cfg = lerConfig();
+  Object.keys(PRAZOS_PDE_PADRAO).forEach(function (k) { if (cfg[k] === undefined) salvarConfig(k, PRAZOS_PDE_PADRAO[k]); });
+  if (cfg.feriadosExtras === undefined) salvarConfig('feriadosExtras', '');
   PropertiesService.getScriptProperties().setProperty('estrutura', VERSAO_SERVIDOR);
 }
 function estruturaEmDia() {
@@ -267,6 +313,7 @@ function dados(p, req) {
   if (p.papel === 'empreiteira') out.encarregados = listaEncarregados(p.empresa);
   out.sim = lerSimMap();
   out.fiscais = listaFiscais();
+  out.prazosPde = prazosPde();
   if (p.papel === 'gestor') out.aes = ler('aes').filter(function (a) { return !a.obra; });
   return out;
 }
@@ -1124,39 +1171,50 @@ function pdes(p, req) {
   return { ok: true, pdes: L.map(pdePublico) };
 }
 function solicitarPde(p, req) {
-  if (p.papel !== 'empreiteira') return { ok: false, erro: 'o pedido de PDE/PLV é feito pela empreiteira' };
   const d = req.pde || {};
+  const copel = p.papel !== 'empreiteira';
+  // a Copel (fiscalização/manutenção) também pode pedir DEC voluntário; PDE e PLV continuam com a empreiteira
+  if (copel && d.tipo !== 'DEC Voluntário') return { ok: false, erro: 'pela Copel só dá para pedir DEC voluntário; PDE e PLV são pedidos pela empreiteira' };
   const o = ler('obras').filter(function (x) { return x.id === d.obra; })[0];
   if (!o) return { ok: false, erro: 'obra não encontrada ou já encerrada' };
-  if (norm(o.empreiteira) !== norm(p.empresa)) return { ok: false, erro: 'esta obra não é da sua empresa' };
+  if (!copel && norm(o.empreiteira) !== norm(p.empresa)) return { ok: false, erro: 'esta obra não é da sua empresa' };
+  if (copel && !d.fiscal) d.fiscal = p.responsavel || '';
   const falta = [];
   if (TIPOS_PDE.indexOf(d.tipo) < 0) falta.push('tipo');
   if (!d.postes || !d.postes.length) falta.push('postes');
-  ['fiscal', 'operacional', 'data', 'horaIni', 'horaFim', 'servicos', 'encarregado', 'telefone'].forEach(function (k) { if (!String(d[k] || '').trim()) falta.push(k); });
+  ['fiscal', 'operacional', 'local', 'data', 'horaIni', 'horaFim', 'servicos', 'encarregado', 'telefone'].forEach(function (k) { if (!String(d[k] || '').trim()) falta.push(k === 'operacional' ? 'chave que desliga o trecho' : k); });
   if (!(Number(d.pessoas) > 0)) falta.push('pessoas');
   if (falta.length) return { ok: false, erro: 'preencha: ' + falta.join(', ') };
   if (String(d.horaFim) <= String(d.horaIni)) return { ok: false, erro: 'a hora de término deve ser depois do início' };
+  const P = prazosPde(), min = dataMinimaPde(d.tipo, hojeLocal(), P);
+  if (String(d.data) < min) return { ok: false, codigo: 'prazo', dataMinima: min, erro: d.tipo + ' precisa de ' + (d.tipo === 'DEC Voluntário' ? '1 dia' : (d.tipo === 'PLV' ? P.prazoPlv : P.prazoPde) + ' dias úteis') + ' de antecedência: escolha a partir de ' + dBRs(min) };
   const agora = agoraIso();
   const campos = {
     obra: o.id, projeto: o.projeto, pep: o.pep || '', municipio: o.municipio || '', empreiteira: o.empreiteira, tipo: d.tipo, fiscal: d.fiscal,
-    postes: JSON.stringify(d.postes), folhas: d.folhas || '', operacional: d.operacional, data: d.data, horaIni: d.horaIni, horaFim: d.horaFim,
+    postes: JSON.stringify(d.postes), folhas: d.folhas || '', operacional: d.operacional, local: String(d.local).trim(), tensao: d.tensao === 'BT' ? 'BT' : 'MT',
+    data: d.data, horaIni: d.horaIni, horaFim: d.horaFim,
     pessoas: String(Number(d.pessoas)), servicos: d.servicos, encarregado: d.encarregado, telefone: String(d.telefone).replace(/\D/g, ''), obs: d.obs || '',
     itens: JSON.stringify(d.itens || {}), status: 'solicitado', motivo: '', solicitadoEm: agora, solicitadoPor: d.nome || p.responsavel || p.empresa, alteradoEm: agora
   };
-  let id = d.id, ok = false;
+  // DEC voluntário pedido pela própria Copel: se já vier com o nº, nasce aprovado
+  const numCopel = copel ? String(d.numeroPde || '').trim() : '';
+  if (numCopel) Object.assign(campos, { status: 'aprovado', numeroPde: numCopel, analisadoEm: agora, analisadoPor: p.responsavel || p.papel });
+  let id = d.id, ok = false, erro = 'pedido já aprovado não pode ser alterado';
   comTrava(function () {
     const atual = id ? ler('pde').filter(function (x) { return x.id === id; })[0] : null;
     if (atual) {   // correção de um pedido devolvido
       if (atual.status === 'aprovado') return;
+      if (!copel && norm(atual.empreiteira) !== norm(p.empresa)) { erro = 'pedido de outra empresa'; return; }
       ok = atualizarLinha('pde', id, campos);
     } else {
       id = 'PDE' + Date.now().toString(36) + Math.floor(Math.random() * 1e3).toString(36);
-      campos.id = id; campos.numeroPde = ''; campos.analisadoEm = ''; campos.analisadoPor = '';
+      campos.id = id; if (!numCopel) { campos.numeroPde = ''; campos.analisadoEm = ''; campos.analisadoPor = ''; }
+      campos.complexo = '';
       anexar('pde', campos); ok = true;
     }
     if (ok) marcarAlteracao();
   });
-  return ok ? { ok: true, id: id } : { ok: false, erro: 'pedido já aprovado não pode ser alterado' };
+  return ok ? { ok: true, id: id, status: campos.status } : { ok: false, erro: erro };
 }
 function analisarPde(p, req) {
   if (p.papel === 'empreiteira') return { ok: false, erro: 'quem analisa o pedido é o fiscal' };
@@ -1168,7 +1226,13 @@ function analisarPde(p, req) {
     // o encarregado usa esse número para ligar na central: sem ele o PDE aprovado não serve em campo
     const num = String(req.numeroPde || '').trim();
     if (!num) return { ok: false, erro: 'informe o nº do ' + (d.tipo || 'PDE') + ' criado no sistema' };
-    campos = { status: 'aprovado', numeroPde: num, motivo: '', analisadoEm: agora, analisadoPor: p.responsavel || p.papel, alteradoEm: agora };
+    // desligamento complexo (classificado pelo sistema de programação): 15 dias úteis contados do pedido
+    const complexo = !!req.complexo && d.tipo === 'PDE';
+    if (complexo) {
+      const P = prazosPde(), base = String(d.solicitadoEm || '').slice(0, 10) || hojeLocal(), min = somarUteis(base, P.prazoComplexo, P.feriadosExtras);
+      if (String(d.data) < min) return { ok: false, codigo: 'prazo', dataMinima: min, erro: 'desligamento complexo precisa de ' + P.prazoComplexo + ' dias úteis: a data teria de ser a partir de ' + dBRs(min) + '. Devolva pedindo nova data.' };
+    }
+    campos = { status: 'aprovado', numeroPde: num, complexo: complexo ? 'sim' : '', motivo: '', analisadoEm: agora, analisadoPor: p.responsavel || p.papel, alteradoEm: agora };
   }
   else if (req.decisao === 'devolver') {
     if (!String(req.motivo || '').trim()) return { ok: false, erro: 'informe o motivo da devolução' };
