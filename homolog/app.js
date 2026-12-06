@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.20.2';
+const VERSAO_APP = '1.21.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -1182,6 +1182,64 @@ function resumoAlteracoes(o) {
     alt.length && alt.length + ' poste(s) alterado(s): ' + alt.join('; '),
     nao.length && nao.length + ' poste(s) não executado(s): ' + nao.join('; ')].filter(Boolean).join('\n');
 }
+/* ===== coordenadas dos postes (levantamento GEO / MIT 163101) =====
+   GPS do celular (WGS84 ≈ SIRGAS 2000) convertido para SAD69/96 com os parâmetros do IBGE e projetado em UTM.
+   Não substitui receptor geodésico: a precisão é a do celular e não há arquivo RINEX. */
+const ELIP = { wgs: { a: 6378137, f: 1 / 298.257223563 }, sad: { a: 6378160, f: 1 / 298.25 } };
+function geo2ecef(lat, lon, e) { const e2 = e.f * (2 - e.f), r = Math.PI / 180, sl = Math.sin(lat * r), N = e.a / Math.sqrt(1 - e2 * sl * sl); return [N * Math.cos(lat * r) * Math.cos(lon * r), N * Math.cos(lat * r) * Math.sin(lon * r), N * (1 - e2) * sl] }
+function ecef2geo(x, y, z, e) { const e2 = e.f * (2 - e.f), p = Math.hypot(x, y); let la = Math.atan2(z, p * (1 - e2)); for (let i = 0; i < 6; i++) { const s = Math.sin(la), N = e.a / Math.sqrt(1 - e2 * s * s); la = Math.atan2(z + e2 * N * s, p) } return [la * 180 / Math.PI, Math.atan2(y, x) * 180 / Math.PI] }
+function paraSad69(lat, lon) { const [x, y, z] = geo2ecef(lat, lon, ELIP.wgs); return ecef2geo(x + 67.35, y - 3.88, z + 38.22, ELIP.sad) }
+const fusoUtm = lon => Math.floor((lon + 180) / 6) + 1;
+function utm(lat, lon, e, zona) {
+  const k0 = 0.9996, a = e.a, e2 = e.f * (2 - e.f), ep2 = e2 / (1 - e2), r = Math.PI / 180, la = lat * r, lo = lon * r, lon0 = (zona * 6 - 183) * r;
+  const N = a / Math.sqrt(1 - e2 * Math.sin(la) ** 2), T = Math.tan(la) ** 2, C = ep2 * Math.cos(la) ** 2, A = Math.cos(la) * (lo - lon0);
+  const M = a * ((1 - e2 / 4 - 3 * e2 ** 2 / 64 - 5 * e2 ** 3 / 256) * la - (3 * e2 / 8 + 3 * e2 ** 2 / 32 + 45 * e2 ** 3 / 1024) * Math.sin(2 * la) + (15 * e2 ** 2 / 256 + 45 * e2 ** 3 / 1024) * Math.sin(4 * la) - (35 * e2 ** 3 / 3072) * Math.sin(6 * la));
+  const E = k0 * N * (A + (1 - T + C) * A ** 3 / 6 + (5 - 18 * T + T * T + 72 * C - 58 * ep2) * A ** 5 / 120) + 500000;
+  const Nn = k0 * (M + N * Math.tan(la) * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * A ** 4 / 24 + (61 - 58 * T + T * T + 600 * C - 330 * ep2) * A ** 6 / 720));
+  return [E, lat < 0 ? Nn + 10000000 : Nn];
+}
+/** Postes executados da obra com a coordenada do último registro de execução (retiradas ficam de fora). */
+function coordPostes(o) {
+  const I = S.idx[o.id]; if (!I) return [];
+  const L = [];
+  const add = (nome, st, situ, acao) => {
+    const ex = st.hist.filter(r => EXEC.has(r.tipo) && !r.invalido); if (!ex.length) return;
+    const ultimo = ex[ex.length - 1], comGps = [...ex].reverse().find(r => r.gps && r.gps.lat != null && r.gps.lat !== '');
+    const g = comGps ? comGps.gps : null;
+    const deslocado = (ultimo.alt || []).includes('Poste deslocado');
+    const it = { nome, situ: situ || (deslocado ? 'Deslocado' : 'Conforme projeto'), acao: acao || '', data: ultimo.dataExec || '', obs: String(ultimo.obs || '').trim(), deslocado: situ === 'Fora do projeto' || deslocado };
+    if (g) {
+      const lat = Number(g.lat), lon = Number(g.lon), z = fusoUtm(lon), [sla, slo] = paraSad69(lat, lon);
+      Object.assign(it, { lat, lon, fuso: z, sad: utm(sla, slo, ELIP.sad, z), sir: utm(lat, lon, ELIP.wgs, z), prec: g.precisao === '' || g.precisao == null ? null : Number(g.precisao), origem: g.origem === 'foto' ? 'foto' : 'celular' });
+    }
+    L.push(it);
+  };
+  for (const p of (o.postes || [])) { if (p.acao === 'retirar') continue; const st = I.postes.get('P' + p.n); if (st) add('P' + p.n, st, null, p.acao) }
+  I.novos.forEach((n, i) => { const st = I.postes.get(n.key); if (st) add('N' + (i + 1), st, 'Fora do projeto', '') });
+  return L;
+}
+function baixarTexto(txt, nome, tipo) { const url = URL.createObjectURL(new Blob([txt], { type: tipo })); const a = document.createElement('a'); a.href = url; a.download = nome; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000) }
+function exportarCoord(o, fmt, soDesl) {
+  const L = coordPostes(o).filter(p => p.lat != null && (!soDesl || p.deslocado));
+  if (!L.length) return toast('Nenhum poste com GPS para exportar', 1);
+  const base = 'coordenadas_' + (o.projeto || o.id) + (soDesl ? '_deslocados' : '');
+  const n2 = v => v.toFixed(2).replace('.', ','), n6 = v => v.toFixed(7).replace('.', ',');
+  if (fmt === 'csv') {
+    const cab = ['Projeto', 'Poste', 'Situação', 'Ação no projeto', 'Data execução', 'Fuso UTM', 'E SAD69/96', 'N SAD69/96', 'E SIRGAS 2000', 'N SIRGAS 2000', 'Latitude WGS84', 'Longitude WGS84', 'Precisão (m)', 'Acima de 5 m', 'Origem do GPS', 'Observação'];
+    const q = v => /[;"\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+    const lin = L.map(p => [o.projeto, p.nome, p.situ, p.acao, p.data ? dBR(p.data) : '', p.fuso + 'S', n2(p.sad[0]), n2(p.sad[1]), n2(p.sir[0]), n2(p.sir[1]), n6(p.lat), n6(p.lon), p.prec == null ? 'sem informação' : p.prec, p.prec == null ? '?' : p.prec > 5 ? 'SIM' : 'não', p.origem, p.obs].map(q).join(';'));
+    return baixarTexto('﻿' + [cab.join(';'), ...lin].join('\r\n'), base + '.csv', 'text/csv;charset=utf-8');
+  }
+  if (fmt === 'kml') {
+    const x = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const pm = L.map(p => `<Placemark><name>${x(p.nome)}</name><styleUrl>#${p.prec != null && p.prec > 5 ? 'ruim' : 'ok'}</styleUrl><description>${x(p.situ + (p.data ? ' · ' + dBR(p.data) : '') + ' · ±' + (p.prec == null ? '?' : p.prec) + ' m' + (p.obs ? ' · ' + p.obs : ''))}</description><Point><coordinates>${p.lon},${p.lat},0</coordinates></Point></Placemark>`).join('');
+    return baixarTexto(`<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${x(base)}</name><Style id="ok"><IconStyle><color>ff00aa00</color></IconStyle></Style><Style id="ruim"><IconStyle><color>ff0080ff</color></IconStyle></Style>${pm}</Document></kml>`, base + '.kml', 'application/vnd.google-earth.kml+xml');
+  }
+  // DXF em UTM SAD69/96: ponto + nome de cada poste (camada POSTES; acima de 5 m na camada PRECISAO_ACIMA_5M)
+  const ent = L.map(p => { const ly = p.prec != null && p.prec > 5 ? 'PRECISAO_ACIMA_5M' : 'POSTES', [E, N] = p.sad;
+    return `0\nPOINT\n8\n${ly}\n10\n${E.toFixed(3)}\n20\n${N.toFixed(3)}\n30\n0.0\n0\nTEXT\n8\n${ly}\n10\n${(E + 1.5).toFixed(3)}\n20\n${(N + 1.5).toFixed(3)}\n30\n0.0\n40\n2.0\n1\n${p.nome}\n` }).join('');
+  baixarTexto(`0\nSECTION\n2\nENTITIES\n${ent}0\nENDSEC\n0\nEOF\n`, base + '_SAD69-96_UTM' + L[0].fuso + 'S.dxf', 'application/dxf');
+}
 async function copiarTexto(t) {
   try { await navigator.clipboard.writeText(t); return true } catch (e) { }
   const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
@@ -1990,8 +2048,16 @@ async function cardDocsObra(o) {
   const ra = pode ? resumoAlteracoes(o) : '';
   const boxAlt = ra ? `<details style="background:#f4f6f9;border-radius:10px;padding:8px 10px;margin-bottom:8px"><summary class="small" style="cursor:pointer"><b>Alterações de campo</b> · para a justificativa do BMD no SAP</summary>
      <div id="ralt" class="small" style="white-space:pre-wrap;margin-top:6px">${esc(ra)}</div><button class="btn sm ghost" id="ralc" style="margin-top:8px">Copiar texto</button></details>` : '';
-  el.innerHTML = `<h3>${hist ? 'Documentos' : 'Medições e documentos'}</h3>${avisoFinal}${boxAlt}<div id="dresumo" class="small" style="margin-bottom:6px"></div><div id="dlist" class="small muted">Carregando…</div>
+  // coordenadas dos postes executados, para o levantamento GEO (CSV/KML/DXF)
+  const CP = coordPostes(o), cpG = CP.filter(p => p.lat != null), cpR = cpG.filter(p => p.prec != null && p.prec > 5), cpD = cpG.filter(p => p.deslocado);
+  const boxCoord = CP.length ? `<details style="background:#f4f6f9;border-radius:10px;padding:8px 10px;margin-bottom:8px"><summary class="small" style="cursor:pointer"><b>Coordenadas dos postes</b> · para o levantamento GEO</summary>
+     <div class="small" style="margin-top:6px"><b>${cpG.length}</b> de ${CP.length} poste(s) executado(s) com GPS${cpR.length ? ` · <b style="color:#c66a00">${cpR.length} acima de 5 m</b>` : ''}${CP.length - cpG.length ? ` · ${CP.length - cpG.length} sem GPS` : ''}.</div>
+     <div class="small muted" style="margin-top:4px">GPS do celular convertido para SAD69/96 e SIRGAS 2000 (UTM). É referência da fiscalização: não substitui receptor geodésico nem gera o arquivo RINEX.</div>
+     ${cpD.length ? `<label class="small" style="display:flex;gap:6px;align-items:center;margin-top:8px"><input type="checkbox" id="cpdes"> Só postes deslocados e fora do projeto (${cpD.length})</label>` : ''}
+     <div style="display:flex;gap:6px;margin-top:8px"><button class="btn sm ghost" data-cp="csv" style="flex:1">CSV</button><button class="btn sm ghost" data-cp="kml" style="flex:1">KML</button><button class="btn sm ghost" data-cp="dxf" style="flex:1">DXF</button></div></details>` : '';
+  el.innerHTML = `<h3>${hist ? 'Documentos' : 'Medições e documentos'}</h3>${avisoFinal}${boxAlt}${boxCoord}<div id="dresumo" class="small" style="margin-bottom:6px"></div><div id="dlist" class="small muted">Carregando…</div>
    ${pode ? (hist ? boxHist : (medida ? boxEnc + boxParcial.replace('id="fparc" style="', 'id="fparc" style="display:none;') : boxParcial + boxEnc.replace('id="fenc" style="', 'id="fenc" style="display:none;'))) : ''}`;
+  el.querySelectorAll('[data-cp]').forEach(b => b.onclick = () => exportarCoord(o, b.dataset.cp, !!($('#cpdes') && $('#cpdes').checked)));
   const c = DOCS_CACHE[o.id]; let L, erro;
   if (c && Date.now() - c.t < 30000) ({ L, erro } = c); else { ({ L, erro } = await listarDocs({ obra: o.id, pref: o.pref })); if (!erro) DOCS_CACHE[o.id] = { t: Date.now(), L, erro } }
   const dl = $('#dlist'); if (!dl || getObra(S.obraId) !== o) return;
