@@ -7,11 +7,11 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.20';
+const VERSAO_SERVIDOR = '1.21';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
-  'postes', 'criadoPor', 'criadoEm', 'atualizadoEm', 'concluidaEm', 'resumo', 'pep', 'encerramento', 'folhas'];
+  'postes', 'criadoPor', 'criadoEm', 'atualizadoEm', 'concluidaEm', 'resumo', 'pep', 'encerramento', 'folhas', 'chave'];
 const COLS_REGS = ['id', 'obra', 'poste', 'tipo', 'alt', 'obs', 'fotoId', 'lat', 'lon', 'gpsOrigem', 'precisao', 'dataExec',
   'marcadoEm', 'recebidoEm', 'nome', 'empresa', 'x', 'y', 'invalido', 'invalidadoPor', 'alteradoEm', 'folha'];
 const COLS_DOCS = ['id', 'obra', 'projeto', 'pep', 'empreiteira', 'tipo', 'nome', 'pdfId', 'hash', 'enviadoPor', 'enviadoEm', 'status',
@@ -269,6 +269,10 @@ function doPost(e) {
       case 'cancelarPde': return json(cancelarPde(p, req));
       case 'removerAes': return json(removerAes(p, req));
       case 'simulacaoPendentes': return json(simulacaoPendentes(p, req));
+      case 'chavesPendentes': return json(chavesPendentes(p, req));
+      case 'gravarChave': return json(gravarChave(p, req));
+      case 'recalcularChave': return json(recalcularChave(p, req));
+      case 'localizacao': return json(localizacao(p, req));
       case 'importarSimulacao': return json(importarSimulacao(p, req));
       case 'cadastrarAssinante': return json(cadastrarAssinante(p, req));
       case 'imgAssinante': return json(imgAssinante(p, req));
@@ -321,6 +325,7 @@ function normObra(o) {
   try { o.postes = JSON.parse(o.postes || '[]'); } catch (err) { o.postes = []; }
   try { o.resumo = o.resumo ? JSON.parse(o.resumo) : null; } catch (err) { o.resumo = null; }
   try { o.folhas = o.folhas ? JSON.parse(o.folhas) : []; } catch (err) { o.folhas = []; }
+  try { o.chave = o.chave ? JSON.parse(o.chave) : null; } catch (err) { o.chave = null; }
   return o;
 }
 function normReg(r) {
@@ -479,6 +484,7 @@ function atualizarObra(p, req) {
     if (req.campos && req.campos[k] !== undefined) campos[k] = k === 'postes' ? JSON.stringify(req.campos[k]) : req.campos[k];
   });
   campos.atualizadoEm = agoraIso();
+  if (req.limparChave) campos.chave = '';   // localização mudou: a ponte recalcula a chave
   let ok = false;
   comTrava(function () { ok = atualizarLinha('obras', req.id, campos); marcarAlteracao(); });
   return ok ? { ok: true } : { ok: false, erro: 'obra não encontrada' };
@@ -1242,6 +1248,77 @@ function analisarPde(p, req) {
   comTrava(function () { ok = atualizarLinha('pde', d.id, campos); marcarAlteracao(); });
   return { ok: ok };
 }
+/* ---------- chave que desliga o trecho (calculada pela ponte na rede Copel, com a topologia do Denodo) ---------- */
+// origens de localização boas o bastante para achar o trecho (centro do município não serve)
+const LOC_PRECISA = ['qr', 'utm', 'coordenada', 'link', 'gps'];
+/** Extrai lat/lon de um link do Google Maps, "geo:" ou "lat, lon". */
+function coordsDeTexto(t) {
+  t = decodeURIComponent(String(t || '')).replace(/\+/g, ' ');
+  const ok = function (a, b) { a = Number(a); b = Number(b); return a < -19 && a > -30 && b < -44 && b > -58 ? { lat: a, lon: b } : null; };
+  let m = t.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/); if (m && ok(m[1], m[2])) return ok(m[1], m[2]);
+  m = t.match(/[?&](?:q|ll|query|destination)=(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/); if (m && ok(m[1], m[2])) return ok(m[1], m[2]);
+  m = t.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/); if (m && ok(m[1], m[2])) return ok(m[1], m[2]);
+  m = t.match(/geo:(-?\d+\.\d+),(-?\d+\.\d+)/); if (m && ok(m[1], m[2])) return ok(m[1], m[2]);
+  m = t.match(/(-\d{1,2}[.,]\d{3,})\s*[,; ]\s*(-\d{1,2}[.,]\d{3,})/); if (m) return ok(m[1].replace(',', '.'), m[2].replace(',', '.'));
+  return null;
+}
+/** Segue o redirecionamento de links curtos do Google Maps (maps.app.goo.gl, goo.gl/maps). */
+function expandirLink(url) {
+  let u = String(url || '').trim();
+  for (let i = 0; i < 5; i++) {
+    if (!/^https:\/\/([a-z0-9-]+\.)*(goo\.gl|google\.[a-z.]+|app\.goo\.gl)\//i.test(u)) break;
+    const r = UrlFetchApp.fetch(u, { followRedirects: false, muteHttpExceptions: true });
+    const h = r.getHeaders(); const loc = h.Location || h.location;
+    if (!loc) break; u = loc;
+  }
+  return u;
+}
+/** Rode uma vez no editor depois de colar este código: autoriza o servidor a abrir links curtos do Google Maps. */
+function autorizar() { UrlFetchApp.fetch('https://www.google.com', { muteHttpExceptions: true }); }
+/** Link do Google Maps (curto ou longo) ou "lat, lon" → coordenada. */
+function localizacao(p, req) {
+  if (p.papel === 'empreiteira') return { ok: false, erro: 'sem permissão' };
+  const t = String(req.texto || '').trim();
+  let c = coordsDeTexto(t);
+  if (!c && /^https?:\/\//i.test(t)) { try { c = coordsDeTexto(expandirLink(t)); } catch (err) { return { ok: false, erro: 'não deu para abrir o link: ' + err.message }; } }
+  return c ? { ok: true, lat: +c.lat.toFixed(7), lon: +c.lon.toFixed(7) } : { ok: false, erro: 'não achei coordenada nesse link/texto' };
+}
+/** Para a ponte: obras ativas com localização precisa e sem chave calculada. Sem localização boa, usa o GPS dos registros. */
+function chavesPendentes(p, req) {
+  if (p.papel !== 'gestor') return { ok: false, erro: 'sem permissão' };
+  const regs = ler('registros');
+  const gpsPorObra = {};
+  regs.forEach(function (r) { if (r.lat !== '' && r.lon !== '' && r.invalido !== 'SIM') (gpsPorObra[r.obra] = gpsPorObra[r.obra] || []).push([Number(r.lat), Number(r.lon)]); });
+  const med = function (a) { a = a.slice().sort(function (x, y) { return x - y; }); return a[Math.floor(a.length / 2)]; };
+  const L = [];
+  ler('obras').forEach(function (o) {
+    if (o.status === 'concluida' || o.status === 'cancelada' || String(o.chave || '').trim()) return;
+    let lat = Number(o.lat), lon = Number(o.lon), origem = o.locOrigem;
+    if (LOC_PRECISA.indexOf(origem) < 0 || !lat || !lon) {
+      const g = gpsPorObra[o.id];
+      if (!g || !g.length) return;   // sem localização boa: espera o gestor informar ou o primeiro registro com GPS
+      lat = med(g.map(function (x) { return x[0]; })); lon = med(g.map(function (x) { return x[1]; })); origem = 'gps';
+    }
+    L.push({ id: o.id, projeto: o.projeto, municipio: o.municipio, lat: lat, lon: lon, origem: origem });
+  });
+  return { ok: true, pendentes: L };
+}
+function gravarChave(p, req) {
+  if (p.papel !== 'gestor') return { ok: false, erro: 'sem permissão' };
+  const r = req.resultado || {};
+  r.calcEm = agoraIso();
+  let ok = false;
+  comTrava(function () { ok = atualizarLinha('obras', req.id, { chave: JSON.stringify(r), atualizadoEm: agoraIso() }); if (ok) marcarAlteracao(); });
+  return ok ? { ok: true } : { ok: false, erro: 'obra não encontrada' };
+}
+/** Fiscal/gestor pedem novo cálculo (a ponte refaz na próxima rodada). */
+function recalcularChave(p, req) {
+  if (p.papel === 'empreiteira') return { ok: false, erro: 'sem permissão' };
+  let ok = false;
+  comTrava(function () { ok = atualizarLinha('obras', req.id, { chave: '', atualizadoEm: agoraIso() }); if (ok) marcarAlteracao(); });
+  return ok ? { ok: true } : { ok: false, erro: 'obra não encontrada' };
+}
+
 function cancelarPde(p, req) {
   const d = pdesVisiveis(p).filter(function (x) { return x.id === req.id; })[0];
   if (!d) return { ok: false, erro: 'pedido não encontrado' };
