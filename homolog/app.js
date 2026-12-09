@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.24.0';
+const VERSAO_APP = '1.24.1';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -510,6 +510,12 @@ const COR_ALIM = ['#d97706', '#2563eb', '#7c3aed', '#0891b2', '#db2777', '#65a30
 const corAlim = a => COR_ALIM[[...String(a)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % COR_ALIM.length];
 const COR_POSTE = { ok: '#16a34a', alt: '#ea580c', bad: '#dc2626', novo: '#9333ea', fis: '#2563eb', rep: '#dc2626' };
 let MAPA = null;
+// símbolos no padrão de diagrama unifilar: chave = círculo com a lâmina (NF fechada / NA aberta), trafo = dois círculos
+const SIMB = {
+  chNF: (z = 16, c = '#111827') => `<svg width="${z}" height="${z}" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#fff" stroke="${c}" stroke-width="1.6"/><line x1="3.5" y1="8" x2="12.5" y2="8" stroke="${c}" stroke-width="2" stroke-linecap="round"/></svg>`,
+  chNA: (z = 16) => `<svg width="${z}" height="${z}" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#fff" stroke="#dc2626" stroke-width="1.6"/><line x1="3.5" y1="10.5" x2="11.5" y2="4.5" stroke="#dc2626" stroke-width="2" stroke-linecap="round"/></svg>`,
+  trafo: (z = 18) => `<svg width="${z}" height="${z}" viewBox="0 0 18 18"><circle cx="6.5" cy="9" r="5" fill="#fff" stroke="#7c3aed" stroke-width="1.6"/><circle cx="11.5" cy="9" r="5" fill="none" stroke="#7c3aed" stroke-width="1.6"/></svg>`
+};
 async function mapaPainel(el, obras) {
   const Lf = await leaflet();
   if (MAPA) { try { MAPA.remove() } catch (e) { } MAPA = null }
@@ -547,16 +553,17 @@ async function mapaPainel(el, obras) {
     let R; try { R = await redeDaObra(o) } catch (e) { carregadas.delete(o.id); $('#mapinfo') && ($('#mapinfo').textContent = 'Rede da obra ' + o.projeto + ': ' + msgServidor(e)); return }
     const g = Lf.layerGroup().addTo(gRede);
     Lf.circle(R.centro, { renderer: cv, radius: R.raio || 1000, color: '#64748b', weight: 1, dashArray: '4 6', fill: false, interactive: false }).addTo(g);
-    (R.t || []).forEach(([alim, tr, bloco, geo]) => Lf.polyline(geo, { renderer: cv, color: corAlim(alim), weight: tr === 'T' ? 3.5 : 2.2, opacity: .9 }).addTo(g)
+    (R.t || []).forEach(([alim, tr, bloco, geo]) => Lf.polyline(geo, { renderer: cv, color: corAlim(alim), weight: tr === 'T' ? 3.2 : 2, opacity: .85, lineCap: 'round', lineJoin: 'round', smoothFactor: 1.5 }).addTo(g)
       .bindPopup(`<b>Trecho MT</b><br>alimentador ${esc(alim)} · ${tr === 'T' ? 'tronco' : 'ramal'}<br>bloco ${esc(bloco)}`));
-    (R.p || []).forEach(([la, lo, cod, tp]) => Lf.circleMarker([la, lo], { renderer: cv, radius: 2.6, color: '#334155', weight: 1, fillColor: '#cbd5e1', fillOpacity: 1 }).addTo(g)
+    (R.p || []).forEach(([la, lo, cod, tp]) => Lf.circleMarker([la, lo], { renderer: cv, radius: 3, color: '#475569', weight: 1.2, fillColor: '#fff', fillOpacity: 1 }).addTo(g)
       .bindPopup(`<b>Poste</b> ${esc(cod)}${tp ? '<br>tipo ' + esc(tp) : ''}`));
-    (R.x || []).forEach(([la, lo, num, kva]) => Lf.marker([la, lo], { icon: Lf.divIcon({ className: 'trmk', html: '▲', iconSize: [14, 14], iconAnchor: [7, 8] }) }).addTo(g)
+    (R.x || []).forEach(([la, lo, num, kva]) => Lf.marker([la, lo], { icon: Lf.divIcon({ className: 'trmk', html: SIMB.trafo(), iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(g)
       .bindPopup(`<b>Transformador</b> ${esc(num)}${kva ? '<br>' + fmt1(kva) + ' kVA' : ''}`));
     const alvo = o.chave && o.chave.chave ? norm(o.chave.chave).replace(/\s/g, '') : '';
     (R.c || []).forEach(([la, lo, nome, pos, end, alim]) => {
       const dest = alvo && norm(nome).replace(/\s/g, '') === alvo;
-      Lf.marker([la, lo], { zIndexOffset: dest ? 900 : 300, icon: Lf.divIcon({ className: 'chmk' + (pos === 'A' ? ' na' : '') + (dest ? ' alvo' : ''), html: `<i></i>${dest ? `<b>${esc(nome)}</b>` : ''}`, iconSize: null, iconAnchor: [6, 6] }) }).addTo(g)
+      const sv = pos === 'A' ? SIMB.chNA(dest ? 22 : 16) : SIMB.chNF(dest ? 22 : 16);
+      Lf.marker([la, lo], { zIndexOffset: dest ? 900 : 300, icon: Lf.divIcon({ className: 'chmk' + (dest ? ' alvo' : ''), html: `<span class="sv">${sv}</span>${dest ? `<b>${esc(nome)}</b>` : ''}`, iconSize: null, iconAnchor: dest ? [11, 11] : [8, 8] }) }).addTo(g)
         .bindPopup(`<b>Chave ${esc(nome)}</b><br>${pos === 'A' ? 'normalmente ABERTA (NA) · ponto de anel' : 'normalmente fechada (NF)'}${end ? '<br>' + esc(end) : ''}${alim ? '<br>alimentador ' + esc(alim) : ''}${dest ? `<br><b>chave que desliga o trecho da obra ${esc(o.projeto)}</b>` : ''}`);
     });
     $('#mapinfo') && ($('#mapinfo').textContent = `Rede carregada: ${carregadas.size} obra(s)`);
@@ -567,7 +574,7 @@ async function mapaPainel(el, obras) {
   const semLoc = obras.length - pts.length, semRede = copel ? obras.filter(o => posObra(o) && !o.rede).length : 0;
   $('#mapleg').innerHTML = `<span class="lg"><i style="background:var(--pend)"></i>obra sem início</span><span class="lg"><i style="background:var(--or)"></i>em execução</span><span class="lg"><i style="background:var(--ok)"></i>executada</span>
     · postes: <span class="lg"><i style="background:${COR_POSTE.ok}"></i>conforme</span><span class="lg"><i style="background:${COR_POSTE.alt}"></i>alterado</span><span class="lg"><i style="background:${COR_POSTE.bad}"></i>não exec./reprovado</span><span class="lg"><i style="background:${COR_POSTE.fis}"></i>aprovado</span>
-    ${copel ? '· rede: <span class="lg"><i style="background:#cbd5e1;border:1px solid #334155"></i>poste</span><span class="lg"><i class="sq"></i>chave NF</span><span class="lg"><i class="sq na"></i>chave NA</span><span class="lg">▲ trafo</span> · aproxime (zoom de rua) para ver a rede' : ''}
+    ${copel ? `· rede: <span class="lg"><i style="background:#fff;border:1.5px solid #475569"></i>poste</span><span class="lg">${SIMB.chNF(14)} chave NF</span><span class="lg">${SIMB.chNA(14)} chave NA</span><span class="lg">${SIMB.trafo(16)} trafo</span> · aproxime (zoom de rua) para ver a rede` : ''}
     ${semLoc ? `<div class="muted">${semLoc} obra(s) sem localização.</div>` : ''}${semRede ? `<div class="muted">${semRede} obra(s) ainda sem a rede de 1 km (a ponte busca na próxima rodada).</div>` : ''}`;
 }
 function desenharMapa(el,obras){
