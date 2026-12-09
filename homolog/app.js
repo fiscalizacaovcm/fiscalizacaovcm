@@ -3,14 +3,15 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.22.0';
+const VERSAO_APP = '1.23.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
 const LIB = {
   pdf: PDFJS_BASE + 'pdf.min.js',
   pdfw: PDFJS_BASE + 'pdf.worker.min.js',
-  pdflib: './pdf-lib.min.js'
+  pdflib: './pdf-lib.min.js',
+  jsqr: './jsqr.min.js'
 };
 /* fontes-padrão e cmaps: sem eles o texto em fontes não embutidas (Arial etc.) some da imagem */
 const PDF_OPTS = { isEvalSupported: false, disableFontFace: true, standardFontDataUrl: PDFJS_BASE + 'standard_fonts/', cMapUrl: PDFJS_BASE + 'cmaps/', cMapPacked: true };
@@ -719,6 +720,7 @@ function renderObraSide() {
   $$('[data-pk]', side).forEach(el => el.onclick = () => { SEL = el.dataset.pk; irParaPoste(o, SEL, OPTS_OBRA); renderObraSide() });
   ligarFiscalWeb(o, side);
   { const c = document.createElement('div'); c.className = 'card'; c.id = 'docsobra'; side.insertBefore(c, side.children[1] || null); cardDocsObra(o) }
+  if (souCopel() && !o.historico) { const c = document.createElement('div'); c.className = 'card'; c.id = 'redeobra'; side.insertBefore(c, side.children[2] || null); cardRede(o, c) }
   $('#addf') && ($('#addf').onclick = () => escolherPdf(f => processarPdf(f, o)));
   $('#regp') && ($('#regp').onclick = e => refazerPlanta(o, e.currentTarget));
 }
@@ -770,13 +772,23 @@ function formCampos(o, emps, divs) {
 function lerForm(root){const v={};$$('[name]',root).forEach(i=>{v[i.name]=i.type==='number'?(i.value===''?null:Number(i.value)):i.value.trim()});return v}
 function editarObra(o) {
   const emps = [...new Set(S.obras.map(x => x.empreiteira).filter(Boolean))];
+  const locTx = { qr: 'QR code do projeto', utm: 'coordenada UTM do desenho', coordenada: 'coordenada do desenho', link: 'link informado', gps: 'GPS dos registros', municipio: 'centro do município (imprecisa)' }[o.locOrigem] || 'não informada';
   openLayer(`<div class="ov"><div class="box" style="max-width:560px"><h2>Editar dados · ${esc(o.projeto)}</h2><div id="ef">${formCampos(o, emps)}</div>
+    <label class="f">Localização da obra <span class="muted">· hoje: ${esc(locTx)}${o.lat != null ? ` (${o.lat}, ${o.lon})` : ''}</span></label><input class="i" id="eloc" placeholder="cole o link do Google Maps ou “-24.2271, -50.2168” para trocar">
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn ghost" id="x">Cancelar</button><button class="btn pri" id="ok">Salvar</button></div></div></div>`);
   $('#x').onclick = closeLayer;
   $('#ok').onclick = async () => {
     const v = lerForm($('#ef')); delete v.projeto;
-    if (v.municipio && v.municipio !== o.municipio && o.locOrigem !== 'utm') { const c = PRMAP.c.find(z => z[0] === v.municipio); if (c) { v.lat = c[1]; v.lon = c[2]; v.locOrigem = 'municipio' } }
-    try { $('#ok').disabled = true; await api(sessObra(o), 'atualizarObra', { id: o.id, campos: v }); closeLayer(); toast('Dados salvos'); sincronizar() } catch (e) { $('#ok').disabled = false; toast('Não foi possível salvar: ' + e.message, 1) }
+    if (v.municipio && v.municipio !== o.municipio && !['utm', 'qr', 'coordenada', 'link'].includes(o.locOrigem)) { const c = PRMAP.c.find(z => z[0] === v.municipio); if (c) { v.lat = c[1]; v.lon = c[2]; v.locOrigem = 'municipio' } }
+    let limparChave = false;
+    const lt = $('#eloc').value.trim();
+    if (lt) {
+      let c = coordsDeTexto(lt);
+      if (!c) { try { const j = await api(sessObra(o), 'localizacao', { texto: lt }); c = { lat: j.lat, lon: j.lon } } catch (e) { return toast('Localização: ' + msgServidor(e), 1) } }
+      if (!c) return toast('Não achei coordenada nesse link', 1);
+      Object.assign(v, { lat: +c.lat.toFixed(7), lon: +c.lon.toFixed(7), locOrigem: 'link' }); limparChave = true;   // a ponte recalcula a chave com o ponto novo
+    }
+    try { $('#ok').disabled = true; await api(sessObra(o), 'atualizarObra', { id: o.id, campos: v, limparChave }); closeLayer(); toast('Dados salvos'); sincronizar() } catch (e) { $('#ok').disabled = false; toast('Não foi possível salvar: ' + e.message, 1) }
   };
 }
 
@@ -923,6 +935,26 @@ function vNova(app) {
 }
 let FILA_PDF = [];
 function loadScript(src){return new Promise((ok,ko)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>ko(new Error('não carregou '+src));document.head.appendChild(s)})}
+/* ===== localização da obra pelo QR code do projeto ===== */
+/** Extrai lat/lon de link do Google Maps, "geo:" ou "lat, lon" (mesma regra do servidor). */
+function coordsDeTexto(t) {
+  try { t = decodeURIComponent(String(t || '')) } catch (e) { t = String(t || '') }
+  t = t.replace(/\+/g, ' ');
+  const ok = (a, b) => { a = Number(a); b = Number(b); return a < -19 && a > -30 && b < -44 && b > -58 ? { lat: a, lon: b } : null };
+  const R = [/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/, /[?&](?:q|ll|query|destination)=(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/, /@(-?\d+\.\d+),(-?\d+\.\d+)/, /geo:(-?\d+\.\d+),(-?\d+\.\d+)/];
+  for (const re of R) { const m = t.match(re); if (m && ok(m[1], m[2])) return ok(m[1], m[2]) }
+  const m = t.match(/(-\d{1,2}[.,]\d{3,})\s*[,; ]\s*(-\d{1,2}[.,]\d{3,})/); return m ? ok(m[1].replace(',', '.'), m[2].replace(',', '.')) : null;
+}
+/** Procura um QR code na imagem da folha (inteira e depois por quadrantes, que pega QR pequeno). */
+async function lerQr(cv) {
+  if (!window.jsQR) await loadScript(LIB.jsqr);
+  const ctx = cv.getContext('2d'), W = cv.width, H = cv.height, op = { inversionAttempts: 'dontInvert' };
+  const tenta = (x, y, w, h) => { const im = ctx.getImageData(x, y, w, h); const r = window.jsQR(im.data, w, h, op); return r && r.data ? r.data : null };
+  let r = tenta(0, 0, W, H); if (r) return r;
+  const cw = Math.ceil(W * .6), ch = Math.ceil(H * .6);
+  for (const [x, y] of [[W - cw, H - ch], [W - cw, 0], [0, H - ch], [0, 0]]) { r = tenta(x, y, cw, ch); if (r) return r }
+  return null;
+}
 async function pdfLib() { if (window.pdfjsLib) return window.pdfjsLib; await loadScript(LIB.pdfw); await loadScript(LIB.pdf); return window.pdfjsLib }
 function escolherPdf(cb) { const i = document.createElement('input'); i.type = 'file'; i.accept = 'application/pdf'; i.onchange = () => { const f = i.files[0]; f && cb(f) }; i.click() }
 const MAX_FOLHAS = 10;
@@ -947,9 +979,11 @@ async function lerPaginas(file, st) {
     const vp = page.getViewport({ scale }); const cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
     const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
     await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    let qr = null;   // QR code com a localização da obra (Google Maps)
+    if (!pags.some(p => p.qr)) { st(pre + 'procurando o QR code da localização…'); try { qr = await lerQr(cv) } catch (e) { console.warn('qr', e) } }
     const png = await new Promise(r => cv.toBlob(r, 'image/jpeg', .86));
     cv.width = cv.height = 1; try { page.cleanup() } catch (e) { }
-    pags.push({ R, png, url: URL.createObjectURL(png), w: Math.round(vp.width), h: Math.round(vp.height) });
+    pags.push({ R, png, qr, url: URL.createObjectURL(png), w: Math.round(vp.width), h: Math.round(vp.height) });
   }
   return { pags, total: doc.numPages };
 }
@@ -983,6 +1017,13 @@ async function processarPdf(file, obraAdd) {
     if (!loc && R0.R.ll) loc = { lat: +R0.R.ll.lat.toFixed(6), lon: +R0.R.ll.lon.toFixed(6), src: 'coordenada' };
     if (!loc && municipio) { const c = PRMAP.c.find(z => z[0] === municipio); loc = { lat: c[1], lon: c[2], src: 'municipio' } }
     const divs = S.sess.filter(s => s.papel === 'gestor');
+    // QR code do projeto (link do Google Maps) é a localização mais confiável; link curto o servidor abre
+    const qrTx = (pags.find(pg => pg.qr) || {}).qr;
+    if (qrTx) {
+      let c = coordsDeTexto(qrTx);
+      if (!c && /^https?:\/\//i.test(qrTx) && divs[0]) { st('Abrindo o link do QR code…'); try { const j = await api(divs[0], 'localizacao', { texto: qrTx }); c = { lat: j.lat, lon: j.lon } } catch (e) { console.warn('qr link', e) } }
+      if (c) loc = { lat: +c.lat.toFixed(7), lon: +c.lon.toFixed(7), src: 'qr' };
+    }
     NOVA = {
       modo: obraAdd ? 'add' : 'novo', obra: obraAdd || null, file, folhas: pags.map(pg => ({ png: pg.png, url: pg.url, w: pg.w, h: pg.h })), f: 0,
       postes: J.postes, rep: J.rep, total, ignoradas,
@@ -1025,7 +1066,7 @@ function editorNova() {
     <div id="psel"></div>
     ${ja ? `<div class="note" style="margin-top:10px">Já existe uma obra com o projeto ${esc(ja.projeto)}. Salvar vai criar outra obra separada. Para incluir folhas numa obra que já existe, abra a obra e use “+ Adicionar folha”.</div>` : ''}
     ${add ? `<div class="note" style="margin-top:10px;background:#f4f6f9;border-color:var(--ln);color:var(--tx)">As folhas e os postes daqui vão ser acrescentados à obra ${esc(N.obra.projeto)} (hoje com ${N.obra.folhas.length} folha${N.obra.folhas.length > 1 ? 's' : ''} e ${(N.obra.postes || []).length} postes). Número de poste que já existe na obra não é repetido.${N.ignoradas ? ` ${N.ignoradas} folha(s) do PDF já estavam na obra e foram ignoradas.` : ''}</div>`
-      : `<div class="note" style="margin-top:10px;background:#f4f6f9;border-color:var(--ln);color:var(--tx)">Localização: ${N.loc ? (N.loc.src === 'utm' ? `coordenada UTM do desenho (${fmt1(N.utm.e)}, ${fmt1(N.utm.n)})` : N.loc.src === 'coordenada' ? `coordenada do desenho (${N.loc.lat}, ${N.loc.lon})` : `centro do município de ${esc(N.campos.municipio)}`) : 'não encontrada no PDF. Informe o município ou ela virá do GPS dos registros.'}</div>`}
+      : `<div class="note" style="margin-top:10px;background:#f4f6f9;border-color:var(--ln);color:var(--tx)">Localização: ${N.loc ? (N.loc.src === 'qr' ? `QR code do projeto (${N.loc.lat}, ${N.loc.lon})` : N.loc.src === 'utm' ? `coordenada UTM do desenho (${fmt1(N.utm.e)}, ${fmt1(N.utm.n)})` : N.loc.src === 'coordenada' ? `coordenada do desenho (${N.loc.lat}, ${N.loc.lon})` : `centro do município de ${esc(N.campos.municipio)}`) : 'não encontrada no PDF. Informe o município ou ela virá do GPS dos registros.'}</div>`}
     ${N.avisoProjeto ? `<div class="note" style="margin-top:10px;background:#fee2e2;border-color:#fecaca;color:#991b1b">⚠️ ${esc(N.avisoProjeto)}</div>` : ''}${N.origemProjeto === 'nome' ? `<div class="note" style="margin-top:10px">O carimbo não trouxe o número do projeto; usei o do nome do arquivo (${esc(N.campos.projeto)}).</div>` : ''}
     ${add ? '' : `<div id="aesnote">${aesNotaHtml(N)}</div>`}
     <div id="nf" class="${add ? 'hidden' : ''}">${add ? '' : formCampos(N.campos, emps, N.divs)}</div>
@@ -1181,6 +1222,33 @@ function resumoAlteracoes(o) {
   return [nov.length && nov.length + ' poste(s) novo(s) fora do projeto: ' + nov.join('; '),
     alt.length && alt.length + ' poste(s) alterado(s): ' + alt.join('; '),
     nao.length && nao.length + ' poste(s) não executado(s): ' + nao.join('; ')].filter(Boolean).join('\n');
+}
+/* ===== rede: chave que desliga o trecho (calculada pela ponte com a topologia do Denodo) ===== */
+const LOC_BOA = ['qr', 'utm', 'coordenada', 'link', 'gps'];
+function chaveResumo(o) {
+  const c = o.chave;
+  if (c && c.chave) return { ok: true, c };
+  if (c && c.erro) return { ok: false, tx: 'A ponte não achou a chave: ' + c.erro };
+  if (!LOC_BOA.includes(o.locOrigem)) return { ok: false, tx: 'Falta a localização precisa da obra (o PDF não tinha QR code). O gestor informa em “Editar dados” ou ela vem do GPS do primeiro registro em campo.' };
+  return { ok: false, tx: 'Aguardando a ponte da rede Copel calcular (roda de 30 em 30 min no horário comercial).' };
+}
+function chaveHtml(c, curto) {
+  return `<b style="font-size:15px">${esc(c.chave)}</b>${c.end ? ` <span class="small muted">· ${esc(c.end)}</span>` : ''}
+    <div class="small muted" style="margin-top:2px">alimentador ${esc(c.alim)} · ${esc(c.tronco)} · trecho a ${c.dist} m da obra</div>
+    ${c.anel && c.anel.length ? `<div class="small" style="margin-top:4px"><b>Anel</b> · dá para manobrar por: ${c.anel.map(a => `${esc(a.chave)}${a.alim ? ` (alim ${esc(a.alim)})` : ''}`).join(', ')}</div>` : `<div class="small muted">Radial (sem ponto de anel na área desligada)</div>`}
+    ${!curto && c.alternativas && c.alternativas.length ? `<div class="small" style="margin-top:4px;color:#92400e">Atenção: outro trecho a ${c.alternativas[0].dist} m${c.alternativas[0].chave ? ` (chave ${esc(c.alternativas[0].chave)})` : ''}. Confira no projeto qual é o certo.</div>` : ''}
+    ${!curto && c.cadeia && c.cadeia.length > 1 ? `<div class="small muted" style="margin-top:4px">Até a subestação: ${c.cadeia.map(esc).join(' ← ')}</div>` : ''}`;
+}
+function cardRede(o, el) {
+  const r = chaveResumo(o);
+  el.innerHTML = `<h3>Rede · chave que desliga o trecho</h3>${r.ok ? chaveHtml(r.c) : `<div class="small muted">${esc(r.tx)}</div>`}
+    <div style="display:flex;gap:8px;align-items:center;margin-top:8px">${r.ok && r.c.calcEm ? `<span class="small muted" style="flex:1">calculada em ${dBR(String(r.c.calcEm).slice(0, 10))}${r.c.origem ? ' · ponto: ' + esc({ qr: 'QR code', utm: 'UTM do desenho', coordenada: 'coordenada do desenho', link: 'link informado', gps: 'GPS dos registros' }[r.c.origem] || r.c.origem) : ''}</span>` : '<span style="flex:1"></span>'}
+    ${o.chave ? '<button class="btn sm ghost" id="rcalc">Recalcular</button>' : ''}</div>
+    <div class="small muted" style="margin-top:6px">Sugestão pela topologia do GEO: confira antes de usar no PDE.</div>`;
+  $('#rcalc', el) && ($('#rcalc', el).onclick = async e => {
+    e.currentTarget.disabled = true;
+    try { await api(sessObra(o), 'recalcularChave', { id: o.id }); toast('A ponte recalcula na próxima rodada'); await sincronizar() } catch (err) { e.currentTarget.disabled = false; toast(msgServidor(err), 1) }
+  });
 }
 /* ===== coordenadas dos postes (levantamento GEO / MIT 163101) =====
    GPS do celular (WGS84 ≈ SIRGAS 2000) convertido para SAD69/96 com os parâmetros do IBGE e projetado em UTM.
@@ -2507,6 +2575,8 @@ function formPde(o, keys, base) {
   const tipos = copel ? ['DEC Voluntário'] : TIPOS_PDE;
   const v = Object.assign({ tipo: copel ? 'DEC Voluntário' : 'PDE', fiscal: copel ? (s.responsavel || '') : ult.fiscal || '', horaIni: '08:00', horaFim: '17:00', pessoas: '', encarregado: ult.encarregado || (copel ? '' : S.nome) || '', telefone: ult.telefone || (copel ? '' : lsGet('fisc.tel', '')), operacional: '', tensao: 'MT', local: (lsGet('fisc.pdeLocal', {}) || {})[o.id] || '', obs: '' }, base || {});
   if (!v.data || v.data < dataMinimaPde(v.tipo, s.pref)) v.data = dataMinimaPde(v.tipo, s.pref);
+  const sugCh = o.chave && o.chave.chave ? o.chave : null;   // chave calculada pela ponte (topologia do GEO)
+  if (!v.operacional && sugCh) v.operacional = sugCh.chave;
   const G = Object.fromEntries(keys.map(k => [k, gruposPoste(o, k)]));
   const bi = base && base.itens && Object.keys(base.itens).length ? base.itens : null;
   const marcado = (k, g) => g.fixo || !bi || !bi[k] || bi[k].includes(g.rot);
@@ -2519,6 +2589,7 @@ function formPde(o, keys, base) {
     <div class="row2"><div><label class="f">Tipo</label><select class="i" id="ptipo">${opt(tipos, v.tipo)}</select></div>
       ${copel ? `<div><label class="f">Nº do DEC (se já criado)</label><input class="i" id="pnumc" placeholder="opcional"></div>` : `<div><label class="f">Fiscal</label><select class="i" id="pfis"><option value="">Selecione…</option>${opt(fis, v.fiscal)}</select></div>`}</div>
     <div class="row2"><div style="flex:0 0 90px"><label class="f">Rede</label><select class="i" id="pten">${opt(['MT', 'BT'], v.tensao)}</select></div><div><label class="f">Chave que desliga o trecho</label><input class="i" id="pop" value="${esc(v.operacional)}" placeholder="nº operacional da chave"></div></div>
+    ${sugCh ? `<div class="small" style="background:#eff6ff;border-radius:8px;padding:6px 8px;margin-top:4px">Sugestão pela rede: <b>${esc(sugCh.chave)}</b> (trecho a ${sugCh.dist} m)${sugCh.anel && sugCh.anel.length ? ` · anel: manobra por ${sugCh.anel.map(a => esc(a.chave)).join(', ')}` : ' · radial'}. Confira no projeto.</div>` : ''}
     <label class="f">Local dos serviços (endereço e bairro)</label><input class="i" id="ploc" value="${esc(v.local)}">
     <div class="row2"><div><label class="f">Data dos trabalhos</label><input class="i" id="pdata" type="date" value="${esc(v.data)}" min="${esc(dataMinimaPde(v.tipo, s.pref))}"><div class="small muted" id="pmin"></div></div><div><label class="f">Pessoas na obra</label><input class="i" id="ppes" type="number" min="1" inputmode="numeric" value="${esc(v.pessoas)}" placeholder="obras + manutenção"></div></div>
     <div class="row2"><div><label class="f">Início</label><select class="i" id="phi">${opt(HORAS, v.horaIni)}</select></div><div><label class="f">Término</label><select class="i" id="phf">${opt(HORAS, v.horaFim)}</select></div></div>
@@ -2606,7 +2677,7 @@ function detalhePde(d) {
      <div style="margin:6px 0 10px">${pdeChip(d)}</div>
      <div style="margin:-4px 0 8px">${esperaTx(d)}</div>
      <div class="kv">${kv('Data', `${dBR(d.data)} · ${esc(d.horaIni)} às ${esc(d.horaFim)}`)}${d.status === 'aprovado' && d.tipo !== 'DEC Voluntário' ? kv('Confirmação', `programação confirma até <b>${dBR(confirmarAte(d))}</b>`) : ''}${kv('Empreiteira', esc(d.empreiteira))}${kv('Local', esc(d.local))}${kv('Município', esc(d.municipio))}${kv('PEP', esc(d.pep))}
-      ${kv('Postes', `${d.postes.length} · ${esc(o ? d.postes.map(k => rotuloPoste(o, k).replace(/^Poste /, '')).join(', ') : d.postes.join(', '))}`)}${kv('Folha', esc(d.folhas))}${kv('Chave', esc((d.tensao ? d.tensao + ' · ' : '') + (d.operacional || '')))}${d.complexo === 'sim' ? kv('Complexo', 'sim') : ''}
+      ${kv('Postes', `${d.postes.length} · ${esc(o ? d.postes.map(k => rotuloPoste(o, k).replace(/^Poste /, '')).join(', ') : d.postes.join(', '))}`)}${kv('Folha', esc(d.folhas))}${kv('Chave', esc((d.tensao ? d.tensao + ' · ' : '') + (d.operacional || '')) + (o && o.chave && o.chave.chave && norm(o.chave.chave).replace(/\s/g, '') !== norm(d.operacional || '').replace(/\s/g, '') ? ` <span class="small" style="color:#92400e">(a rede sugere ${esc(o.chave.chave)})</span>` : ''))}${d.complexo === 'sim' ? kv('Complexo', 'sim') : ''}
       ${kv('Pessoas', esc(d.pessoas))}${kv('Encarregado', `${esc(d.encarregado)} · <a href="tel:${esc(d.telefone)}">${esc(d.telefone)}</a>`)}${kv('Fiscal', esc(d.fiscal))}${kv('Solicitado', `${dtBR(d.solicitadoEm)} por ${esc(d.solicitadoPor)}`)}
       ${kv('Observações', esc(d.obs))}${d.analisadoEm ? kv('Análise', `${dtBR(d.analisadoEm)} · ${esc(d.analisadoPor)}`) : ''}${d.motivo ? kv('Motivo', esc(d.motivo)) : ''}</div>
      <label class="f">Serviços a serem executados</label>${d.itens && Object.keys(d.itens).some(k => k[0] !== '_') ? `<div class="small" style="background:#f4f6f9;border-radius:8px;padding:8px">${d.postes.map(k => `<div style="margin:2px 0"><b>${esc(o ? rotuloPoste(o, k) : k)}</b>: ${esc((d.itens[k] || []).join('; '))}</div>`).join('')}${d.itens._complemento ? `<div style="margin-top:6px;white-space:pre-wrap"><b>Complemento</b>: ${esc(d.itens._complemento)}</div>` : ''}</div>`
