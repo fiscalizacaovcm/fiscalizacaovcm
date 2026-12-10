@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.27.0';
+const VERSAO_APP = '1.27.1';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -507,7 +507,8 @@ function vMapa(app) {
 }
 /* ===== mapa do Painel: obras (postes executados) + rede Copel até 1 km de cada obra ===== */
 function loadCss(href) { if ([...document.styleSheets].some(x => x.href && x.href.includes(href.replace('./', '')))) return; const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; document.head.appendChild(l) }
-async function leaflet() { if (window.L && window.L.map) return window.L; loadCss(LIB.leafletCss); await loadScript(LIB.leaflet); return window.L }
+async function carregarLeaflet() {   // (não chamar de "leaflet": a biblioteca cria window.leaflet e apagaria a função)
+ if (window.L && window.L.map) return window.L; loadCss(LIB.leafletCss); await loadScript(LIB.leaflet); return window.L }
 const REDE_CACHE = {};
 async function redeDaObra(o) {
   if (REDE_CACHE[o.id]) return REDE_CACHE[o.id];
@@ -537,12 +538,12 @@ function sitPosteMapa(o, n) {
 }
 async function mapaPainel(el, obras, op = {}) {
   const resumo = !!op.resumo;
-  const Lf = await leaflet();
+  const Lf = await carregarLeaflet();
   if (MAPA) { try { MAPA.remove() } catch (e) { } MAPA = null }
   const P = prefMapa(); const salvar = () => lsSet('fisc.mapa', P); const copel = souCopel();
   if (!resumo) el.style.height = Math.max(460, innerHeight - 190) + 'px';
-  const m = MAPA = Lf.map(el, { preferCanvas: true, zoomControl: false, attributionControl: true, zoomSnap: .5, dragging: !resumo, scrollWheelZoom: !resumo, doubleClickZoom: !resumo, touchZoom: !resumo, boxZoom: !resumo, keyboard: !resumo });
-  if (!resumo) Lf.control.zoom({ position: 'bottomright' }).addTo(m);
+  const m = MAPA = Lf.map(el, { preferCanvas: true, zoomControl: false, attributionControl: true, zoomSnap: .5 });
+  Lf.control.zoom({ position: 'bottomright' }).addTo(m);
   Lf.control.scale({ imperial: false, position: 'bottomleft' }).addTo(m);
   const cv = Lf.canvas({ padding: .5 });
   // fundo: ruas (OSM), satélite (Esri) ou nenhum (papel quadriculado). Se a rede bloquear, avisa e segue sem fundo.
@@ -651,7 +652,12 @@ async function mapaPainel(el, obras, op = {}) {
   // ---------- enquadramento e zoom ----------
   const tudo = lista.flatMap(limites);
   if (tudo.length) m.fitBounds(tudo, { padding: [50, 50], maxZoom: resumo ? 16 : 15 }); else m.setView([-24.7, -51.4], 7);
-  if (resumo) { const ro = new ResizeObserver(() => { m.invalidateSize(); if (tudo.length) m.fitBounds(tudo, { padding: [50, 50], maxZoom: 16, animate: false }) }); ro.observe(el) }
+  // botão para voltar ao enquadramento de todas as obras (o mapa pode ser movido à vontade)
+  const enq = () => tudo.length && m.fitBounds(tudo, { padding: [50, 50], maxZoom: resumo ? 16 : 15 });
+  const cen = Lf.control({ position: 'bottomright' });
+  cen.onAdd = () => { const b = Lf.DomUtil.create('button', 'mcen'); b.type = 'button'; b.title = 'Ver todas as obras'; b.innerHTML = '⤢'; Lf.DomEvent.disableClickPropagation(b); b.onclick = enq; return b };
+  cen.addTo(m);
+  if (resumo) { const ro = new ResizeObserver(() => { m.invalidateSize(); enq() }); ro.observe(el) }
   const verRede = () => { aplicarCamadas(); if (m.getZoom() < 14) return; const b = m.getBounds().pad(.3); lista.forEach(x => { const L = limites(x); if (L.some(p => b.contains(p))) desenhaRede(x.o) }) };
   m.on('zoomend moveend', verRede); verRede();
   if (resumo) lista.slice(0, 12).forEach(x => desenhaRede(x.o));   // no Painel a rede de cada obra já aparece, como contexto

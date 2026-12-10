@@ -1,6 +1,8 @@
 {
- "versao": "1.27.0",
+ "versao": "1.27.1",
  "mudancas": [
+  "Corrigido: ao abrir uma obra e voltar para o Painel, o mapa ficava preto.",
+  "Mapa do Painel pode ser movido e ampliado; abre sempre centralizado em todas as obras, e o botão ⤢ volta para esse enquadramento.",
   "Painel cabe numa tela só: sem rolar, sem filtrar. Indicadores em cima, mapa à esquerda; etapas, avanço de 21 dias, empreiteiras e pontos de atenção à direita.",
   "O mapa do Painel já abre enquadrado em todas as obras (não precisa arrastar); clicar numa obra abre a obra.",
   "Nova aba “Mapa”: o mapa completo, com a lista das obras, camadas, rede de 1 km e área desligada (o da versão anterior).",
