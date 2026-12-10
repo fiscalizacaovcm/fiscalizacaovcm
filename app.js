@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.27.1';
+const VERSAO_APP = '1.27.2';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -542,7 +542,7 @@ async function mapaPainel(el, obras, op = {}) {
   if (MAPA) { try { MAPA.remove() } catch (e) { } MAPA = null }
   const P = prefMapa(); const salvar = () => lsSet('fisc.mapa', P); const copel = souCopel();
   if (!resumo) el.style.height = Math.max(460, innerHeight - 190) + 'px';
-  const m = MAPA = Lf.map(el, { preferCanvas: true, zoomControl: false, attributionControl: true, zoomSnap: .5 });
+  const m = MAPA = Lf.map(el, { preferCanvas: true, zoomControl: false, attributionControl: true, zoomSnap: .5, minZoom: 6, maxZoom: 19 });   // sem limite o zoom ia a 30 e a rede sumia
   Lf.control.zoom({ position: 'bottomright' }).addTo(m);
   Lf.control.scale({ imperial: false, position: 'bottomleft' }).addTo(m);
   const cv = Lf.canvas({ padding: .5 });
