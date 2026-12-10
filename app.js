@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.30.2';
+const VERSAO_APP = '1.31.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -512,6 +512,19 @@ function loadCss(href) { if ([...document.styleSheets].some(x => x.href && x.hre
 async function carregarLeaflet() {   // (não chamar de "leaflet": a biblioteca cria window.leaflet e apagaria a função)
  if (window.L && window.L.map) return window.L; loadCss(LIB.leafletCss); await loadScript(LIB.leaflet); return window.L }
 const REDE_CACHE = {};
+/** Vãos do projeto: árvore mínima entre os postes (projeto de rede é radial), preferindo ligar números seguidos.
+ *  Evita o zigue-zague de ligar só pela numeração (o projetista nem sempre numera na ordem do traçado). */
+function vaosProjeto(P) {
+  const n = P.length; if (n < 2) return [];
+  const d = (i, j) => { const a = P[i], b = P[j]; const w = Math.hypot((a[1] - b[1]) * 111320, (a[2] - b[2]) * 101000); return Math.abs(+a[0] - +b[0]) === 1 ? w * .8 : w };
+  const dentro = new Set([0]), E = [];
+  while (dentro.size < n) {
+    let m = null;
+    for (const i of dentro) for (let j = 0; j < n; j++) if (!dentro.has(j)) { const w = d(i, j); if (!m || w < m[2]) m = [i, j, w] }
+    dentro.add(m[1]); if (m[2] < 150) E.push([P[m[0]][0], P[m[1]][0]]);
+  }
+  return E;
+}
 async function redeDaObra(o) {
   if (REDE_CACHE[o.id]) return REDE_CACHE[o.id];
   const j = await api(sessObra(o), 'redeObra', { id: o.id });
@@ -577,15 +590,16 @@ async function mapaPainel(el, obras, op = {}) {
   const marcas = {};
   for (const x of lista) {
     const { o, I } = x; const L = limites(x); if (!L.length) continue;
-    const c = L.reduce((a, b) => [a[0] + b[0] / L.length, a[1] + b[1] / L.length], [0, 0]);
+    // etiqueta da obra ACIMA do projeto (não cobre os postes)
+    const c = L.length > 1 ? [Math.max(...L.map(p => p[0])), L.reduce((a, p) => a + p[1], 0) / L.length] : L[0];
     const st = I.pct >= 1 ? 'ok' : I.exec > 0 ? 'and' : 'ini';
-    const ic = Lf.divIcon({ className: 'obpill', html: `<span class="pill ${st}"><i></i><b>${esc(o.projeto)}</b><em>${fmt1(I.pct * 100)}%</em></span>`, iconSize: null, iconAnchor: [12, 30] });
+    const ic = Lf.divIcon({ className: 'obpill', html: `<span class="pill pin ${st}"><i></i><b>${esc(o.projeto)}</b><em>${fmt1(I.pct * 100)}%</em></span>`, iconSize: null, iconAnchor: [0, 0] });
     marcas[o.id] = Lf.marker(c, { icon: ic, zIndexOffset: 1000, riseOnHover: true }).addTo(G.obras).on('click', () => resumo ? go('obra-' + o.id) : selecionar(o.id));
     // projeto encaixado: vãos (casca branca + linha) e postes numerados
     const PG = o.projGeo;
     if (PG && PG.postes && PG.postes.length) {
       const pos = {}; PG.postes.forEach(([n, la, lo]) => pos[n] = [la, lo]);
-      (PG.vaos || []).forEach(([a, b]) => {
+      vaosProjeto(PG.postes).forEach(([a, b]) => {
         if (!pos[a] || !pos[b]) return; const A = sitPosteMapa(o, a), B = sitPosteMapa(o, b), ok = A.impl && B.impl;
         Lf.polyline([pos[a], pos[b]], { renderer: cv, color: '#fff', weight: 8, opacity: .9, interactive: false }).addTo(G.proj);
         Lf.polyline([pos[a], pos[b]], { renderer: cv, color: ok ? '#16a34a' : '#f97316', weight: 4, dashArray: ok ? null : '8 7', lineCap: 'round' }).addTo(G.proj)
@@ -619,7 +633,7 @@ async function mapaPainel(el, obras, op = {}) {
       Lf.polyline(geo, { renderer: cv, color: desl.has(bloco) ? '#b91c1c' : '#334155', weight: tr === 'T' ? 3.2 : 2, opacity: .95, lineCap: 'round', lineJoin: 'round' }).addTo(G.mt)
         .bindTooltip(`MT · alimentador ${esc(alim)} · ${tr === 'T' ? 'tronco' : 'ramal'}${desl.has(bloco) ? ' · desliga com a chave da obra' : ''}`, { sticky: true });
     });
-    (R.p || []).forEach(([la, lo, cod, tp]) => Lf.circleMarker([la, lo], { renderer: cv, radius: 2.6, color: '#475569', weight: 1.1, fillColor: '#fff', fillOpacity: 1 }).addTo(G.pst).bindTooltip('Poste ' + esc(cod)));
+    (R.p || []).forEach(([la, lo, cod, tp]) => Lf.circleMarker([la, lo], { renderer: cv, radius: 2.2, color: '#a8b3c2', weight: 1, fillColor: '#fff', fillOpacity: 1 }).addTo(G.pst).bindTooltip('Poste existente ' + esc(cod)));
     (R.x || []).forEach(([la, lo, num, kva]) => Lf.marker([la, lo], { icon: Lf.divIcon({ className: 'trmk', html: SIMB.trafo(), iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(G.tr).bindTooltip(`Trafo ${esc(num)}${kva ? ' · ' + fmt1(kva) + ' kVA' : ''}`));
     (R.c || []).forEach(([la, lo, nome, pos, end, alim]) => {
       const dest = alvo && norm(nome).replace(/\s/g, '') === alvo, sv = pos === 'A' ? SIMB.chNA(dest ? 22 : 16) : SIMB.chNF(dest ? 22 : 16);

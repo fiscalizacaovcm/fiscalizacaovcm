@@ -1,14 +1,12 @@
 {
- "versao": "1.30.2",
+ "versao": "1.31.0",
  "mudancas": [
+  "Mapa: os vãos do projeto agora seguem o traçado mais curto entre os postes (árvore), sem o zigue-zague de ligar só pela numeração.",
+  "Mapa: a etiqueta da obra fica acima do projeto, com uma setinha, sem cobrir os postes.",
+  "Mapa: postes existentes da Copel ficaram mais claros, para o projeto e a rede MT se destacarem.",
   "Dados de teste salvos no navegador: se faltar algum arquivo (rede, planta), ele é reposto da semente ao abrir; imagens antigas não ficam mais quebradas.",
   "“Situação de cada obra” agora testa se a rede abre de verdade e mostra o erro, se houver.",
   "Painel: o mapa agora mostra sempre todas as camadas (rede MT, postes, chaves, trafos, área desligada). Antes, se alguma camada fosse desligada na página Mapa, ela sumia também do Painel.",
-  "Painel: se a rede de alguma obra não carregar, aparece um aviso no canto do mapa com o motivo (antes falhava em silêncio).",
-  "Link do QR code (ou do Google Maps) que não dá para abrir aqui agora fica guardado na obra; a ponte, no PC da Copel, abre o link, marca o ponto e já desenha a rede e calcula a chave.",
-  "Editar dados > Localização: se colar um link curto (maps.app.goo.gl), ele é guardado para a ponte abrir, em vez de dar erro.",
-  "Barra DESENVOLVIMENTO > Rede Copel: nova lista “Situação de cada obra” mostrando por que cada obra está ou não indo para a ponte.",
-  "Ao importar a resposta da ponte, mostra quantas obras receberam rede e chave; se o arquivo vier vazio, explica o motivo.",
-  "Ponte: nova versão que abre os links do Google Maps (precisa trocar a pasta da ponte pelo zip novo)."
+  "Painel: se a rede de alguma obra não carregar, aparece um aviso no canto do mapa com o motivo (antes falhava em silêncio)."
  ]
 }
