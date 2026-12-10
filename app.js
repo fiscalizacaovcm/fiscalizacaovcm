@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.25.0';
+const VERSAO_APP = '1.26.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -455,13 +455,11 @@ function vPainel(app) {
     <div class="kpi"><b>${hojeN}</b><span>registros hoje</span><small>${dBR(h)}</small></div>
   </div>
   <div class="card etapas" style="margin-top:14px">${[['empenhada', 'Empenhadas', 'sem registro em campo'], ['execucao', 'Em execução', 'empreiteira registrando'], ['executada', 'Executadas em campo', 'aguardando fiscalização'], ['medida', 'Medidas', 'todos os postes aprovados · aguardando FF']].map(([k, t, sub]) => `<div><b>${et[k]}</b><span>${t}</span><small>${fmt(usEt[k])} US · ${sub}</small></div>`).join('<i>›</i>')}<i>›</i><a href="#historico"><b>${qtdHistorico()}</b><span>Encerradas</span><small>FF emitida · no histórico</small></a></div>
-  <div class="grid two" style="margin-top:14px">
-    <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">Obras e rede</h2><span class="small muted" id="mapinfo"></span></div>
-      <div id="mapa" class="lmap" style="margin-top:8px"></div><div id="mapleg" class="small" style="margin-top:6px"></div></div>
-    <div class="grid" style="align-content:start">
-      <div class="card chart"><h2>Avanço diário · postes executados</h2><div id="graf"></div></div>
-      <div class="card"><h2>Pontos de atenção</h2><div id="aten"></div></div>
-    </div>
+  <div class="card mapcard" style="margin-top:14px"><div class="mhead"><h2 style="margin:0">Mapa das obras</h2><span class="small muted" id="mapinfo"></span><div id="mchips" class="mchips"></div></div>
+    <div class="mwrap"><aside class="mlist" id="mlist"></aside><div id="mapa" class="lmap"></div></div><div id="mapleg" class="mleg"></div></div>
+  <div class="grid two" style="margin-top:14px;align-items:start">
+    <div class="card chart"><h2>Avanço diário · postes executados</h2><div id="graf"></div></div>
+    <div class="card"><h2>Pontos de atenção</h2><div id="aten"></div></div>
   </div>
   ${S.sess.length > 1 && !S.divFiltro ? '<div class="card" style="margin-top:14px"><h2>Por divisão</h2><div id="pdiv"></div></div>' : ''}
   <div class="card" style="margin-top:14px"><h2>Por empreiteira</h2><div id="emp"></div></div>`;
@@ -517,86 +515,137 @@ const SIMB = {
   chNA: (z = 16) => `<svg width="${z}" height="${z}" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#fff" stroke="#dc2626" stroke-width="1.6"/><line x1="3.5" y1="10.5" x2="11.5" y2="4.5" stroke="#dc2626" stroke-width="2" stroke-linecap="round"/></svg>`,
   trafo: (z = 18) => `<svg width="${z}" height="${z}" viewBox="0 0 18 18"><circle cx="6.5" cy="9" r="5" fill="#fff" stroke="#7c3aed" stroke-width="1.6"/><circle cx="11.5" cy="9" r="5" fill="none" stroke="#7c3aed" stroke-width="1.6"/></svg>`
 };
+const CAMADAS = [['proj', 'Projeto'], ['desl', 'Área desligada'], ['mt', 'Rede MT'], ['pst', 'Postes da rede'], ['ch', 'Chaves'], ['tr', 'Trafos'], ['gps', 'GPS de campo']];
+const FUNDOS = [['ruas', 'Mapa'], ['sat', 'Satélite'], ['nada', 'Sem fundo']];
+function prefMapa() { const p = lsGet('fisc.mapa', {}) || {}; return { fundo: p.fundo || (CFG.dev ? 'nada' : 'ruas'), on: Object.assign({ proj: 1, desl: 1, mt: 1, pst: 1, ch: 1, tr: 1, gps: 0 }, p.on || {}) } }
+/* situação de cada poste do projeto (cor no mapa) */
+function sitPosteMapa(o, n) {
+  const sp = statusPoste(o, 'P' + n), meta = (o.postes || []).find(p => p.n === +n) || {};
+  const impl = /\b(ok|alt|novo)\b/.test(sp) && !sp.includes('rep'), fis = sp.includes('fis'), nao = sp.startsWith('bad') || sp.includes('rep'), ret = meta.acao === 'retirar';
+  const cor = ret ? '#64748b' : nao ? '#dc2626' : fis ? '#2563eb' : impl ? '#16a34a' : '#f97316';
+  const tx = ret ? 'retirar' : fis ? 'implantado e aprovado pelo fiscal' : impl ? 'implantado' : nao ? 'não executado / reprovado' : 'a implantar';
+  return { impl: impl || fis, nao, ret, cor, tx, meta };
+}
 async function mapaPainel(el, obras) {
   const Lf = await leaflet();
   if (MAPA) { try { MAPA.remove() } catch (e) { } MAPA = null }
-  el.style.height = Math.max(420, Math.min(640, innerHeight - 260)) + 'px';
-  const m = MAPA = Lf.map(el, { preferCanvas: true, zoomControl: true, attributionControl: true });
+  const P = prefMapa(); const salvar = () => lsSet('fisc.mapa', P); const copel = souCopel();
+  el.style.height = Math.max(460, Math.min(720, innerHeight - 220)) + 'px';
+  const m = MAPA = Lf.map(el, { preferCanvas: true, zoomControl: false, attributionControl: true, zoomSnap: .5 });
+  Lf.control.zoom({ position: 'bottomright' }).addTo(m);
+  Lf.control.scale({ imperial: false, position: 'bottomleft' }).addTo(m);
   const cv = Lf.canvas({ padding: .5 });
-  const ruas = Lf.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' });
-  const sat = Lf.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Esri World Imagery' });
-  let falhas = 0; const aviso = () => { if (++falhas === 6) $('#mapinfo') && ($('#mapinfo').textContent = 'Fundo do mapa bloqueado nesta rede: obras e rede elétrica continuam aparecendo.') };
-  ruas.on('tileerror', aviso); sat.on('tileerror', aviso); ruas.addTo(m);
-  const gObras = Lf.layerGroup().addTo(m), gExec = Lf.layerGroup().addTo(m), gRede = Lf.layerGroup().addTo(m);
-  const ctlCam = Lf.control.layers({ 'Mapa': ruas, 'Satélite': sat }, { 'Obras': gObras, 'Postes executados (GPS)': gExec, 'Rede Copel (1 km)': gRede }, { collapsed: true }).addTo(m);
-  Lf.control.scale({ imperial: false }).addTo(m);
-  const pts = []; const copel = souCopel();
-  for (const o of obras) {
-    const p = posObra(o); if (!p) continue; const I = S.idx[o.id]; pts.push([p.lat, p.lon]);
-    const cor = I.pct >= 1 ? 'var(--ok)' : I.exec > 0 ? 'var(--or)' : 'var(--pend)';
-    const ic = Lf.divIcon({ className: 'obmk', html: `<i style="background:${cor}"></i><b>${esc(o.projeto)}</b>`, iconSize: null, iconAnchor: [7, 7] });
-    Lf.marker([p.lat, p.lon], { icon: ic, zIndexOffset: 500 }).addTo(gObras).bindPopup(`<b>${esc(o.projeto)}</b> · ${esc(o.empreiteira || '')}<br>${esc(o.descricao || '')}${o.municipio ? ' · ' + esc(o.municipio) : ''}<br>${fmt(I.exec)} de ${fmt(I.tot)} postes · ${fmt1(I.pct * 100)}% · ${fmt(o.us)} US
-      ${o.chave && o.chave.chave ? `<br>Chave que desliga: <b>${esc(o.chave.chave)}</b>` : ''}<br><a href="#obra-${esc(o.id)}">Abrir a obra</a>${copel && o.rede ? ` · <a href="#" data-rede="${esc(o.id)}">Ver a rede (1 km)</a>` : ''}`);
-    // postes executados com GPS: cor pela situação (conforme, alterado, não executado, aprovado/reprovado pelo fiscal)
+  // fundo: ruas (OSM), satélite (Esri) ou nenhum (papel quadriculado). Se a rede bloquear, avisa e segue sem fundo.
+  const tiles = {
+    ruas: Lf.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 19, attribution: '© OpenStreetMap' }),
+    sat: Lf.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Esri World Imagery' })
+  };
+  let falhas = 0; Object.values(tiles).forEach(t => t.on('tileerror', () => { if (++falhas === 6) { $('#mapinfo') && ($('#mapinfo').textContent = 'Fundo do mapa bloqueado nesta rede: usando o papel quadriculado.'); P.fundo = 'nada'; aplicarFundo() } }));
+  const aplicarFundo = () => { Object.entries(tiles).forEach(([k, t]) => k === P.fundo ? t.addTo(m) : m.removeLayer(t)); el.classList.toggle('papel', P.fundo === 'nada'); el.classList.toggle('escuro', P.fundo === 'sat'); $$('#mfundo button').forEach(b => b.classList.toggle('on', b.dataset.f === P.fundo)) };
+  // camadas (uma por tipo; a rede de cada obra entra nelas quando carrega)
+  const G = {}; ['obras', 'proj', 'desl', 'mt', 'pst', 'ch', 'tr', 'gps'].forEach(k => G[k] = Lf.layerGroup());
+  G.obras.addTo(m);
+  const visivel = k => P.on[k] && (k !== 'pst' || m.getZoom() >= 16);
+  const aplicarCamadas = () => { CAMADAS.forEach(([k]) => visivel(k) ? G[k].addTo(m) : m.removeLayer(G[k])); el.classList.toggle('semrot', m.getZoom() < 16); el.classList.toggle('rua', m.getZoom() >= 16); $$('#mchips button').forEach(b => b.classList.toggle('on', !!P.on[b.dataset.k])) };
+  // controles por cima do mapa
+  const ctl = Lf.control({ position: 'topright' });
+  ctl.onAdd = () => { const d = Lf.DomUtil.create('div', 'mctl'); d.innerHTML = `<div id="mfundo" class="seg">${FUNDOS.map(([k, t]) => `<button type="button" data-f="${k}">${t}</button>`).join('')}</div>`; Lf.DomEvent.disableClickPropagation(d); return d };
+  ctl.addTo(m);
+  $('#mchips').innerHTML = CAMADAS.filter(([k]) => copel || ['proj', 'gps'].includes(k)).map(([k, t]) => `<button type="button" class="mchip ${k}" data-k="${k}"><i></i>${t}</button>`).join('');
+  $$('#mchips button').forEach(b => b.onclick = () => { P.on[b.dataset.k] = P.on[b.dataset.k] ? 0 : 1; salvar(); aplicarCamadas() });
+  $$('#mfundo button').forEach(b => b.onclick = () => { P.fundo = b.dataset.f; falhas = 0; salvar(); aplicarFundo() });
+  aplicarFundo();
+  // ---------- obras ----------
+  const lista = obras.map(o => ({ o, p: posObra(o), I: S.idx[o.id] })).filter(x => x.p || (x.o.projGeo && x.o.projGeo.postes));
+  const limites = x => { const L = (x.o.projGeo && x.o.projGeo.postes || []).map(p => [p[1], p[2]]); if (x.p) L.push([x.p.lat, x.p.lon]); return L };
+  const marcas = {};
+  for (const x of lista) {
+    const { o, I } = x; const L = limites(x); if (!L.length) continue;
+    const c = L.reduce((a, b) => [a[0] + b[0] / L.length, a[1] + b[1] / L.length], [0, 0]);
+    const st = I.pct >= 1 ? 'ok' : I.exec > 0 ? 'and' : 'ini';
+    const ic = Lf.divIcon({ className: 'obpill', html: `<span class="pill ${st}"><i></i><b>${esc(o.projeto)}</b><em>${fmt1(I.pct * 100)}%</em></span>`, iconSize: null, iconAnchor: [12, 30] });
+    marcas[o.id] = Lf.marker(c, { icon: ic, zIndexOffset: 1000, riseOnHover: true }).addTo(G.obras).on('click', () => selecionar(o.id));
+    // projeto encaixado: vãos (casca branca + linha) e postes numerados
+    const PG = o.projGeo;
+    if (PG && PG.postes && PG.postes.length) {
+      const pos = {}; PG.postes.forEach(([n, la, lo]) => pos[n] = [la, lo]);
+      (PG.vaos || []).forEach(([a, b]) => {
+        if (!pos[a] || !pos[b]) return; const A = sitPosteMapa(o, a), B = sitPosteMapa(o, b), ok = A.impl && B.impl;
+        Lf.polyline([pos[a], pos[b]], { renderer: cv, color: '#fff', weight: 8, opacity: .9, interactive: false }).addTo(G.proj);
+        Lf.polyline([pos[a], pos[b]], { renderer: cv, color: ok ? '#16a34a' : '#f97316', weight: 4, dashArray: ok ? null : '8 7', lineCap: 'round' }).addTo(G.proj)
+          .bindTooltip(`Vão ${a}–${b} · ${ok ? 'implantado' : 'a implantar'}`, { sticky: true });
+      });
+      PG.postes.forEach(([n, la, lo]) => {
+        const s = sitPosteMapa(o, n), cheio = s.impl || s.nao || s.ret;
+        const mk = Lf.circleMarker([la, lo], { renderer: cv, radius: 7.5, color: cheio ? '#fff' : s.cor, weight: 2.6, fillColor: cheio ? s.cor : '#fff', fillOpacity: 1 }).addTo(G.proj);
+        mk.bindTooltip(String(n), { permanent: true, direction: 'right', offset: [8, 0], className: 'ptlbl', opacity: 1 });
+        mk.bindPopup(`<b>Poste ${n}</b> · obra ${esc(o.projeto)}<br>${s.tx}${s.meta.nota ? '<br><span class="muted">' + esc(s.meta.nota) + '</span>' : ''}`);
+      });
+    }
+    // GPS dos registros de campo
     I.postes.forEach((st, key) => {
       const ex = (st.hist || []).filter(r => EXEC.has(r.tipo) && !r.invalido && r.gps && r.gps.lat != null && r.gps.lat !== '');
       if (!ex.length) return; const g = ex[ex.length - 1].gps; const sp = statusPoste(o, key);
-      const c = sp.includes('rep') ? COR_POSTE.rep : sp.includes('fis') ? COR_POSTE.fis : COR_POSTE[sp.split(' ')[0]] || '#64748b';
-      Lf.circleMarker([+g.lat, +g.lon], { renderer: cv, radius: 6, color: '#fff', weight: 1.5, fillColor: c, fillOpacity: 1 }).addTo(gExec)
-        .bindPopup(`<b>${esc(rotuloPoste(o, key))}</b> · obra ${esc(o.projeto)}<br>${esc(TIPO_TX[st.last.tipo] || st.last.tipo)}${fiscPoste(I, key) ? ' · ' + esc(TIPO_TX[fiscPoste(I, key)]) : ''}<br>${st.last.dataExec ? dBR(st.last.dataExec) + ' · ' : ''}GPS ±${g.precisao || '?'} m`);
+      const c2 = sp.includes('rep') ? COR_POSTE.rep : sp.includes('fis') ? COR_POSTE.fis : COR_POSTE[sp.split(' ')[0]] || '#64748b';
+      Lf.circleMarker([+g.lat, +g.lon], { renderer: cv, radius: 5, color: '#111827', weight: 1, fillColor: c2, fillOpacity: 1 }).addTo(G.gps)
+        .bindPopup(`<b>${esc(rotuloPoste(o, key))}</b> · GPS de campo<br>${esc(TIPO_TX[st.last.tipo] || st.last.tipo)} · ±${g.precisao || '?'} m`);
     });
   }
-  // projeto encaixado no mapa (desenho do PDF): o que falta implantar tracejado em laranja, o implantado em verde
-  const gProj = Lf.layerGroup().addTo(m); let temProj = false;
-  for (const o of obras) {
-    const PG = o.projGeo; if (!PG || !PG.postes || !PG.postes.length) continue; temProj = true;
-    const I = S.idx[o.id]; const pos = {};
-    PG.postes.forEach(([n, la, lo]) => { pos[n] = [la, lo]; pts.push([la, lo]) });
-    const sit = n => { const sp = statusPoste(o, 'P' + n); const meta = (o.postes || []).find(p => p.n === +n) || {};
-      return { sp, impl: /\b(ok|alt|novo)\b/.test(sp) && !sp.includes('rep'), fis: sp.includes('fis'), nao: sp.startsWith('bad') || sp.includes('rep'), ret: meta.acao === 'retirar', meta } };
-    (PG.vaos || []).forEach(([a, b]) => { if (!pos[a] || !pos[b]) return; const A = sit(a), B = sit(b), ok = A.impl && B.impl;
-      Lf.polyline([pos[a], pos[b]], { renderer: cv, color: ok ? '#16a34a' : '#f97316', weight: ok ? 4.5 : 3.5, dashArray: ok ? null : '7 7', lineCap: 'round', opacity: .95 }).addTo(gProj)
-        .bindPopup(`<b>Vão ${a} – ${b}</b> · obra ${esc(o.projeto)}<br>${ok ? 'implantado' : 'a implantar'}<br><span class="muted">traçado pela sequência dos postes do projeto</span>`) });
-    PG.postes.forEach(([n, la, lo]) => {
-      const S2 = sit(n); const cor = S2.ret ? '#64748b' : S2.nao ? '#dc2626' : S2.fis ? '#2563eb' : S2.impl ? '#16a34a' : '#f97316';
-      const mk = Lf.circleMarker([la, lo], { renderer: cv, radius: 7, color: S2.impl || S2.fis || S2.nao ? '#fff' : cor, weight: 2.5, fillColor: S2.impl || S2.fis || S2.nao ? cor : '#fff', fillOpacity: 1 }).addTo(gProj);
-      mk.bindTooltip(String(n), { permanent: true, direction: 'right', offset: [7, 0], className: 'ptlbl', opacity: 1 });
-      mk.bindPopup(`<b>Poste ${n}</b> · obra ${esc(o.projeto)}<br>${S2.ret ? 'retirar' : S2.fis ? 'implantado e aprovado pelo fiscal' : S2.impl ? 'implantado' : S2.nao ? 'não executado / reprovado' : 'a implantar'}${S2.meta.nota ? '<br>' + esc(S2.meta.nota) : ''}<br><span class="muted">posição pelo desenho do projeto (${esc((PG.metodo || []).join(', '))})</span>`);
-    });
-  }
-  if (temProj) { ctlCam.addOverlay(gProj, 'Projeto (desenho do PDF)'); m.removeLayer(gExec); m.on('zoomend', () => { const z = m.getZoom(); el.classList.toggle('semrot', z < 16) }); el.classList.add('semrot') }
-  if (pts.length) m.fitBounds(pts, { padding: [40, 40], maxZoom: 15 }); else m.setView([-24.7, -51.4], 7);
-  // rede: carrega quando a obra está na tela com zoom de rua, ou ao pedir no balão da obra
-  const carregadas = new Set();
+  // ---------- rede de 1 km (carrega por obra: ao selecionar ou ao aproximar) ----------
+  const carregadas = new Set(), info = t => $('#mapinfo') && ($('#mapinfo').textContent = t);
   const desenhaRede = async o => {
     if (carregadas.has(o.id) || !copel || !o.rede) return; carregadas.add(o.id);
-    let R; try { R = await redeDaObra(o) } catch (e) { carregadas.delete(o.id); $('#mapinfo') && ($('#mapinfo').textContent = 'Rede da obra ' + o.projeto + ': ' + msgServidor(e)); return }
-    const g = Lf.layerGroup().addTo(gRede);
-    Lf.circle(R.centro, { renderer: cv, radius: R.raio || 1000, color: '#64748b', weight: 1, dashArray: '4 6', fill: false, interactive: false }).addTo(g);
-    (R.t || []).forEach(([alim, tr, bloco, geo]) => Lf.polyline(geo, { renderer: cv, color: corAlim(alim), weight: tr === 'T' ? 3.2 : 2, opacity: .85, lineCap: 'round', lineJoin: 'round', smoothFactor: 1.5 }).addTo(g)
-      .bindPopup(`<b>Trecho MT</b><br>alimentador ${esc(alim)} · ${tr === 'T' ? 'tronco' : 'ramal'}<br>bloco ${esc(bloco)}`));
-    (R.p || []).forEach(([la, lo, cod, tp]) => Lf.circleMarker([la, lo], { renderer: cv, radius: 3, color: '#475569', weight: 1.2, fillColor: '#fff', fillOpacity: 1 }).addTo(g)
-      .bindPopup(`<b>Poste</b> ${esc(cod)}${tp ? '<br>tipo ' + esc(tp) : ''}`));
-    (R.x || []).forEach(([la, lo, num, kva]) => Lf.marker([la, lo], { icon: Lf.divIcon({ className: 'trmk', html: SIMB.trafo(), iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(g)
-      .bindPopup(`<b>Transformador</b> ${esc(num)}${kva ? '<br>' + fmt1(kva) + ' kVA' : ''}`));
-    const alvo = o.chave && o.chave.chave ? norm(o.chave.chave).replace(/\s/g, '') : '';
-    (R.c || []).forEach(([la, lo, nome, pos, end, alim]) => {
-      const dest = alvo && norm(nome).replace(/\s/g, '') === alvo;
-      const sv = pos === 'A' ? SIMB.chNA(dest ? 22 : 16) : SIMB.chNF(dest ? 22 : 16);
-      Lf.marker([la, lo], { zIndexOffset: dest ? 900 : 300, icon: Lf.divIcon({ className: 'chmk' + (dest ? ' alvo' : ''), html: `<span class="sv">${sv}</span>${dest ? `<b>${esc(nome)}</b>` : ''}`, iconSize: null, iconAnchor: dest ? [11, 11] : [8, 8] }) }).addTo(g)
-        .bindPopup(`<b>Chave ${esc(nome)}</b><br>${pos === 'A' ? 'normalmente ABERTA (NA) · ponto de anel' : 'normalmente fechada (NF)'}${end ? '<br>' + esc(end) : ''}${alim ? '<br>alimentador ' + esc(alim) : ''}${dest ? `<br><b>chave que desliga o trecho da obra ${esc(o.projeto)}</b>` : ''}`);
+    let R; try { info('Carregando a rede da obra ' + o.projeto + '…'); R = await redeDaObra(o) } catch (e) { carregadas.delete(o.id); info('Rede da obra ' + o.projeto + ': ' + msgServidor(e)); return }
+    const desl = new Set(o.chave && o.chave.desl || []), alvo = o.chave && o.chave.chave ? norm(o.chave.chave).replace(/\s/g, '') : '';
+    (R.t || []).forEach(([alim, tr, bloco, geo]) => {
+      if (desl.has(bloco)) Lf.polyline(geo, { renderer: cv, color: '#ef4444', weight: 12, opacity: .22, lineCap: 'round', interactive: false }).addTo(G.desl);
+      Lf.polyline(geo, { renderer: cv, color: '#fff', weight: tr === 'T' ? 6 : 4.5, opacity: .85, interactive: false }).addTo(G.mt);
+      Lf.polyline(geo, { renderer: cv, color: desl.has(bloco) ? '#b91c1c' : '#334155', weight: tr === 'T' ? 3.2 : 2, opacity: .95, lineCap: 'round', lineJoin: 'round' }).addTo(G.mt)
+        .bindTooltip(`MT · alimentador ${esc(alim)} · ${tr === 'T' ? 'tronco' : 'ramal'}${desl.has(bloco) ? ' · desliga com a chave da obra' : ''}`, { sticky: true });
     });
-    $('#mapinfo') && ($('#mapinfo').textContent = `Rede carregada: ${carregadas.size} obra(s)`);
+    (R.p || []).forEach(([la, lo, cod, tp]) => Lf.circleMarker([la, lo], { renderer: cv, radius: 2.6, color: '#475569', weight: 1.1, fillColor: '#fff', fillOpacity: 1 }).addTo(G.pst).bindTooltip('Poste ' + esc(cod)));
+    (R.x || []).forEach(([la, lo, num, kva]) => Lf.marker([la, lo], { icon: Lf.divIcon({ className: 'trmk', html: SIMB.trafo(), iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(G.tr).bindTooltip(`Trafo ${esc(num)}${kva ? ' · ' + fmt1(kva) + ' kVA' : ''}`));
+    (R.c || []).forEach(([la, lo, nome, pos, end, alim]) => {
+      const dest = alvo && norm(nome).replace(/\s/g, '') === alvo, sv = pos === 'A' ? SIMB.chNA(dest ? 22 : 16) : SIMB.chNF(dest ? 22 : 16);
+      Lf.marker([la, lo], { zIndexOffset: dest ? 900 : 300, icon: Lf.divIcon({ className: 'chmk' + (dest ? ' alvo' : ''), html: `<span class="sv">${sv}</span>${dest ? `<b>${esc(nome)}</b>` : ''}`, iconSize: null, iconAnchor: dest ? [11, 11] : [8, 8] }) }).addTo(G.ch)
+        .bindPopup(`<b>Chave ${esc(nome)}</b><br>${pos === 'A' ? 'normalmente aberta (NA) · ponto de anel' : 'normalmente fechada (NF)'}${end ? '<br>' + esc(end) : ''}${alim ? '<br>alimentador ' + esc(alim) : ''}${dest ? `<br><b>desliga o trecho da obra ${esc(o.projeto)}</b>` : ''}`);
+    });
+    info(''); aplicarCamadas();
   };
-  const ver = () => { if (m.getZoom() < 14) return; const b = m.getBounds(); obras.forEach(o => { const p = posObra(o); if (p && b.pad(.3).contains([p.lat, p.lon])) desenhaRede(o) }) };
-  m.on('moveend', ver); ver();
-  m.on('popupopen', e => { const a = e.popup.getElement().querySelector('[data-rede]'); if (a) a.onclick = ev => { ev.preventDefault(); const o = getObra(a.dataset.rede); const p = posObra(o); m.setView([p.lat, p.lon], 15); desenhaRede(o) } });
-  const semLoc = obras.length - pts.length, semRede = copel ? obras.filter(o => posObra(o) && !o.rede).length : 0;
-  $('#mapleg').innerHTML = `<span class="lg"><i style="background:var(--pend)"></i>obra sem início</span><span class="lg"><i style="background:var(--or)"></i>em execução</span><span class="lg"><i style="background:var(--ok)"></i>executada</span>
-    · projeto: <span class="lg"><i style="background:#fff;border:2px solid #f97316"></i>a implantar</span><span class="lg"><i style="background:#16a34a"></i>implantado</span><span class="lg"><i style="background:#2563eb"></i>aprovado</span><span class="lg"><i style="background:#dc2626"></i>não exec.</span>
-    · GPS: <span class="lg"><i style="background:${COR_POSTE.ok}"></i>conforme</span><span class="lg"><i style="background:${COR_POSTE.alt}"></i>alterado</span><span class="lg"><i style="background:${COR_POSTE.bad}"></i>não exec./reprovado</span><span class="lg"><i style="background:${COR_POSTE.fis}"></i>aprovado</span>
-    ${copel ? `· rede: <span class="lg"><i style="background:#fff;border:1.5px solid #475569"></i>poste</span><span class="lg">${SIMB.chNF(14)} chave NF</span><span class="lg">${SIMB.chNA(14)} chave NA</span><span class="lg">${SIMB.trafo(16)} trafo</span> · aproxime (zoom de rua) para ver a rede` : ''}
-    ${semLoc ? `<div class="muted">${semLoc} obra(s) sem localização.</div>` : ''}${semRede ? `<div class="muted">${semRede} obra(s) ainda sem a rede de 1 km (a ponte busca na próxima rodada).</div>` : ''}`;
+  // ---------- lista lateral ----------
+  let sel = null, filtro = '';
+  const linha = x => { const { o, I } = x; const st = I.pct >= 1 ? 'ok' : I.exec > 0 ? 'and' : 'ini';
+    return `<button type="button" class="mrow ${sel === o.id ? 'sel' : ''}" data-o="${esc(o.id)}"><span class="dot ${st}"></span><span class="mt1"><b>${esc(o.projeto)}</b> <span class="muted">${esc(o.empreiteira || '')}</span><br><span class="small muted">${esc(o.municipio || '')}${o.chave && o.chave.chave ? ' · ' + esc(o.chave.chave) : ''}</span></span><span class="mpct"><b>${fmt1(I.pct * 100)}%</b><span class="bar"><i style="width:${Math.round(I.pct * 100)}%"></i></span></span></button>` };
+  const det = o => { const I = S.idx[o.id], c = o.chave || {}, R = REDE_CACHE[o.id];
+    const nDesl = R && c.desl ? (R.t || []).filter(t => c.desl.includes(t[2])).length : null;
+    return `<div class="mdet"><div style="display:flex;justify-content:space-between;gap:8px"><b style="font-size:16px">${esc(o.projeto)}</b><a class="small" href="#obra-${esc(o.id)}">abrir a obra →</a></div>
+      <div class="small muted">${esc(o.empreiteira || '')}${o.municipio ? ' · ' + esc(o.municipio) : ''}</div>
+      <div class="mk3"><div><b>${fmt(I.exec)}/${fmt(I.tot)}</b><span>postes</span></div><div><b>${fmt(I.fis)}</b><span>aprovados</span></div><div><b>${fmt(o.us)}</b><span>US</span></div></div>
+      ${c.chave ? `<div class="small"><span class="sv">${SIMB.chNF(14)}</span> Chave que desliga: <b>${esc(c.chave)}</b> · ${c.radial ? 'radial' : 'anel: ' + (c.anel || []).map(a => esc(a.chave)).join(', ')}${nDesl != null ? ` · ${nDesl} trecho(s) MT desligado(s) no raio de 1 km` : ''}</div>` : copel ? '<div class="small muted">Chave ainda não calculada.</div>' : ''}
+      ${o.projGeo && o.projGeo.postes ? '' : '<div class="small muted">Projeto ainda não encaixado no mapa.</div>'}</div>` };
+  const renderLista = () => {
+    const f = norm(filtro), L = lista.filter(x => !f || norm(`${x.o.projeto} ${x.o.empreiteira} ${x.o.municipio}`).includes(f));
+    $('#mlist').innerHTML = `<input class="i msearch" id="mbusca" placeholder="Buscar projeto, empreiteira, município" value="${esc(filtro)}">${sel ? det(getObra(sel)) : ''}<div class="mrows">${L.map(linha).join('') || '<div class="small muted" style="padding:10px">Nenhuma obra com localização.</div>'}</div>
+      ${obras.length - lista.length ? `<div class="small muted" style="padding:8px 4px">${obras.length - lista.length} obra(s) ainda sem localização.</div>` : ''}`;
+    const b = $('#mbusca'); b.oninput = () => { filtro = b.value; const pos = b.selectionStart; renderLista(); const nb = $('#mbusca'); nb.focus(); nb.setSelectionRange(pos, pos) };
+    $$('#mlist [data-o]').forEach(r => r.onclick = () => selecionar(r.dataset.o));
+  };
+  const selecionar = async id => {
+    sel = id; const x = lista.find(y => y.o.id === id); if (!x) return;
+    $$('.obpill .pill').forEach(p => p.classList.remove('sel')); const mk = marcas[id]; mk && mk.getElement() && mk.getElement().querySelector('.pill').classList.add('sel');
+    const L = limites(x); m.flyToBounds(L.length > 1 ? L : [L[0], L[0]], { padding: [70, 70], maxZoom: 17, duration: .8 });
+    renderLista(); await desenhaRede(x.o); renderLista();
+  };
+  renderLista();
+  // ---------- enquadramento e zoom ----------
+  const tudo = lista.flatMap(limites);
+  if (tudo.length) m.fitBounds(tudo, { padding: [50, 50], maxZoom: 15 }); else m.setView([-24.7, -51.4], 7);
+  const verRede = () => { aplicarCamadas(); if (m.getZoom() < 14) return; const b = m.getBounds().pad(.3); lista.forEach(x => { const L = limites(x); if (L.some(p => b.contains(p))) desenhaRede(x.o) }) };
+  m.on('zoomend moveend', verRede); verRede();
+  // ---------- legenda ----------
+  $('#mapleg').innerHTML = `<span class="lg"><i class="pi ini"></i>obra sem início</span><span class="lg"><i class="pi and"></i>em execução</span><span class="lg"><i class="pi ok"></i>executada</span>
+    <span class="sep"></span><span class="lg"><i style="background:#fff;border:2.5px solid #f97316"></i>poste a implantar</span><span class="lg"><i style="background:#16a34a"></i>implantado</span><span class="lg"><i style="background:#2563eb"></i>aprovado</span><span class="lg"><i style="background:#dc2626"></i>não executado</span>
+    ${copel ? `<span class="sep"></span><span class="lg"><i class="ln"></i>rede MT</span><span class="lg"><i class="ln dl"></i>desliga com a chave</span><span class="lg">${SIMB.chNF(14)} chave NF</span><span class="lg">${SIMB.chNA(14)} chave NA</span><span class="lg">${SIMB.trafo(16)} trafo</span>` : ''}`;
 }
 function desenharMapa(el,obras){
   const M=PRMAP;const [x0,x1,y0,y1]=M.b;

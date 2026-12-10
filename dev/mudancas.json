@@ -1,11 +1,11 @@
 {
-  "versao": "1.25.0",
-  "mudancas": [
-    "Ambiente de desenvolvimento novo (este): roda sozinho no navegador, com dados de teste. Use \"Entrar como\" para trocar de papel.",
-    "Painel: mapa com as obras, o projeto encaixado (laranja tracejado = a implantar, verde = implantado, azul = aprovado) e a rede Copel até 1 km (aproxime para ver).",
-    "Início do gestor: só o que pede ação (PDE aguardando, prazos, obras paradas, falta FF).",
-    "Obra: cartão “Rede · chave que desliga o trecho”, com anel/radial e a sequência até a subestação.",
-    "PDE/PLV: prazos em dias úteis travados, complexo, DEC voluntário pela Copel, chave sugerida pela rede e “Copiar PDE pronto”.",
-    "Coordenadas dos postes para o levantamento GEO (CSV/KML/DXF) — o download não funciona dentro do artefato."
-  ]
+ "versao": "1.26.0",
+ "mudancas": [
+  "Mapa do Painel refeito: lista das obras ao lado (busca, % e chave), clique na obra para ir até ela e carregar a rede.",
+  "Camadas que você liga e desliga por cima do mapa: Projeto, Área desligada, Rede MT, Postes da rede, Chaves, Trafos e GPS de campo (fica guardado).",
+  "Área desligada: os trechos que ficam sem energia ao abrir a chave da obra aparecem em vermelho.",
+  "Obras como etiquetas com o número do projeto e o %; o projeto em laranja tracejado (a implantar) e verde (implantado), com contorno branco.",
+  "Fundo: Mapa, Satélite ou Sem fundo (papel quadriculado). Aqui no artefato só o “Sem fundo” funciona.",
+  "Gráfico de avanço e Pontos de atenção agora ficam lado a lado, embaixo do mapa."
+ ]
 }
