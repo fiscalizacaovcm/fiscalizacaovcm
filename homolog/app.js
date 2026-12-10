@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.24.1';
+const VERSAO_APP = '1.25.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -527,7 +527,7 @@ async function mapaPainel(el, obras) {
   let falhas = 0; const aviso = () => { if (++falhas === 6) $('#mapinfo') && ($('#mapinfo').textContent = 'Fundo do mapa bloqueado nesta rede: obras e rede elétrica continuam aparecendo.') };
   ruas.on('tileerror', aviso); sat.on('tileerror', aviso); ruas.addTo(m);
   const gObras = Lf.layerGroup().addTo(m), gExec = Lf.layerGroup().addTo(m), gRede = Lf.layerGroup().addTo(m);
-  Lf.control.layers({ 'Mapa': ruas, 'Satélite': sat }, { 'Obras': gObras, 'Postes executados (GPS)': gExec, 'Rede Copel (1 km)': gRede }, { collapsed: true }).addTo(m);
+  const ctlCam = Lf.control.layers({ 'Mapa': ruas, 'Satélite': sat }, { 'Obras': gObras, 'Postes executados (GPS)': gExec, 'Rede Copel (1 km)': gRede }, { collapsed: true }).addTo(m);
   Lf.control.scale({ imperial: false }).addTo(m);
   const pts = []; const copel = souCopel();
   for (const o of obras) {
@@ -545,6 +545,25 @@ async function mapaPainel(el, obras) {
         .bindPopup(`<b>${esc(rotuloPoste(o, key))}</b> · obra ${esc(o.projeto)}<br>${esc(TIPO_TX[st.last.tipo] || st.last.tipo)}${fiscPoste(I, key) ? ' · ' + esc(TIPO_TX[fiscPoste(I, key)]) : ''}<br>${st.last.dataExec ? dBR(st.last.dataExec) + ' · ' : ''}GPS ±${g.precisao || '?'} m`);
     });
   }
+  // projeto encaixado no mapa (desenho do PDF): o que falta implantar tracejado em laranja, o implantado em verde
+  const gProj = Lf.layerGroup().addTo(m); let temProj = false;
+  for (const o of obras) {
+    const PG = o.projGeo; if (!PG || !PG.postes || !PG.postes.length) continue; temProj = true;
+    const I = S.idx[o.id]; const pos = {};
+    PG.postes.forEach(([n, la, lo]) => { pos[n] = [la, lo]; pts.push([la, lo]) });
+    const sit = n => { const sp = statusPoste(o, 'P' + n); const meta = (o.postes || []).find(p => p.n === +n) || {};
+      return { sp, impl: /\b(ok|alt|novo)\b/.test(sp) && !sp.includes('rep'), fis: sp.includes('fis'), nao: sp.startsWith('bad') || sp.includes('rep'), ret: meta.acao === 'retirar', meta } };
+    (PG.vaos || []).forEach(([a, b]) => { if (!pos[a] || !pos[b]) return; const A = sit(a), B = sit(b), ok = A.impl && B.impl;
+      Lf.polyline([pos[a], pos[b]], { renderer: cv, color: ok ? '#16a34a' : '#f97316', weight: ok ? 4.5 : 3.5, dashArray: ok ? null : '7 7', lineCap: 'round', opacity: .95 }).addTo(gProj)
+        .bindPopup(`<b>Vão ${a} – ${b}</b> · obra ${esc(o.projeto)}<br>${ok ? 'implantado' : 'a implantar'}<br><span class="muted">traçado pela sequência dos postes do projeto</span>`) });
+    PG.postes.forEach(([n, la, lo]) => {
+      const S2 = sit(n); const cor = S2.ret ? '#64748b' : S2.nao ? '#dc2626' : S2.fis ? '#2563eb' : S2.impl ? '#16a34a' : '#f97316';
+      const mk = Lf.circleMarker([la, lo], { renderer: cv, radius: 7, color: S2.impl || S2.fis || S2.nao ? '#fff' : cor, weight: 2.5, fillColor: S2.impl || S2.fis || S2.nao ? cor : '#fff', fillOpacity: 1 }).addTo(gProj);
+      mk.bindTooltip(String(n), { permanent: true, direction: 'right', offset: [7, 0], className: 'ptlbl', opacity: 1 });
+      mk.bindPopup(`<b>Poste ${n}</b> · obra ${esc(o.projeto)}<br>${S2.ret ? 'retirar' : S2.fis ? 'implantado e aprovado pelo fiscal' : S2.impl ? 'implantado' : S2.nao ? 'não executado / reprovado' : 'a implantar'}${S2.meta.nota ? '<br>' + esc(S2.meta.nota) : ''}<br><span class="muted">posição pelo desenho do projeto (${esc((PG.metodo || []).join(', '))})</span>`);
+    });
+  }
+  if (temProj) { ctlCam.addOverlay(gProj, 'Projeto (desenho do PDF)'); m.removeLayer(gExec); m.on('zoomend', () => { const z = m.getZoom(); el.classList.toggle('semrot', z < 16) }); el.classList.add('semrot') }
   if (pts.length) m.fitBounds(pts, { padding: [40, 40], maxZoom: 15 }); else m.setView([-24.7, -51.4], 7);
   // rede: carrega quando a obra está na tela com zoom de rua, ou ao pedir no balão da obra
   const carregadas = new Set();
@@ -573,7 +592,8 @@ async function mapaPainel(el, obras) {
   m.on('popupopen', e => { const a = e.popup.getElement().querySelector('[data-rede]'); if (a) a.onclick = ev => { ev.preventDefault(); const o = getObra(a.dataset.rede); const p = posObra(o); m.setView([p.lat, p.lon], 15); desenhaRede(o) } });
   const semLoc = obras.length - pts.length, semRede = copel ? obras.filter(o => posObra(o) && !o.rede).length : 0;
   $('#mapleg').innerHTML = `<span class="lg"><i style="background:var(--pend)"></i>obra sem início</span><span class="lg"><i style="background:var(--or)"></i>em execução</span><span class="lg"><i style="background:var(--ok)"></i>executada</span>
-    · postes: <span class="lg"><i style="background:${COR_POSTE.ok}"></i>conforme</span><span class="lg"><i style="background:${COR_POSTE.alt}"></i>alterado</span><span class="lg"><i style="background:${COR_POSTE.bad}"></i>não exec./reprovado</span><span class="lg"><i style="background:${COR_POSTE.fis}"></i>aprovado</span>
+    · projeto: <span class="lg"><i style="background:#fff;border:2px solid #f97316"></i>a implantar</span><span class="lg"><i style="background:#16a34a"></i>implantado</span><span class="lg"><i style="background:#2563eb"></i>aprovado</span><span class="lg"><i style="background:#dc2626"></i>não exec.</span>
+    · GPS: <span class="lg"><i style="background:${COR_POSTE.ok}"></i>conforme</span><span class="lg"><i style="background:${COR_POSTE.alt}"></i>alterado</span><span class="lg"><i style="background:${COR_POSTE.bad}"></i>não exec./reprovado</span><span class="lg"><i style="background:${COR_POSTE.fis}"></i>aprovado</span>
     ${copel ? `· rede: <span class="lg"><i style="background:#fff;border:1.5px solid #475569"></i>poste</span><span class="lg">${SIMB.chNF(14)} chave NF</span><span class="lg">${SIMB.chNA(14)} chave NA</span><span class="lg">${SIMB.trafo(16)} trafo</span> · aproxime (zoom de rua) para ver a rede` : ''}
     ${semLoc ? `<div class="muted">${semLoc} obra(s) sem localização.</div>` : ''}${semRede ? `<div class="muted">${semRede} obra(s) ainda sem a rede de 1 km (a ponte busca na próxima rodada).</div>` : ''}`;
 }
@@ -1055,6 +1075,7 @@ async function lerPaginas(file, st) {
     st(pre + 'procurando os postes no desenho…');
     let geo = null; try { geo = geometriaPdf(await page.getOperatorList(), vp1, lib.OPS) } catch (e) { console.warn('geometria', e) }
     const R = analisarTexto(items, vp1.width, vp1.height, PRMAP.c.map(c => c[0]), geo);
+    let des = null; try { des = desenhoFolha(R, vp1.width, vp1.height, items) } catch (e) { console.warn('desenho', e) }
     st(pre + 'gerando a imagem da planta…');
     const scale = Math.min(3, 2600 / Math.max(vp1.width, vp1.height));
     const vp = page.getViewport({ scale }); const cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
@@ -1064,7 +1085,7 @@ async function lerPaginas(file, st) {
     if (!pags.some(p => p.qr)) { st(pre + 'procurando o QR code da localização…'); try { qr = await lerQr(cv) } catch (e) { console.warn('qr', e) } }
     const png = await new Promise(r => cv.toBlob(r, 'image/jpeg', .86));
     cv.width = cv.height = 1; try { page.cleanup() } catch (e) { }
-    pags.push({ R, png, qr, url: URL.createObjectURL(png), w: Math.round(vp.width), h: Math.round(vp.height) });
+    pags.push({ R, png, qr, des, url: URL.createObjectURL(png), w: Math.round(vp.width), h: Math.round(vp.height) });
   }
   return { pags, total: doc.numPages };
 }
@@ -1106,7 +1127,7 @@ async function processarPdf(file, obraAdd) {
       if (c) loc = { lat: +c.lat.toFixed(7), lon: +c.lon.toFixed(7), src: 'qr' };
     }
     NOVA = {
-      modo: obraAdd ? 'add' : 'novo', obra: obraAdd || null, file, folhas: pags.map(pg => ({ png: pg.png, url: pg.url, w: pg.w, h: pg.h })), f: 0,
+      modo: obraAdd ? 'add' : 'novo', obra: obraAdd || null, file, folhas: pags.map(pg => ({ png: pg.png, url: pg.url, w: pg.w, h: pg.h })), des: pags.map(pg => pg.des || null), f: 0,
       postes: J.postes, rep: J.rep, total, ignoradas,
       campos: { ...campos, municipio, empenhoEm: hoje(), pref: obraAdd ? obraAdd.pref : (S.divFiltro && divs.some(s => s.pref === S.divFiltro) ? S.divFiltro : (divs[0] || {}).pref) }, loc, utm, sel: null, divs
     };
@@ -1239,6 +1260,7 @@ async function salvarNova() {
     const pdfB64 = N.file.size < 25e6 ? await blobB64(N.file) : null;
     sst.textContent = `Enviando para a ${s.div}… (pode levar alguns segundos${folhas.length ? ', são ' + N.folhas.length + ' folhas' : ''})`;
     const obra = Object.assign({}, v, { postes: N.postes.map(p => ({ n: p.n, x: p.x, y: p.y, nota: p.nota || '', acao: p.acao || '', estruturas: p.estruturas || [], f: p.f || 0 })), lat: loc ? loc.lat : '', lon: loc ? loc.lon : '', locOrigem: loc ? loc.src : '' });
+    if ((N.des || []).some(Boolean)) obra.desenho = JSON.stringify({ folhas: N.des });   // para a ponte encaixar o projeto no mapa
     const j = await api(s, 'empenhar', { aesItem: N.aesItem && N.aesItem.pref === s.pref ? N.aesItem.id : null, obra, planta: { b64: plantaB64, w: N.folhas[0].w, h: N.folhas[0].h }, folhas, pdf: pdfB64 ? { b64: pdfB64, nome: N.file.name } : null });
     toast('Obra ' + v.projeto + ' empenhada'); NOVA = null;
     await sincronizar();
@@ -1253,7 +1275,7 @@ async function salvarFolhasObra() {
     sst.textContent = 'Preparando arquivos…';
     const folhas = []; for (const fo of N.folhas) folhas.push({ b64: await blobB64(fo.png), w: fo.w, h: fo.h });
     sst.textContent = 'Enviando…';
-    const j = await api(sessObra(o), 'adicionarFolhas', { id: o.id, folhas, postes: N.postes.map(p => ({ n: p.n, x: p.x, y: p.y, nota: p.nota || '', acao: p.acao || '', estruturas: p.estruturas || [], f: p.f || 0 })) });
+    const j = await api(sessObra(o), 'adicionarFolhas', { id: o.id, folhas, desenho: N.des || [], postes: N.postes.map(p => ({ n: p.n, x: p.x, y: p.y, nota: p.nota || '', acao: p.acao || '', estruturas: p.estruturas || [], f: p.f || 0 })) });
     toast(`${j.folhas} folha(s) e ${j.postes} poste(s) adicionados à obra`); NOVA = null;
     await sincronizar(); go('obra-' + o.id);
   } catch (e) { console.error(e); btn.disabled = false; sst.textContent = ''; toast(msgServidor(e), 1) }
@@ -1325,7 +1347,21 @@ function cardRede(o, el) {
   el.innerHTML = `<h3>Rede · chave que desliga o trecho</h3>${r.ok ? chaveHtml(r.c) : `<div class="small muted">${esc(r.tx)}</div>`}
     <div style="display:flex;gap:8px;align-items:center;margin-top:8px">${r.ok && r.c.calcEm ? `<span class="small muted" style="flex:1">calculada em ${dBR(String(r.c.calcEm).slice(0, 10))}${r.c.origem ? ' · ponto: ' + esc({ qr: 'QR code', utm: 'UTM do desenho', coordenada: 'coordenada do desenho', link: 'link informado', gps: 'GPS dos registros' }[r.c.origem] || r.c.origem) : ''}</span>` : '<span style="flex:1"></span>'}
     ${o.chave ? '<button class="btn sm ghost" id="rcalc">Recalcular</button>' : ''}</div>
-    <div class="small muted" style="margin-top:6px">Sugestão pela topologia do GEO: confira antes de usar no PDE.</div>`;
+    <div class="small muted" style="margin-top:6px">Sugestão pela topologia do GEO: confira antes de usar no PDE.</div>
+    <div style="border-top:1px solid var(--line,#e5e7eb);margin-top:10px;padding-top:8px" class="small">${o.projGeo && o.projGeo.postes ? `<b>Projeto no mapa</b> · ${o.projGeo.postes.length} postes encaixados (${esc((o.projGeo.metodo || []).map(m => ({ 'utm-sad69': 'coordenadas do desenho', 'utm-sirgas': 'coordenadas do desenho', equip: 'equipamentos do GEO', gps: 'GPS de campo', geo: 'postes do GEO' }[m] || m)).filter((x, i, a) => a.indexOf(x) === i).join(' + '))}${o.projGeo.residuo != null ? `, ±${o.projGeo.residuo} m` : ''})` : o.projGeo && o.projGeo.erro ? `Projeto no mapa: ${esc(o.projGeo.erro)}` : o.temDesenho ? 'Projeto no mapa: aguardando a ponte encaixar o desenho.' : 'O desenho do projeto ainda não foi lido para o mapa.'}
+    ${!o.temDesenho && o.pdf && papelObra(o) === 'gestor' ? '<button class="btn sm ghost" id="rdes" style="margin-left:6px">Ler o desenho do PDF</button>' : ''}</div>`;
+  $('#rdes', el) && ($('#rdes', el).onclick = async e => {
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      b.textContent = 'Baixando o PDF…'; const j = await api(sessObra(o), 'pdfObra', { id: o.id });
+      const R = await lerPaginas(new File([b64Bytes(j.b64)], o.projeto + '.pdf', { type: 'application/pdf' }), t => b.textContent = t.slice(0, 40));
+      R.pags.forEach(p => { try { URL.revokeObjectURL(p.url) } catch (x) { } });
+      const des = R.pags.map(p => p.des || null);
+      if (!des.some(Boolean)) throw new Error('não achei postes no desenho');
+      b.textContent = 'Salvando…'; await api(sessObra(o), 'atualizarObra', { id: o.id, campos: { desenho: JSON.stringify({ folhas: des }) } });
+      toast('Desenho lido: a ponte encaixa o projeto no mapa na próxima rodada'); await sincronizar();
+    } catch (err) { b.disabled = false; b.textContent = 'Ler o desenho do PDF'; toast(msgServidor(err), 1) }
+  });
   $('#rcalc', el) && ($('#rcalc', el).onclick = async e => {
     e.currentTarget.disabled = true;
     try { await api(sessObra(o), 'recalcularChave', { id: o.id }); toast('A ponte recalcula na próxima rodada'); await sincronizar() } catch (err) { e.currentTarget.disabled = false; toast(msgServidor(err), 1) }
@@ -1699,6 +1735,39 @@ function riscado(it, segs) {
     if (my >= yA && my <= yB) return true;
   }
   return false;
+}
+/* desenho da folha para georreferenciar no mapa: postes numerados (posição no PDF), coordenadas UTM escritas
+   ao lado dos postes ("X:579857 Y:7320588"), códigos de equipamentos existentes (ex.: P0271 = final do nº da chave)
+   e a escala do carimbo. A ponte cruza isso com a rede do GEO e devolve cada poste com lat/lon. */
+function desenhoFolha(R, W, H, items) {
+  if (!R) return null;
+  const it = (items || []).filter(i => i.str && i.str.trim()).map(i => ({ x: i.x, y: i.y, w: i.w || 0, h: i.h || 0, s: i.str.trim() }));
+  const r1 = v => +(+v).toFixed(1);
+  const pts = R.postes.map(p => [r1(p.x * W), r1(p.y * H), p.n]);
+  // coordenadas UTM: "X:579857" e "Y:7320588" (linhas vizinhas) ou "X:579873;Y:7320571."
+  const X = [], Y = [], utm = [];
+  for (const i of it) {
+    const m2 = i.s.match(/X\s*[:=]\s*(\d{6}(?:[.,]\d+)?)\s*[;,/ ]\s*Y\s*[:=]\s*(\d{7}(?:[.,]\d+)?)/i);
+    if (m2) { utm.push([r1(i.x), r1(i.y), +m2[1].replace(',', '.'), +m2[2].replace(',', '.')]); continue }
+    const mx = i.s.match(/^X\s*[:=]\s*(\d{6}(?:[.,]\d+)?)/i), my = i.s.match(/^Y\s*[:=]\s*(\d{7}(?:[.,]\d+)?)/i);
+    if (mx) X.push({ ...i, v: +mx[1].replace(',', '.') }); else if (my) Y.push({ ...i, v: +my[1].replace(',', '.') });
+  }
+  const usY = new Set();
+  for (const x of X) {
+    let b = null, d = 1e9; Y.forEach((y, k) => { if (usY.has(k)) return; const dd = Math.hypot(y.x - x.x, y.y - x.y); if (dd < d) { d = dd; b = k } });
+    if (b != null && d < Math.max(14, x.h * 2.6)) { usY.add(b); utm.push([r1(x.x), r1(x.y), x.v, Y[b].v]) }
+  }
+  // códigos de equipamento da rede existente (final do nº operacional): letra+4 dígitos ou 5 dígitos isolados
+  const eq = it.filter(i => /^([A-Z]\d{4}|\d{5})$/.test(i.s)).map(i => [r1(i.x + i.w / 2), r1(i.y - i.h * .35), i.s]);
+  // escala do carimbo: "1:1.200" -> 1200 -> metros por ponto do PDF (1 pt = 0,35278 mm no papel)
+  const reE = /^(?:ESCALA\s*:?\s*)?1\s*[:/]\s*(\d{1,2}\.\d{3}|\d{3,5})$/i;
+  const lbl = it.find(i => /^ESCALA/i.test(i.s));
+  let cand = it.filter(i => reE.test(i.s));
+  if (lbl && cand.length > 1) cand.sort((a, b) => Math.hypot(a.x - lbl.x, a.y - lbl.y) - Math.hypot(b.x - lbl.x, b.y - lbl.y));
+  const m = cand.length ? cand[0].s.match(reE) : (it.map(i => i.s).join(' ').match(/ESCALA\s*:?\s*1\s*[:/]\s*(\d{1,2}\.\d{3}|\d{3,5})\b/i));
+  const den = m ? +m[1].replace('.', '') : 0;
+  const esc = den >= 200 && den <= 10000 ? +(den * 0.00035278).toFixed(5) : null;
+  return { w: r1(W), h: r1(H), esc, pts, utm, eq: eq.slice(0, 60) };
 }
 /* postes: número dentro de círculo (glifo "(" ou desenho) + estruturas próximas */
 function lerPostes(items, W, H, geo) {
