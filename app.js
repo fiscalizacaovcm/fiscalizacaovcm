@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.27.2';
+const VERSAO_APP = '1.28.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -500,8 +500,8 @@ function vPainel(app) {
 /* ===== Mapa completo: lista das obras, camadas, rede e área desligada ===== */
 function vMapa(app) {
   const base = obrasVisiveis(), ativas = base.filter(o => o.status !== 'concluida' && o.status !== 'cancelada');
-  app.innerHTML = `${S.sess.length > 1 ? `<div class="toolbar">${filtroDivHtml()}</div>` : ''}<div class="card mapcard"><div class="mhead"><h2 style="margin:0">Mapa das obras</h2><span class="small muted" id="mapinfo"></span><div id="mchips" class="mchips"></div></div>
-    <div class="mwrap"><aside class="mlist" id="mlist"></aside><div id="mapa" class="lmap"></div></div><div id="mapleg" class="mleg"></div></div>`;
+  app.innerHTML = `${S.sess.length > 1 ? `<div class="toolbar">${filtroDivHtml()}</div>` : ''}<div class="card mapcard"><div class="mhead"><h2 style="margin:0">Mapa das obras</h2><span class="small muted" id="mapinfo"></span></div>
+    <div class="mwrap"><aside class="mside"><div class="mbox"><div class="mtit">Camadas</div><div id="mchips" class="mchips lat"></div><div class="mtit">Fundo</div><div id="mfundo" class="seg"></div></div><div class="mlist" id="mlist"></div></aside><div id="mapa" class="lmap"></div></div><div id="mapleg" class="mleg"></div></div>`;
   ligarFiltroDiv();
   mapaPainel($('#mapa'), ativas.length ? ativas : base).catch(e => { console.warn('mapa', e); desenharMapa($('#mapa'), ativas.length ? ativas : base) });
 }
@@ -561,7 +561,8 @@ async function mapaPainel(el, obras, op = {}) {
   // controles por cima do mapa
   const ctl = Lf.control({ position: 'topright' });
   ctl.onAdd = () => { const d = Lf.DomUtil.create('div', 'mctl'); d.innerHTML = `<div id="mfundo" class="seg">${FUNDOS.map(([k, t]) => `<button type="button" data-f="${k}">${t}</button>`).join('')}</div>`; Lf.DomEvent.disableClickPropagation(d); return d };
-  if (!resumo) ctl.addTo(m);
+  if (!resumo && !$('#mfundo')) ctl.addTo(m);
+  if ($('#mfundo')) $('#mfundo').innerHTML = FUNDOS.map(([k, t]) => `<button type="button" data-f="${k}">${t}</button>`).join('');
   if ($('#mchips')) $('#mchips').innerHTML = CAMADAS.filter(([k]) => copel || ['proj', 'gps'].includes(k)).map(([k, t]) => `<button type="button" class="mchip ${k}" data-k="${k}"><i></i>${t}</button>`).join('');
   $$('#mchips button').forEach(b => b.onclick = () => { P.on[b.dataset.k] = P.on[b.dataset.k] ? 0 : 1; salvar(); aplicarCamadas() });
   $$('#mfundo button').forEach(b => b.onclick = () => { P.fundo = b.dataset.f; falhas = 0; salvar(); aplicarFundo() });

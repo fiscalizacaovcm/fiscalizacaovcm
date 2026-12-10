@@ -185,7 +185,7 @@ textarea.i{min-height:64px;resize:vertical}
 .pmap .mleg{margin-top:8px}
 .pside{display:grid;grid-template-rows:auto auto auto minmax(0,1fr);gap:12px;min-height:0}
 .pside .card{padding:12px 14px}.pside h2{font-size:14px;margin:0 0 8px}
-main:has(.pnl){max-width:1760px}
+main:has(.pnl),main:has(.mapcard){max-width:1760px}
 .pfun{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}.pfun>div{border-radius:8px;padding:6px 8px;background:color-mix(in srgb,var(--c) 14%,#fff);border-top:3px solid var(--c)}
 .pfun b{display:block;font-size:18px;line-height:1.1}.pfun span{display:block;font-size:11px;font-weight:700;color:#334155;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pfun small{font-size:10.5px;color:#64748b;white-space:nowrap}
 .pside .chart svg{max-height:120px;width:100%}
@@ -204,7 +204,13 @@ main:has(.pnl){max-width:1760px}
 .mchip i{width:10px;height:10px;border-radius:50%;background:#cbd5e1}.mchip.on{background:#0f172a;border-color:#0f172a;color:#fff}
 .mchip.proj.on i{background:#f97316}.mchip.desl.on i{background:#ef4444}.mchip.mt.on i{background:#94a3b8}.mchip.pst.on i{background:#fff}.mchip.ch.on i{background:#fbbf24}.mchip.tr.on i{background:#a78bfa}.mchip.gps.on i{background:#22c55e}
 .mwrap{display:grid;grid-template-columns:300px minmax(0,1fr);gap:12px}
-@media(max-width:860px){.mwrap{grid-template-columns:1fr}.mlist{max-height:260px;order:2}}
+.mside{display:flex;flex-direction:column;gap:10px;min-height:0;max-height:calc(100vh - 200px)}
+.mbox{background:#f7f8fa;border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px}
+.mtit{font-size:11px;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.04em}
+.mchips.lat{display:grid;grid-template-columns:1fr 1fr;gap:5px}.mchips.lat .mchip{justify-content:flex-start;padding:6px 9px}
+.mbox .seg{display:flex;background:#fff;border-radius:9px;border:1px solid #d6dbe3;overflow:hidden}.mbox .seg button{flex:1;border:0;background:#fff;padding:7px 4px;font:600 12px Inter,sans-serif;color:#475569;cursor:pointer}.mbox .seg button.on{background:#0f172a;color:#fff}
+.mside .mlist{flex:1;min-height:0;max-height:none}
+@media(max-width:860px){.mwrap{grid-template-columns:1fr}.mside{order:2;max-height:none}.mside .mlist{max-height:260px}}
 .mlist{display:flex;flex-direction:column;gap:8px;max-height:720px;overflow:auto;padding-right:2px}
 .msearch{font-size:14px!important;padding:9px 11px!important}
 .mrows{display:flex;flex-direction:column;gap:4px}

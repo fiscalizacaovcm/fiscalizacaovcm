@@ -120,7 +120,25 @@
     pronto,
     async reiniciar() { await kv('del', 'estado'); try { localStorage.clear(); sessionStorage.clear() } catch (e) { } try { indexedDB.deleteDatabase('fiscalizacao-desenvolvimento') } catch (e) { } location.hash = ''; location.reload() },
     imgUrl(id) { const f = files[id]; if (!f) return ''; if (!f.url) f.url = URL.createObjectURL(new Blob([f.b], { type: f.t || 'image/jpeg' })); return f.url },
-    sheet: n => sheets[n] && sheets[n].data
+    sheet: n => sheets[n] && sheets[n].data,
+    /** chama o servidor como um gestor (para a troca de dados com a ponte) */
+    api(acao, corpo) {
+      const ch = (sheets.chaves ? sheets.chaves.data.slice(1) : []).find(r => String(r[1]).toLowerCase() === 'gestor' && String(r[4] || 'SIM').toUpperCase() !== 'NÃO');
+      if (!ch) throw new Error('nenhuma chave de gestor nos dados de teste');
+      const out = JSON.parse(serv.doPost({ postData: { contents: JSON.stringify(Object.assign({}, corpo || {}, { acao, chave: ch[0] })) } }).s);
+      agendarSalvar(); return out;
+    },
+    pedidoPonte() {
+      const rede = DEV.api('redePendentes').pendentes || [], chave = DEV.api('chavesPendentes').pendentes || [];
+      const O = sheets.obras.data, h = O[0], ic = h.indexOf('chave'), is = h.indexOf('status'), ii = h.indexOf('id');
+      const semChave = O.slice(1).filter(r => r[ii] && !String(r[ic] || '').trim() && !['concluida', 'cancelada'].includes(r[is])).map(r => r[ii]);
+      return { tipo: 'pedido-ponte-dev', geradoEm: new Date().toISOString(), rede, chave, semChave };
+    },
+    respostaPonte(js) {
+      if (!js || js.tipo !== 'resposta-ponte-dev') throw new Error('este arquivo não é a resposta da ponte (resposta_dev.json)');
+      let ok = 0; for (const it of js.itens || []) { const r = DEV.api(it.acao, it); if (r.ok) ok++ }
+      return ok;
+    }
   };
 
   // ---------- intercepta as chamadas do app para o "Apps Script" ----------

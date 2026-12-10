@@ -24,12 +24,28 @@
     const ch = (DEV.sheet('chaves') || []).slice(1).filter(r => r[0] && String(r[4] || 'SIM').toUpperCase() !== 'NÃO');
     pn.innerHTML = `<h4>Nesta versão (${esc(M.versao)})</h4><ul>${(M.mudancas || []).map(m => `<li>${esc(m)}</li>`).join('')}</ul>
       <h4>Entrar como</h4>${ch.map(r => `<button class="k" type="button" data-c="${esc(r[0])}"><b>${esc(r[0])}</b><span>${esc(r[3] || r[2] || '')} · ${esc(r[1])}${r[2] && r[3] ? ' · ' + esc(r[2]) : ''}</span></button>`).join('')}
+      <h4>Rede Copel (ponte)</h4>
+      <div class="nt" style="margin-top:0">As obras de teste já vêm com a rede. Para obras que você empenhar aqui: 1) copie o pedido; 2) no PC da Copel rode <b>python ponte.py --dev</b> na pasta da ponte; 3) importe o arquivo <b>resposta_dev.json</b> que ela gerar.</div>
+      <button class="k" type="button" id="devped"><b>1. Copiar pedido para a ponte</b><span id="devpedn"></span></button>
+      <label class="k" style="cursor:pointer"><b>3. Importar resposta da ponte</b><span>resposta_dev.json</span><input type="file" id="devresp" accept=".json,application/json" style="display:none"></label>
+      <div class="nt" id="devpmsg"></div>
       <button class="rz" type="button" id="devrz">Reiniciar os dados de teste</button>
       <div class="nt">Ambiente só de testes: roda o servidor de verdade dentro do navegador, com planilha e Drive simulados. Os dados ficam só neste navegador. A rede Copel (chave, mapa) vem dos dados de teste de Ventania, sem a ponte.</div>`;
     pn.querySelectorAll('[data-c]').forEach(b => b.onclick = () => {
       try { sessionStorage.setItem('devLogin', b.dataset.c); Object.keys(localStorage).filter(k => k.startsWith('desenvolvimento:')).forEach(k => localStorage.removeItem(k)) } catch (e) { }
       location.hash = ''; location.reload();
     });
+    try { const p0 = DEV.pedidoPonte(); pn.querySelector('#devpedn').textContent = `${p0.rede.length} obra(s) para a rede · ${p0.chave.length + p0.semChave.length ? p0.semChave.length + ' sem chave' : 'nenhuma sem chave'}` } catch (e) { }
+    pn.querySelector('#devped').onclick = async () => {
+      const msg = pn.querySelector('#devpmsg');
+      try { const p = DEV.pedidoPonte(); await navigator.clipboard.writeText(JSON.stringify(p)); msg.textContent = `Pedido copiado (${p.rede.length} obra(s)). Agora rode python ponte.py --dev no PC da Copel.` }
+      catch (e) { msg.textContent = 'Não deu para copiar aqui: ' + e.message }
+    };
+    pn.querySelector('#devresp').onchange = async e => {
+      const msg = pn.querySelector('#devpmsg'), f = e.target.files[0]; if (!f) return;
+      try { const n = DEV.respostaPonte(JSON.parse(await f.text())); msg.textContent = `${n} resposta(s) da ponte gravada(s). Recarregando…`; setTimeout(() => location.reload(), 900) }
+      catch (err) { msg.textContent = 'Erro: ' + err.message }
+    };
     pn.querySelector('#devrz').onclick = async e => {
       const b = e.currentTarget;
       if (b.dataset.ok !== '1') { b.dataset.ok = '1'; b.textContent = 'Clique de novo para confirmar (apaga o que você fez aqui)'; return }

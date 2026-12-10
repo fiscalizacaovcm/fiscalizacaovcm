@@ -1,7 +1,9 @@
 {
- "versao": "1.27.2",
+ "versao": "1.28.0",
  "mudancas": [
-  "Corrigido: dando zoom na obra, o mapa passava do limite e a rede de 1 km sumia. Agora o zoom para no nível de rua (com postes, chaves e trafos).",
+  "Aba Mapa: Camadas e Fundo saíram de cima do mapa e foram para a barra lateral, junto com a lista das obras.",
+  "Rede das obras que você empenhar aqui: barra DESENVOLVIMENTO > Rede Copel (ponte) — copie o pedido, rode python ponte.py --dev no PC da Copel e importe o resposta_dev.json.",
+  "Corrigido: dando zoom na obra, o mapa passava do limite e a rede sumia (zoom agora vai até o nível de rua).",
   "Corrigido: ao abrir uma obra e voltar para o Painel, o mapa ficava preto.",
   "Mapa do Painel pode ser movido e ampliado; abre sempre centralizado em todas as obras, e o botão ⤢ volta para esse enquadramento.",
   "Painel cabe numa tela só: sem rolar, sem filtrar. Indicadores em cima, mapa à esquerda; etapas, avanço de 21 dias, empreiteiras e pontos de atenção à direita.",
