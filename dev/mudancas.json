@@ -1,11 +1,9 @@
 {
- "versao": "1.26.0",
+ "versao": "1.27.0",
  "mudancas": [
-  "Mapa do Painel refeito: lista das obras ao lado (busca, % e chave), clique na obra para ir até ela e carregar a rede.",
-  "Camadas que você liga e desliga por cima do mapa: Projeto, Área desligada, Rede MT, Postes da rede, Chaves, Trafos e GPS de campo (fica guardado).",
-  "Área desligada: os trechos que ficam sem energia ao abrir a chave da obra aparecem em vermelho.",
-  "Obras como etiquetas com o número do projeto e o %; o projeto em laranja tracejado (a implantar) e verde (implantado), com contorno branco.",
-  "Fundo: Mapa, Satélite ou Sem fundo (papel quadriculado). Aqui no artefato só o “Sem fundo” funciona.",
-  "Gráfico de avanço e Pontos de atenção agora ficam lado a lado, embaixo do mapa."
+  "Painel cabe numa tela só: sem rolar, sem filtrar. Indicadores em cima, mapa à esquerda; etapas, avanço de 21 dias, empreiteiras e pontos de atenção à direita.",
+  "O mapa do Painel já abre enquadrado em todas as obras (não precisa arrastar); clicar numa obra abre a obra.",
+  "Nova aba “Mapa”: o mapa completo, com a lista das obras, camadas, rede de 1 km e área desligada (o da versão anterior).",
+  "Indicadores de prazo vencido e PDE/PLV aguardando ficam vermelhos quando há pendência."
  ]
 }

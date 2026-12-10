@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.26.0';
+const VERSAO_APP = '1.27.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -399,7 +399,7 @@ function route() {
     m = h.match(/^obra-(.+)$/); const mh = h.match(/^hist-(.+)$/);
     if (m) { S.mode = 'gestao'; S.view = 'obra'; S.obraId = m[1] }
     else if (mh) { S.mode = 'gestao'; S.view = 'hobra'; S.obraId = mh[1] }
-    else if (['painel', 'obras', 'nova', 'historico'].includes(h)) { S.mode = 'gestao'; S.view = h }
+    else if (['painel', 'mapa', 'obras', 'nova', 'historico'].includes(h)) { S.mode = 'gestao'; S.view = h }
     else { S.mode = soCampo ? 'campo' : lsGet('fisc.modo', innerWidth < 760 ? 'campo' : 'gestao'); S.view = 'inicio' }
   }
   if (S.view !== 'hobra' && S.hist) { S.hist = null; reindex() }
@@ -429,7 +429,7 @@ function render(fromData) {
   if (S.view === 'conta') { VIEWER = null; vConta(app); return }
   if (!S.carregado) { app.innerHTML = `<div class="empty">Carregando…</div>`; return }
   VIEWER = null;
-  ({ painel: vPainel, obras: vObras, nova: vNova, obra: vObra, flist: vFlist, fobra: vFobra, historico: vHistorico, hobra: vHObra, docs: vDocs, doc: vDoc, assinar: vAssinar, assinatura: vAssinatura, fluxo: vFluxo, pdes: vPdes, inicio: vInicio }[S.view] || vInicio)(app);
+  ({ painel: vPainel, mapa: vMapa, obras: vObras, nova: vNova, obra: vObra, flist: vFlist, fobra: vFobra, historico: vHistorico, hobra: vHObra, docs: vDocs, doc: vDoc, assinar: vAssinar, assinatura: vAssinatura, fluxo: vFluxo, pdes: vPdes, inicio: vInicio }[S.view] || vInicio)(app);
 }
 function filtroDivHtml() {
   if (S.sess.length < 2) return '';
@@ -438,63 +438,72 @@ function filtroDivHtml() {
 function ligarFiltroDiv() { $('#fdiv') && ($('#fdiv').onchange = e => { S.divFiltro = e.target.value; render() }) }
 
 /* ---------- painel ---------- */
+/* ===== Painel: uma tela só, sem rolar nem filtrar — abre e lê ===== */
 function vPainel(app) {
   const base = obrasVisiveis();
   const ativas = base.filter(o => o.status !== 'concluida' && o.status !== 'cancelada');
-  let us = 0, usP = 0, usE = 0, usM = 0, usMob = 0, pt = 0, pe = 0, pf = 0, hojeN = 0, alt = 0, bad = 0, rep = 0; const h = hoje(); const et = { empenhada: 0, execucao: 0, executada: 0, medida: 0 }; const usEt = { empenhada: 0, execucao: 0, executada: 0, medida: 0 };
-  for (const o of ativas) { const I = S.idx[o.id]; us += o.us || 0; usP += I.usPrev; usE += I.usExec; usM += I.usMed; usMob += I.usMob; pt += I.tot; pe += I.exec; pf += I.fis; alt += I.alt; bad += I.bad; rep += I.rep; et[I.etapa]++; usEt[I.etapa] += I.usPrev }
+  let usP = 0, usE = 0, usM = 0, usMob = 0, pt = 0, pe = 0, pf = 0, hojeN = 0, alt = 0, bad = 0, rep = 0; const h = hoje(); const et = { empenhada: 0, execucao: 0, executada: 0, medida: 0 }; const usEt = { empenhada: 0, execucao: 0, executada: 0, medida: 0 };
+  for (const o of ativas) { const I = S.idx[o.id]; usP += I.usPrev; usE += I.usExec; usM += I.usMed; usMob += I.usMob; pt += I.tot; pe += I.exec; pf += I.fis; alt += I.alt; bad += I.bad; rep += I.rep; et[I.etapa]++; usEt[I.etapa] += I.usPrev }
   const ids = new Set(base.map(o => o.id));
   for (const r of todosRegs()) if (!r.invalido && r.dataExec === h && ids.has(r.obra)) hojeN++;
+  const pde = pdeResumo(), venc = ativas.filter(o => { const d = diasAte(o.prazo); return d != null && d < 0 && S.idx[o.id].pct < 1 }).length;
+  const pc = (a, b) => b ? fmt1(a / b * 100) + '%' : '—';
+  const hist = qtdHistorico(), totEt = ativas.length + hist || 1;
   app.innerHTML = `
   ${S.sess.length > 1 ? `<div class="toolbar">${filtroDivHtml()}</div>` : ''}
-  <div class="grid k4">
-    <div class="kpi"><b>${ativas.length}</b><span>obras em andamento</span><small><a href="#historico" style="color:#8b97aa">${qtdHistorico()} encerradas no histórico</a></small></div>
-    <div class="kpi"><b>${fmt(usP)}</b><span>US previstas</span><small>obras em andamento${usMob ? ` · ${fmt(usMob)} de mobilização` : ''}</small></div>
-    <div class="kpi"><b>${fmt(usE)}</b><span>US executadas</span><small>${usP ? fmt1(usE / usP * 100) + '%' : '—'} · ${fmt(pe)} de ${fmt(pt)} postes · ${alt} com alteração</small></div>
-    <div class="kpi"><b>${fmt(usM)}</b><span>US medidas (fiscalizadas)</span><small>${usP ? fmt1(usM / usP * 100) + '%' : '—'} · ${fmt(pf)} postes aprovados${rep ? ` · ${rep} reprovados` : ''}</small></div>
-    <div class="kpi"><b>${hojeN}</b><span>registros hoje</span><small>${dBR(h)}</small></div>
-  </div>
-  <div class="card etapas" style="margin-top:14px">${[['empenhada', 'Empenhadas', 'sem registro em campo'], ['execucao', 'Em execução', 'empreiteira registrando'], ['executada', 'Executadas em campo', 'aguardando fiscalização'], ['medida', 'Medidas', 'todos os postes aprovados · aguardando FF']].map(([k, t, sub]) => `<div><b>${et[k]}</b><span>${t}</span><small>${fmt(usEt[k])} US · ${sub}</small></div>`).join('<i>›</i>')}<i>›</i><a href="#historico"><b>${qtdHistorico()}</b><span>Encerradas</span><small>FF emitida · no histórico</small></a></div>
-  <div class="card mapcard" style="margin-top:14px"><div class="mhead"><h2 style="margin:0">Mapa das obras</h2><span class="small muted" id="mapinfo"></span><div id="mchips" class="mchips"></div></div>
-    <div class="mwrap"><aside class="mlist" id="mlist"></aside><div id="mapa" class="lmap"></div></div><div id="mapleg" class="mleg"></div></div>
-  <div class="grid two" style="margin-top:14px;align-items:start">
-    <div class="card chart"><h2>Avanço diário · postes executados</h2><div id="graf"></div></div>
-    <div class="card"><h2>Pontos de atenção</h2><div id="aten"></div></div>
-  </div>
-  ${S.sess.length > 1 && !S.divFiltro ? '<div class="card" style="margin-top:14px"><h2>Por divisão</h2><div id="pdiv"></div></div>' : ''}
-  <div class="card" style="margin-top:14px"><h2>Por empreiteira</h2><div id="emp"></div></div>`;
+  <div class="pnl">
+    <div class="pk">
+      <div class="kpi"><b>${ativas.length}</b><span>obras em andamento</span><small>${hist} encerradas no histórico</small></div>
+      <div class="kpi"><b>${fmt(usP)}</b><span>US previstas</span><small>${usMob ? `${fmt(usMob)} de mobilização` : 'obras em andamento'}</small></div>
+      <div class="kpi"><b>${fmt(usE)}</b><span>US executadas</span><small>${pc(usE, usP)} · ${fmt(pe)} de ${fmt(pt)} postes</small></div>
+      <div class="kpi"><b>${fmt(usM)}</b><span>US medidas</span><small>${pc(usM, usP)} · ${fmt(pf)} postes aprovados</small></div>
+      <div class="kpi ${venc ? 'alerta' : ''}"><b>${venc}</b><span>com prazo vencido</span><small>${bad + rep ? `${bad} não exec. · ${rep} reprovados` : 'sem pendência de execução'}</small></div>
+      <div class="kpi ${pde.sol ? 'alerta' : ''}"><b>${pde.sol || 0}</b><span>PDE/PLV aguardando</span><small>${hojeN} registro(s) hoje · ${dBR(h)}</small></div>
+    </div>
+    <div class="card pmap"><div class="ph"><h2>Obras e rede</h2><a class="small" href="#mapa">abrir o mapa completo →</a></div><div id="mapa" class="lmap"></div><div id="mapleg" class="mleg"></div></div>
+    <div class="pside">
+      <div class="card"><h2>Etapas</h2><div class="pfun">${[['empenhada', 'Empenhadas', '#94a3b8'], ['execucao', 'Em execução', '#f97316'], ['executada', 'Executadas', '#eab308'], ['medida', 'Medidas', '#2563eb']].map(([k, t, c]) => `<div style="--c:${c}"><b>${et[k]}</b><span>${t}</span><small>${fmt(usEt[k])} US</small></div>`).join('')}<div style="--c:#16a34a"><b>${hist}</b><span>Encerradas</span><small>FF emitida</small></div></div></div>
+      <div class="card chart"><h2>Postes executados · 21 dias</h2><div id="graf"></div></div>
+      <div class="card"><h2>Empreiteiras</h2><div id="emp"></div></div>
+      <div class="card patn"><h2>Pontos de atenção</h2><div id="aten"></div></div>
+    </div>
+  </div>`;
   ligarFiltroDiv();
   alertaArmazenamento(app);
-  { const r = pdeResumo(); if (r.sol) { const d = document.createElement('a'); d.href = '#pdes'; d.className = 'note'; d.style.cssText = 'display:block;margin-bottom:12px;background:#fff7ed;border-color:#fed7aa;color:#9a3412;text-decoration:none'; d.innerHTML = `📋 <b>${r.sol}</b> pedido(s) de PDE/PLV aguardando análise do fiscal. Toque para ver.`; app.prepend(d) } }
-  mapaPainel($('#mapa'), ativas.length ? ativas : base).catch(e => { console.warn('mapa', e); desenharMapa($('#mapa'), ativas.length ? ativas : base) });
+  mapaPainel($('#mapa'), ativas.length ? ativas : base, { resumo: true }).catch(e => { console.warn('mapa', e); desenharMapa($('#mapa'), ativas.length ? ativas : base) });
   desenharGrafico($('#graf'), ativas);
+  // empreiteiras: avanço em US (executado e medido), as que têm mais US primeiro
+  const E = {};
+  for (const o of ativas) { const I = S.idx[o.id], k = o.empreiteira || '(sem empreiteira)'; const e = E[k] || (E[k] = { n: 0, us: 0, usE: 0, usM: 0, venc: 0 }); e.n++; e.us += I.usPrev; e.usE += I.usExec; e.usM += I.usMed; const d = diasAte(o.prazo); if (d != null && d < 0 && I.pct < 1) e.venc++ }
+  const ks = Object.keys(E).sort((a, b) => E[b].us - E[a].us);
+  $('#emp').innerHTML = ks.length ? ks.slice(0, 4).map(k => { const e = E[k]; return `<div class="pemp"><div><b>${esc(k)}</b> <span class="small muted">${e.n} obra(s) · ${fmt(e.us)} US${e.venc ? ` · <span style="color:var(--bad)">${e.venc} vencida(s)</span>` : ''}</span></div><div class="pbar"><i style="width:${e.us ? e.usE / e.us * 100 : 0}%"></i><u style="width:${e.us ? e.usM / e.us * 100 : 0}%"></u></div><span class="pct">${pc(e.usE, e.us)}</span></div>` }).join('') + (ks.length > 4 ? `<div class="small muted">+ ${ks.length - 4} empreiteira(s)</div>` : '') + '<div class="small muted pleg"><i></i> executado <u></u> medido</div>' : '<div class="small muted">Nenhuma obra em andamento.</div>';
+  // pontos de atenção: os mais graves primeiro, o que couber na tela
   const at = [];
   for (const o of ativas) {
     const I = S.idx[o.id]; const d = diasAte(o.prazo);
     if (d != null && d < 0 && I.pct < 1) at.push([0, o, `<span class="chip bad">prazo vencido há ${-d} d</span>`]);
     else if (d != null && d <= 10 && I.pct < 1) at.push([1, o, `<span class="chip alt">prazo em ${d} d · ${fmt1(I.pct * 100)}%</span>`]);
-    if (I.bad) at.push([2, o, `<span class="chip bad">${I.bad} poste(s) não executado(s)</span>`]);
+    if (I.bad) at.push([2, o, `<span class="chip bad">${I.bad} não executado(s)</span>`]);
+    if (I.rep) at.push([2, o, `<span class="chip bad">${I.rep} reprovado(s)</span>`]);
+    if (I.etapa === 'executada') at.push([1, o, `<span class="chip alt">falta fiscalizar ${I.tot - I.fis}</span>`]);
+    if (I.etapa === 'medida') at.push([1, o, `<span class="chip ok">emitir a FF</span>`]);
     const sem = I.ultimo ? Math.floor((Date.now() - new Date(I.ultimo)) / 864e5) : null;
-    if (sem != null && sem >= 3 && I.pct < 1) at.push([3, o, `<span class="chip">sem registro há ${sem} d</span>`]);
-    if (!I.ultimo) at.push([4, o, `<span class="chip">ainda sem registro em campo</span>`]);
-    if (I.rep) at.push([2, o, `<span class="chip bad">${I.rep} poste(s) reprovado(s) pelo fiscal</span>`]);
-    if (I.etapa === 'executada') at.push([1, o, `<span class="chip alt">executada · falta fiscalizar ${I.tot - I.fis} poste(s)</span>`]);
-    if (I.etapa === 'medida') at.push([1, o, `<span class="chip ok">todos os postes aprovados · emitir a FF</span>`]);
+    if (sem != null && sem >= 3 && I.pct < 1) at.push([3, o, `<span class="chip">parada há ${sem} d</span>`]);
   }
   at.sort((a, b) => a[0] - b[0]);
-  $('#aten').innerHTML = at.length ? `<table>${at.slice(0, 8).map(([, o, c]) => `<tr class="cl" data-o="${esc(o.id)}"><td><b>${esc(o.projeto)}</b><div class="small muted">${esc(o.empreiteira || '—')}${S.sess.length > 1 ? ' · ' + esc((sessObra(o) || {}).div || '') : ''}</div></td><td class="n">${c}</td></tr>`).join('')}</table>` : `<div class="muted small">Nada pendente.</div>`;
-  const agrupar = (fk) => {
-    const E = {};
-    for (const o of ativas) {
-      const I = S.idx[o.id]; const k = fk(o); const e = E[k] || (E[k] = { n: 0, us: 0, usE: 0, tot: 0, exec: 0, alt: 0, bad: 0, ult: null });
-      e.n++; e.us += o.us || 0; e.usE += I.usExec; e.usM = (e.usM || 0) + I.usMed; e.tot += I.tot; e.exec += I.exec; e.alt += I.alt; e.bad += I.bad; if (I.ultimo && (!e.ult || I.ultimo > e.ult)) e.ult = I.ultimo
-    }
-    const ks = Object.keys(E).sort((a, b) => E[b].us - E[a].us);
-    return ks.length ? `<table><thead><tr><th></th><th class="n">Obras</th><th class="n">US</th><th class="n">US exec.</th><th class="n">US medidas</th><th class="n">Postes</th><th>Avanço</th><th class="n">Alter.</th><th class="n">Não exec.</th><th>Último registro</th></tr></thead><tbody>${ks.map(k => { const e = E[k]; const p = e.tot ? e.exec / e.tot : 0; return `<tr><td><b>${esc(k)}</b></td><td class="n">${e.n}</td><td class="n">${fmt(e.us)}</td><td class="n">${fmt(e.usE)}</td><td class="n">${fmt(e.usM)}</td><td class="n">${e.exec}/${e.tot}</td><td><div style="display:flex;gap:8px;align-items:center"><div class="bar" style="flex:1"><i class="b-ok" style="width:${p * 100}%"></i></div><span class="pct">${fmt1(p * 100)}%</span></div></td><td class="n">${e.alt}</td><td class="n">${e.bad}</td><td>${e.ult ? dtBR(e.ult) : '—'}</td></tr>` }).join('')}</tbody></table>` : `<div class="empty">Nenhuma obra em andamento.${souGestor() ? ' <a href="#nova">Empenhar a primeira obra</a>.' : ''}</div>`;
-  };
-  $('#emp').innerHTML = agrupar(o => o.empreiteira || '(sem empreiteira)');
-  $('#pdiv') && ($('#pdiv').innerHTML = agrupar(o => (sessObra(o) || {}).div || o.pref));
-  $$('[data-o]', app).forEach(el => el.onclick = () => go('obra-' + el.dataset.o));
+  const el = $('#aten');
+  el.innerHTML = at.length ? at.map(([, o, c]) => `<div class="patr cl" data-o="${esc(o.id)}"><span><b>${esc(o.projeto)}</b> <span class="small muted">${esc(o.empreiteira || '—')}</span></span>${c}</div>`).join('') : '<div class="small muted">Nada pendente.</div>';
+  // corta o que não cabe e diz quantos ficaram de fora (o painel não rola)
+  requestAnimationFrame(() => { const R = [...el.querySelectorAll('.patr')]; const lim = el.getBoundingClientRect().bottom; let fora = 0; R.forEach(r => { if (r.getBoundingClientRect().bottom > lim - 22) { r.remove(); fora++ } }); if (fora) el.insertAdjacentHTML('beforeend', `<a class="small" href="#inicio" style="display:block;margin-top:4px">+ ${fora} outro(s) ponto(s)</a>`) });
+  $$('[data-o]', app).forEach(x => x.onclick = () => go('obra-' + x.dataset.o));
+}
+/* ===== Mapa completo: lista das obras, camadas, rede e área desligada ===== */
+function vMapa(app) {
+  const base = obrasVisiveis(), ativas = base.filter(o => o.status !== 'concluida' && o.status !== 'cancelada');
+  app.innerHTML = `${S.sess.length > 1 ? `<div class="toolbar">${filtroDivHtml()}</div>` : ''}<div class="card mapcard"><div class="mhead"><h2 style="margin:0">Mapa das obras</h2><span class="small muted" id="mapinfo"></span><div id="mchips" class="mchips"></div></div>
+    <div class="mwrap"><aside class="mlist" id="mlist"></aside><div id="mapa" class="lmap"></div></div><div id="mapleg" class="mleg"></div></div>`;
+  ligarFiltroDiv();
+  mapaPainel($('#mapa'), ativas.length ? ativas : base).catch(e => { console.warn('mapa', e); desenharMapa($('#mapa'), ativas.length ? ativas : base) });
 }
 /* ===== mapa do Painel: obras (postes executados) + rede Copel até 1 km de cada obra ===== */
 function loadCss(href) { if ([...document.styleSheets].some(x => x.href && x.href.includes(href.replace('./', '')))) return; const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; document.head.appendChild(l) }
@@ -526,13 +535,14 @@ function sitPosteMapa(o, n) {
   const tx = ret ? 'retirar' : fis ? 'implantado e aprovado pelo fiscal' : impl ? 'implantado' : nao ? 'não executado / reprovado' : 'a implantar';
   return { impl: impl || fis, nao, ret, cor, tx, meta };
 }
-async function mapaPainel(el, obras) {
+async function mapaPainel(el, obras, op = {}) {
+  const resumo = !!op.resumo;
   const Lf = await leaflet();
   if (MAPA) { try { MAPA.remove() } catch (e) { } MAPA = null }
   const P = prefMapa(); const salvar = () => lsSet('fisc.mapa', P); const copel = souCopel();
-  el.style.height = Math.max(460, Math.min(720, innerHeight - 220)) + 'px';
-  const m = MAPA = Lf.map(el, { preferCanvas: true, zoomControl: false, attributionControl: true, zoomSnap: .5 });
-  Lf.control.zoom({ position: 'bottomright' }).addTo(m);
+  if (!resumo) el.style.height = Math.max(460, innerHeight - 190) + 'px';
+  const m = MAPA = Lf.map(el, { preferCanvas: true, zoomControl: false, attributionControl: true, zoomSnap: .5, dragging: !resumo, scrollWheelZoom: !resumo, doubleClickZoom: !resumo, touchZoom: !resumo, boxZoom: !resumo, keyboard: !resumo });
+  if (!resumo) Lf.control.zoom({ position: 'bottomright' }).addTo(m);
   Lf.control.scale({ imperial: false, position: 'bottomleft' }).addTo(m);
   const cv = Lf.canvas({ padding: .5 });
   // fundo: ruas (OSM), satélite (Esri) ou nenhum (papel quadriculado). Se a rede bloquear, avisa e segue sem fundo.
@@ -546,12 +556,12 @@ async function mapaPainel(el, obras) {
   const G = {}; ['obras', 'proj', 'desl', 'mt', 'pst', 'ch', 'tr', 'gps'].forEach(k => G[k] = Lf.layerGroup());
   G.obras.addTo(m);
   const visivel = k => P.on[k] && (k !== 'pst' || m.getZoom() >= 16);
-  const aplicarCamadas = () => { CAMADAS.forEach(([k]) => visivel(k) ? G[k].addTo(m) : m.removeLayer(G[k])); el.classList.toggle('semrot', m.getZoom() < 16); el.classList.toggle('rua', m.getZoom() >= 16); $$('#mchips button').forEach(b => b.classList.toggle('on', !!P.on[b.dataset.k])) };
+  const aplicarCamadas = () => { CAMADAS.forEach(([k]) => visivel(k) ? G[k].addTo(m) : m.removeLayer(G[k])); el.classList.toggle('semrot', m.getZoom() < 16); el.classList.toggle('rua', m.getZoom() >= 16); el.classList.toggle('longe', m.getZoom() < 14.5); $$('#mchips button').forEach(b => b.classList.toggle('on', !!P.on[b.dataset.k])) };
   // controles por cima do mapa
   const ctl = Lf.control({ position: 'topright' });
   ctl.onAdd = () => { const d = Lf.DomUtil.create('div', 'mctl'); d.innerHTML = `<div id="mfundo" class="seg">${FUNDOS.map(([k, t]) => `<button type="button" data-f="${k}">${t}</button>`).join('')}</div>`; Lf.DomEvent.disableClickPropagation(d); return d };
-  ctl.addTo(m);
-  $('#mchips').innerHTML = CAMADAS.filter(([k]) => copel || ['proj', 'gps'].includes(k)).map(([k, t]) => `<button type="button" class="mchip ${k}" data-k="${k}"><i></i>${t}</button>`).join('');
+  if (!resumo) ctl.addTo(m);
+  if ($('#mchips')) $('#mchips').innerHTML = CAMADAS.filter(([k]) => copel || ['proj', 'gps'].includes(k)).map(([k, t]) => `<button type="button" class="mchip ${k}" data-k="${k}"><i></i>${t}</button>`).join('');
   $$('#mchips button').forEach(b => b.onclick = () => { P.on[b.dataset.k] = P.on[b.dataset.k] ? 0 : 1; salvar(); aplicarCamadas() });
   $$('#mfundo button').forEach(b => b.onclick = () => { P.fundo = b.dataset.f; falhas = 0; salvar(); aplicarFundo() });
   aplicarFundo();
@@ -564,7 +574,7 @@ async function mapaPainel(el, obras) {
     const c = L.reduce((a, b) => [a[0] + b[0] / L.length, a[1] + b[1] / L.length], [0, 0]);
     const st = I.pct >= 1 ? 'ok' : I.exec > 0 ? 'and' : 'ini';
     const ic = Lf.divIcon({ className: 'obpill', html: `<span class="pill ${st}"><i></i><b>${esc(o.projeto)}</b><em>${fmt1(I.pct * 100)}%</em></span>`, iconSize: null, iconAnchor: [12, 30] });
-    marcas[o.id] = Lf.marker(c, { icon: ic, zIndexOffset: 1000, riseOnHover: true }).addTo(G.obras).on('click', () => selecionar(o.id));
+    marcas[o.id] = Lf.marker(c, { icon: ic, zIndexOffset: 1000, riseOnHover: true }).addTo(G.obras).on('click', () => resumo ? go('obra-' + o.id) : selecionar(o.id));
     // projeto encaixado: vãos (casca branca + linha) e postes numerados
     const PG = o.projGeo;
     if (PG && PG.postes && PG.postes.length) {
@@ -624,6 +634,7 @@ async function mapaPainel(el, obras) {
       ${c.chave ? `<div class="small"><span class="sv">${SIMB.chNF(14)}</span> Chave que desliga: <b>${esc(c.chave)}</b> · ${c.radial ? 'radial' : 'anel: ' + (c.anel || []).map(a => esc(a.chave)).join(', ')}${nDesl != null ? ` · ${nDesl} trecho(s) MT desligado(s) no raio de 1 km` : ''}</div>` : copel ? '<div class="small muted">Chave ainda não calculada.</div>' : ''}
       ${o.projGeo && o.projGeo.postes ? '' : '<div class="small muted">Projeto ainda não encaixado no mapa.</div>'}</div>` };
   const renderLista = () => {
+    if (!$('#mlist')) return;
     const f = norm(filtro), L = lista.filter(x => !f || norm(`${x.o.projeto} ${x.o.empreiteira} ${x.o.municipio}`).includes(f));
     $('#mlist').innerHTML = `<input class="i msearch" id="mbusca" placeholder="Buscar projeto, empreiteira, município" value="${esc(filtro)}">${sel ? det(getObra(sel)) : ''}<div class="mrows">${L.map(linha).join('') || '<div class="small muted" style="padding:10px">Nenhuma obra com localização.</div>'}</div>
       ${obras.length - lista.length ? `<div class="small muted" style="padding:8px 4px">${obras.length - lista.length} obra(s) ainda sem localização.</div>` : ''}`;
@@ -639,9 +650,11 @@ async function mapaPainel(el, obras) {
   renderLista();
   // ---------- enquadramento e zoom ----------
   const tudo = lista.flatMap(limites);
-  if (tudo.length) m.fitBounds(tudo, { padding: [50, 50], maxZoom: 15 }); else m.setView([-24.7, -51.4], 7);
+  if (tudo.length) m.fitBounds(tudo, { padding: [50, 50], maxZoom: resumo ? 16 : 15 }); else m.setView([-24.7, -51.4], 7);
+  if (resumo) { const ro = new ResizeObserver(() => { m.invalidateSize(); if (tudo.length) m.fitBounds(tudo, { padding: [50, 50], maxZoom: 16, animate: false }) }); ro.observe(el) }
   const verRede = () => { aplicarCamadas(); if (m.getZoom() < 14) return; const b = m.getBounds().pad(.3); lista.forEach(x => { const L = limites(x); if (L.some(p => b.contains(p))) desenhaRede(x.o) }) };
   m.on('zoomend moveend', verRede); verRede();
+  if (resumo) lista.slice(0, 12).forEach(x => desenhaRede(x.o));   // no Painel a rede de cada obra já aparece, como contexto
   // ---------- legenda ----------
   $('#mapleg').innerHTML = `<span class="lg"><i class="pi ini"></i>obra sem início</span><span class="lg"><i class="pi and"></i>em execução</span><span class="lg"><i class="pi ok"></i>executada</span>
     <span class="sep"></span><span class="lg"><i style="background:#fff;border:2.5px solid #f97316"></i>poste a implantar</span><span class="lg"><i style="background:#16a34a"></i>implantado</span><span class="lg"><i style="background:#2563eb"></i>aprovado</span><span class="lg"><i style="background:#dc2626"></i>não executado</span>
