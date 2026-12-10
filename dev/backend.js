@@ -106,6 +106,9 @@
     if (est && est.semente === SEMENTE) {
       for (const [k, d] of Object.entries(est.sheets)) sheets[k] = mkSheet(k, d);
       files = est.files || {}; props = est.props || {}; fid = est.fid || 0;
+      for (const f of Object.values(files)) { delete f.url; if (f.b && !(f.b instanceof Uint8Array)) f.b = bytes(f.b) }   // endereço de imagem de outra sessão não vale mais
+      // arquivo da semente que sumiu do estado salvo (rede, plantas): repõe
+      for (const [id, f] of Object.entries(seed.files || {})) if (!files[id]) files[id] = { b: b64d(f.b), t: f.t, n: f.n, pasta: f.pasta };
     } else {   // primeira vez (ou dados de teste novos): carrega a semente
       for (const [k, d] of Object.entries(seed.sheets)) sheets[k] = mkSheet(k, JSON.parse(JSON.stringify(d)));
       props = Object.assign({}, seed.props || {}); fid = seed.fid || 0; files = {};
@@ -155,7 +158,9 @@
         let des = null; try { des = r[c('desenho')] ? JSON.parse(r[c('desenho')]) : null } catch (e) { }
         const cods = des ? (des.folhas || []).reduce((n, F) => n + ((F && F.eq) || []).length, 0) : 0;
         const p = pend[id];
-        if (rede && rede.id && !p) o.tx = `rede no mapa ✓ (${rede.n && typeof rede.n === 'object' ? (rede.n.p || 0) + ' postes' : (rede.n || '?') + ' itens'})${r[c('chave')] ? ' · chave ✓' : ' · sem chave'}`, o.ok = true;
+        let erroArq = ''; if (rede && rede.id) { try { const j = DEV.api('redeObra', { id }); if (!j.ok) erroArq = j.erro } catch (e) { erroArq = e.message } }
+        if (erroArq) o.tx = 'a rede foi gravada, mas não abre: ' + erroArq + ' · use “Reiniciar os dados de teste”', o.falta = true;
+        else if (rede && rede.id && !p) o.tx = `rede no mapa ✓ (${rede.n && typeof rede.n === 'object' ? (rede.n.p || 0) + ' postes' : (rede.n || '?') + ' itens'})${r[c('chave')] ? ' · chave ✓' : ' · sem chave'}`, o.ok = true;
         else if (p) o.tx = 'na fila da ponte · ' + (p.link ? 'a ponte vai abrir o link do QR/Maps' : p.lat ? 'ponto ' + (p.origem || org) : p.link ? 'a ponte vai abrir o link do QR/Maps' : cods ? `a ponte vai localizar pelos ${cods} códigos de equipamento do desenho` : '?');
         else o.tx = 'sem localização precisa (' + (org || 'nenhuma') + (PREC.includes(org) ? '' : ') · cole o link do Google Maps em Editar dados > Localização'), o.falta = true;
         return o;

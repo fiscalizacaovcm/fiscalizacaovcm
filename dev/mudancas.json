@@ -1,6 +1,8 @@
 {
- "versao": "1.30.1",
+ "versao": "1.30.2",
  "mudancas": [
+  "Dados de teste salvos no navegador: se faltar algum arquivo (rede, planta), ele é reposto da semente ao abrir; imagens antigas não ficam mais quebradas.",
+  "“Situação de cada obra” agora testa se a rede abre de verdade e mostra o erro, se houver.",
   "Painel: o mapa agora mostra sempre todas as camadas (rede MT, postes, chaves, trafos, área desligada). Antes, se alguma camada fosse desligada na página Mapa, ela sumia também do Painel.",
   "Painel: se a rede de alguma obra não carregar, aparece um aviso no canto do mapa com o motivo (antes falhava em silêncio).",
   "Link do QR code (ou do Google Maps) que não dá para abrir aqui agora fica guardado na obra; a ponte, no PC da Copel, abre o link, marca o ponto e já desenha a rede e calcula a chave.",
