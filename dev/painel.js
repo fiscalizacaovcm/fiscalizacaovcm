@@ -29,21 +29,27 @@
       <button class="k" type="button" id="devped"><b>1. Copiar pedido para a ponte</b><span id="devpedn"></span></button>
       <label class="k" style="cursor:pointer"><b>3. Importar resposta da ponte</b><span>resposta_dev.json</span><input type="file" id="devresp" accept=".json,application/json" style="display:none"></label>
       <div class="nt" id="devpmsg"></div>
+      <details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;font-weight:700">Situação de cada obra</summary><ul id="devdiag" style="font-size:12px;padding-left:16px"></ul></details>
       <button class="rz" type="button" id="devrz">Reiniciar os dados de teste</button>
       <div class="nt">Ambiente só de testes: roda o servidor de verdade dentro do navegador, com planilha e Drive simulados. Os dados ficam só neste navegador. A rede Copel (chave, mapa) vem dos dados de teste de Ventania, sem a ponte.</div>`;
     pn.querySelectorAll('[data-c]').forEach(b => b.onclick = () => {
       try { sessionStorage.setItem('devLogin', b.dataset.c); Object.keys(localStorage).filter(k => k.startsWith('desenvolvimento:')).forEach(k => localStorage.removeItem(k)) } catch (e) { }
       location.hash = ''; location.reload();
     });
+    try { pn.querySelector('#devdiag').innerHTML = DEV.diagnostico().map(o => `<li><b>${esc(o.projeto)}</b> · <span style="color:${o.ok ? '#15803d' : o.falta ? '#b91c1c' : '#92400e'}">${esc(o.tx)}</span></li>`).join('') || '<li>nenhuma obra ativa</li>' } catch (e) { console.warn(e) }
     try { const p0 = DEV.pedidoPonte(); pn.querySelector('#devpedn').textContent = `${p0.rede.length} obra(s) para a rede · ${p0.chave.length + p0.semChave.length ? p0.semChave.length + ' sem chave' : 'nenhuma sem chave'}` } catch (e) { }
     pn.querySelector('#devped').onclick = async () => {
       const msg = pn.querySelector('#devpmsg');
-      try { const p = DEV.pedidoPonte(); await navigator.clipboard.writeText(JSON.stringify(p)); msg.textContent = `Pedido copiado (${p.rede.length} obra(s)). Agora rode python ponte.py --dev no PC da Copel.` }
+      try { const p = DEV.pedidoPonte(); await navigator.clipboard.writeText(JSON.stringify(p)); msg.textContent = p.rede.length || p.semChave.length ? `Pedido copiado (${p.rede.length} obra(s) para a rede). Agora rode python ponte.py --dev no PC da Copel.` : 'Pedido copiado, mas não há nenhuma obra para a ponte: veja "Situação de cada obra".' }
       catch (e) { msg.textContent = 'Não deu para copiar aqui: ' + e.message }
     };
     pn.querySelector('#devresp').onchange = async e => {
       const msg = pn.querySelector('#devpmsg'), f = e.target.files[0]; if (!f) return;
-      try { const n = DEV.respostaPonte(JSON.parse(await f.text())); msg.textContent = `${n} resposta(s) da ponte gravada(s). Recarregando…`; setTimeout(() => location.reload(), 900) }
+      try {
+        const R = DEV.respostaPonte(JSON.parse(await f.text()));
+        if (!R.itens) { msg.innerHTML = '<b style="color:#b91c1c">O arquivo veio vazio:</b> a ponte não achou nenhuma obra para processar. Abra "Situação de cada obra" abaixo para ver o motivo de cada uma.'; e.target.value = ''; pn.querySelector('details').open = true; return }
+        msg.textContent = `Gravado: rede de ${R.rede} obra(s), chave de ${R.chave}${R.erros.length ? ' · ' + R.erros.length + ' erro(s): ' + R.erros.slice(0, 3).join('; ') : ''}. Recarregando…`; setTimeout(() => location.reload(), 1500)
+      }
       catch (err) { msg.textContent = 'Erro: ' + err.message }
     };
     pn.querySelector('#devrz').onclick = async e => {

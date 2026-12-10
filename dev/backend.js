@@ -136,8 +136,30 @@
     },
     respostaPonte(js) {
       if (!js || js.tipo !== 'resposta-ponte-dev') throw new Error('este arquivo não é a resposta da ponte (resposta_dev.json)');
-      let ok = 0; for (const it of js.itens || []) { const r = DEV.api(it.acao, it); if (r.ok) ok++ }
-      return ok;
+      const R = { itens: (js.itens || []).length, rede: 0, chave: 0, erros: [] };
+      for (const it of js.itens || []) {
+        const r = DEV.api(it.acao, it);
+        if (r.ok) { if (it.acao === 'gravarRede') R.rede++; else if (it.acao === 'gravarChave') R.chave++ }
+        else R.erros.push(it.acao + ': ' + (r.erro || 'erro'));
+      }
+      return R;
+    },
+    /** situação de cada obra ativa em relação à rede Copel (para entender o que a ponte vai fazer) */
+    diagnostico() {
+      const pend = {}; (DEV.api('redePendentes').pendentes || []).forEach(o => pend[o.id] = o);
+      const O = sheets.obras.data, h = O[0], c = k => h.indexOf(k);
+      const PREC = ['qr', 'utm', 'coordenada', 'link', 'desenho', 'gps'];
+      return O.slice(1).filter(r => r[c('id')] && !['concluida', 'cancelada'].includes(r[c('status')])).map(r => {
+        const id = r[c('id')], o = { projeto: r[c('projeto')], id }, org = String(r[c('locOrigem')] || '');
+        let rede = null; try { rede = r[c('rede')] ? JSON.parse(r[c('rede')]) : null } catch (e) { }
+        let des = null; try { des = r[c('desenho')] ? JSON.parse(r[c('desenho')]) : null } catch (e) { }
+        const cods = des ? (des.folhas || []).reduce((n, F) => n + ((F && F.eq) || []).length, 0) : 0;
+        const p = pend[id];
+        if (rede && rede.id && !p) o.tx = `rede no mapa ✓ (${rede.n && typeof rede.n === 'object' ? (rede.n.p || 0) + ' postes' : (rede.n || '?') + ' itens'})${r[c('chave')] ? ' · chave ✓' : ' · sem chave'}`, o.ok = true;
+        else if (p) o.tx = 'na fila da ponte · ' + (p.link ? 'a ponte vai abrir o link do QR/Maps' : p.lat ? 'ponto ' + (p.origem || org) : p.link ? 'a ponte vai abrir o link do QR/Maps' : cods ? `a ponte vai localizar pelos ${cods} códigos de equipamento do desenho` : '?');
+        else o.tx = 'sem localização precisa (' + (org || 'nenhuma') + (PREC.includes(org) ? '' : ') · cole o link do Google Maps em Editar dados > Localização'), o.falta = true;
+        return o;
+      });
     }
   };
 

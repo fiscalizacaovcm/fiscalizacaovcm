@@ -1,16 +1,10 @@
 {
- "versao": "1.29.0",
+ "versao": "1.30.0",
  "mudancas": [
-  "Menu principal (Início, Painel, Mapa, Obras…) agora fica numa barra lateral à esquerda, com ícones; em telas menores ela vira só ícones.",
-  "“Empenhar obra” virou o primeiro item do menu (só para o gestor).",
-  "Aba Mapa: Camadas e Fundo saíram de cima do mapa e foram para a barra lateral, junto com a lista das obras.",
-  "Rede das obras que você empenhar aqui: barra DESENVOLVIMENTO > Rede Copel (ponte) — copie o pedido, rode python ponte.py --dev no PC da Copel e importe o resposta_dev.json.",
-  "Corrigido: dando zoom na obra, o mapa passava do limite e a rede sumia (zoom agora vai até o nível de rua).",
-  "Corrigido: ao abrir uma obra e voltar para o Painel, o mapa ficava preto.",
-  "Mapa do Painel pode ser movido e ampliado; abre sempre centralizado em todas as obras, e o botão ⤢ volta para esse enquadramento.",
-  "Painel cabe numa tela só: sem rolar, sem filtrar. Indicadores em cima, mapa à esquerda; etapas, avanço de 21 dias, empreiteiras e pontos de atenção à direita.",
-  "O mapa do Painel já abre enquadrado em todas as obras (não precisa arrastar); clicar numa obra abre a obra.",
-  "Nova aba “Mapa”: o mapa completo, com a lista das obras, camadas, rede de 1 km e área desligada (o da versão anterior).",
-  "Indicadores de prazo vencido e PDE/PLV aguardando ficam vermelhos quando há pendência."
+  "Link do QR code (ou do Google Maps) que não dá para abrir aqui agora fica guardado na obra; a ponte, no PC da Copel, abre o link, marca o ponto e já desenha a rede e calcula a chave.",
+  "Editar dados > Localização: se colar um link curto (maps.app.goo.gl), ele é guardado para a ponte abrir, em vez de dar erro.",
+  "Barra DESENVOLVIMENTO > Rede Copel: nova lista “Situação de cada obra” mostrando por que cada obra está ou não indo para a ponte.",
+  "Ao importar a resposta da ponte, mostra quantas obras receberam rede e chave; se o arquivo vier vazio, explica o motivo.",
+  "Ponte: nova versão que abre os links do Google Maps (precisa trocar a pasta da ponte pelo zip novo)."
  ]
 }

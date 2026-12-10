@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.29.0';
+const VERSAO_APP = '1.30.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -958,9 +958,10 @@ function editarObra(o) {
     const lt = $('#eloc').value.trim();
     if (lt) {
       let c = coordsDeTexto(lt);
-      if (!c) { try { const j = await api(sessObra(o), 'localizacao', { texto: lt }); c = { lat: j.lat, lon: j.lon } } catch (e) { return toast('Localização: ' + msgServidor(e), 1) } }
-      if (!c) return toast('Não achei coordenada nesse link', 1);
-      Object.assign(v, { lat: +c.lat.toFixed(7), lon: +c.lon.toFixed(7), locOrigem: 'link' }); limparChave = true;   // a ponte recalcula a chave com o ponto novo
+      if (!c && /^https?:\/\//i.test(lt)) { try { const j = await api(sessObra(o), 'localizacao', { texto: lt }); c = { lat: j.lat, lon: j.lon } } catch (e) { console.warn('link', e) } }
+      if (c) { Object.assign(v, { lat: +c.lat.toFixed(7), lon: +c.lon.toFixed(7), locOrigem: 'link', locLink: '' }); limparChave = true }   // a ponte recalcula a chave com o ponto novo
+      else if (/^https?:\/\//i.test(lt)) { v.locLink = lt; toast('Link guardado: a ponte da Copel abre e marca o ponto na próxima rodada') }
+      else return toast('Não achei coordenada nesse texto', 1);
     }
     try { $('#ok').disabled = true; await api(sessObra(o), 'atualizarObra', { id: o.id, campos: v, limparChave }); closeLayer(); toast('Dados salvos'); sincronizar() } catch (e) { $('#ok').disabled = false; toast('Não foi possível salvar: ' + e.message, 1) }
   };
@@ -1193,16 +1194,17 @@ async function processarPdf(file, obraAdd) {
     if (!loc && municipio) { const c = PRMAP.c.find(z => z[0] === municipio); loc = { lat: c[1], lon: c[2], src: 'municipio' } }
     const divs = S.sess.filter(s => s.papel === 'gestor');
     // QR code do projeto (link do Google Maps) é a localização mais confiável; link curto o servidor abre
-    const qrTx = (pags.find(pg => pg.qr) || {}).qr;
+    const qrTx = (pags.find(pg => pg.qr) || {}).qr; let qrLink = '';
     if (qrTx) {
       let c = coordsDeTexto(qrTx);
       if (!c && /^https?:\/\//i.test(qrTx) && divs[0]) { st('Abrindo o link do QR code…'); try { const j = await api(divs[0], 'localizacao', { texto: qrTx }); c = { lat: j.lat, lon: j.lon } } catch (e) { console.warn('qr link', e) } }
+      if (!c && /^https?:\/\//i.test(qrTx)) qrLink = qrTx;   // a ponte (no PC da Copel) abre o link depois
       if (c) loc = { lat: +c.lat.toFixed(7), lon: +c.lon.toFixed(7), src: 'qr' };
     }
     NOVA = {
       modo: obraAdd ? 'add' : 'novo', obra: obraAdd || null, file, folhas: pags.map(pg => ({ png: pg.png, url: pg.url, w: pg.w, h: pg.h })), des: pags.map(pg => pg.des || null), f: 0,
       postes: J.postes, rep: J.rep, total, ignoradas,
-      campos: { ...campos, municipio, empenhoEm: hoje(), pref: obraAdd ? obraAdd.pref : (S.divFiltro && divs.some(s => s.pref === S.divFiltro) ? S.divFiltro : (divs[0] || {}).pref) }, loc, utm, sel: null, divs
+      campos: { ...campos, municipio, empenhoEm: hoje(), pref: obraAdd ? obraAdd.pref : (S.divFiltro && divs.some(s => s.pref === S.divFiltro) ? S.divFiltro : (divs[0] || {}).pref) }, loc, utm, sel: null, divs, link: qrLink
     };
     if (!obraAdd) {
       // número do projeto: vem do carimbo; o nome do arquivo serve de reserva e de conferência
@@ -1332,7 +1334,7 @@ async function salvarNova() {
     const folhas = []; for (const fo of N.folhas.slice(1)) folhas.push({ b64: await blobB64(fo.png), w: fo.w, h: fo.h });
     const pdfB64 = N.file.size < 25e6 ? await blobB64(N.file) : null;
     sst.textContent = `Enviando para a ${s.div}… (pode levar alguns segundos${folhas.length ? ', são ' + N.folhas.length + ' folhas' : ''})`;
-    const obra = Object.assign({}, v, { postes: N.postes.map(p => ({ n: p.n, x: p.x, y: p.y, nota: p.nota || '', acao: p.acao || '', estruturas: p.estruturas || [], f: p.f || 0 })), lat: loc ? loc.lat : '', lon: loc ? loc.lon : '', locOrigem: loc ? loc.src : '' });
+    const obra = Object.assign({}, v, { postes: N.postes.map(p => ({ n: p.n, x: p.x, y: p.y, nota: p.nota || '', acao: p.acao || '', estruturas: p.estruturas || [], f: p.f || 0 })), lat: loc ? loc.lat : '', lon: loc ? loc.lon : '', locOrigem: loc ? loc.src : '', locLink: N.link || '' });
     if ((N.des || []).some(Boolean)) obra.desenho = JSON.stringify({ folhas: N.des });   // para a ponte encaixar o projeto no mapa
     const j = await api(s, 'empenhar', { aesItem: N.aesItem && N.aesItem.pref === s.pref ? N.aesItem.id : null, obra, planta: { b64: plantaB64, w: N.folhas[0].w, h: N.folhas[0].h }, folhas, pdf: pdfB64 ? { b64: pdfB64, nome: N.file.name } : null });
     toast('Obra ' + v.projeto + ' empenhada'); NOVA = null;
