@@ -43,9 +43,10 @@ const dtBR = iso => { if (!iso) return ''; const d = new Date(iso); if (isNaN(d)
 const diasAte = s => { if (!s) return null; const a = new Date(s + 'T12:00:00'), b = new Date(hoje() + 'T12:00:00'); return Math.round((a - b) / 864e5) };
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : (Date.now().toString(36) + Math.random().toString(36).slice(2, 10)));
 function toast(msg, err) { const t = document.createElement('div'); t.className = 'toast' + (err ? ' err' : ''); t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), err ? 5200 : 2600) }
-const driveImg = (id, w) => `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${w || 1600}`;
-const driveImg2 = (id, w) => `https://lh3.googleusercontent.com/d/${encodeURIComponent(id)}=w${w || 1600}`;
-const driveVer = id => `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`;
+// no ambiente de desenvolvimento (artefato) os arquivos ficam no navegador: o DEV devolve um endereço blob:
+const driveImg = (id, w) => CFG.dev && window.DEV ? DEV.imgUrl(id) : `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${w || 1600}`;
+const driveImg2 = (id, w) => CFG.dev && window.DEV ? DEV.imgUrl(id) : `https://lh3.googleusercontent.com/d/${encodeURIComponent(id)}=w${w || 1600}`;
+const driveVer = id => CFG.dev && window.DEV ? DEV.imgUrl(id) : `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`;
 function fotoSrc(f, w) { if (!f) return ''; if (f.local) return f.local; return driveImg(f.id, w) }
 function imgFallback(el) { el.onerror = () => { if (el.dataset.fb || !el.dataset.id) return; el.dataset.fb = 1; el.src = driveImg2(el.dataset.id, el.dataset.w) } }
 
