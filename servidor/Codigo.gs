@@ -7,11 +7,11 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.22';
+const VERSAO_SERVIDOR = '1.23';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
-  'postes', 'criadoPor', 'criadoEm', 'atualizadoEm', 'concluidaEm', 'resumo', 'pep', 'encerramento', 'folhas', 'chave', 'rede'];
+  'postes', 'criadoPor', 'criadoEm', 'atualizadoEm', 'concluidaEm', 'resumo', 'pep', 'encerramento', 'folhas', 'chave', 'rede', 'desenho', 'projGeo'];
 const COLS_REGS = ['id', 'obra', 'poste', 'tipo', 'alt', 'obs', 'fotoId', 'lat', 'lon', 'gpsOrigem', 'precisao', 'dataExec',
   'marcadoEm', 'recebidoEm', 'nome', 'empresa', 'x', 'y', 'invalido', 'invalidadoPor', 'alteradoEm', 'folha'];
 const COLS_DOCS = ['id', 'obra', 'projeto', 'pep', 'empreiteira', 'tipo', 'nome', 'pdfId', 'hash', 'enviadoPor', 'enviadoEm', 'status',
@@ -107,7 +107,7 @@ function normFuncao(v, empresa) {
 /** Grupo de permissão (gestor / fiscal / empreiteira) — é o que as regras do servidor checam. */
 function normPapel(v, empresa) { return GRUPO_FUNCAO[normFuncao(v, empresa)]; }
 const EDITAVEIS_OBRA = ['ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us', 'empenhoEm',
-  'prazo', 'lat', 'lon', 'locOrigem', 'postes', 'pep'];
+  'prazo', 'lat', 'lon', 'locOrigem', 'postes', 'pep', 'desenho'];
 const TIPOS_EXEC = ['conforme', 'alterado', 'nao', 'novo'];
 const TIPOS_FISC = ['aprovado', 'reprovado'];
 
@@ -330,6 +330,9 @@ function normObra(o) {
   try { o.folhas = o.folhas ? JSON.parse(o.folhas) : []; } catch (err) { o.folhas = []; }
   try { o.chave = o.chave ? JSON.parse(o.chave) : null; } catch (err) { o.chave = null; }
   try { o.rede = o.rede ? JSON.parse(o.rede) : null; } catch (err) { o.rede = null; }
+  try { o.projGeo = o.projGeo ? JSON.parse(o.projGeo) : null; } catch (err) { o.projGeo = null; }
+  o.temDesenho = !!String(o.desenho || '').length;
+  delete o.desenho;   // fica só no servidor (a ponte usa); o app recebe o projeto já no mapa (projGeo)
   return o;
 }
 function normReg(r) {
@@ -474,7 +477,12 @@ function adicionarFolhas(p, req) {
   });
   let ok = false;
   comTrava(function () {
-    ok = atualizarLinha('obras', o.id, { folhas: JSON.stringify(folhas.concat(novas)), postes: JSON.stringify(postes), atualizadoEm: agoraIso() });
+    const campos = { folhas: JSON.stringify(folhas.concat(novas)), postes: JSON.stringify(postes), atualizadoEm: agoraIso() };
+    if (req.desenho && req.desenho.length) {   // desenho das folhas novas, para o mapa
+      let des = { folhas: [] }; try { des = o.desenho ? JSON.parse(o.desenho) : des; } catch (e) { }
+      des.folhas = (des.folhas || []).concat(req.desenho); campos.desenho = JSON.stringify(des); campos.projGeo = '';
+    }
+    ok = atualizarLinha('obras', o.id, campos);
     marcarAlteracao();
   });
   return ok ? { ok: true, folhas: novas.length, postes: incluidos } : { ok: false, erro: 'não foi possível gravar' };
@@ -489,6 +497,7 @@ function atualizarObra(p, req) {
   });
   campos.atualizadoEm = agoraIso();
   if (req.limparChave) campos.chave = '';   // localização mudou: a ponte recalcula a chave
+  if (campos.desenho !== undefined) campos.projGeo = '';   // desenho novo: a ponte refaz o projeto no mapa
   let ok = false;
   comTrava(function () { ok = atualizarLinha('obras', req.id, campos); marcarAlteracao(); });
   return ok ? { ok: true } : { ok: false, erro: 'obra não encontrada' };
@@ -1254,7 +1263,7 @@ function analisarPde(p, req) {
 }
 /* ---------- chave que desliga o trecho (calculada pela ponte na rede Copel, com a topologia do Denodo) ---------- */
 // origens de localização boas o bastante para achar o trecho (centro do município não serve)
-const LOC_PRECISA = ['qr', 'utm', 'coordenada', 'link', 'gps'];
+const LOC_PRECISA = ['qr', 'utm', 'coordenada', 'link', 'gps', 'desenho'];
 /** Extrai lat/lon de um link do Google Maps, "geo:" ou "lat, lon". */
 function coordsDeTexto(t) {
   t = decodeURIComponent(String(t || '')).replace(/\+/g, ' ');
@@ -1306,15 +1315,34 @@ function obrasComPonto() {
   });
   return L;
 }
-/** Para a ponte: obras sem a rede de 1 km, com rede de mais de 15 dias ou cujo ponto mudou mais de 200 m. */
+/** Para a ponte: obras sem a rede de 1 km (ou com mais de 15 dias, ou ponto mudou mais de 200 m) e obras cujo desenho
+ *  ainda não foi encaixado no mapa (ou ganharam postes executados com GPS desde o último encaixe). */
 function redePendentes(p, req) {
   if (p.papel !== 'gestor') return { ok: false, erro: 'sem permissão' };
   const lim = new Date(Date.now() - 15 * 864e5).toISOString();
+  // GPS do último registro de execução de cada poste numerado
+  const gpsPoste = {};
+  ler('registros').forEach(function (r) {
+    if (r.lat === '' || r.lon === '' || r.invalido === 'SIM' || TIPOS_EXEC.indexOf(r.tipo) < 0 || r.tipo === 'nao') return;
+    const m = String(r.poste).match(/^P(\d+)$/); if (!m) return;
+    const g = gpsPoste[r.obra] = gpsPoste[r.obra] || {};
+    if (!g[m[1]] || String(g[m[1]].em) < String(r.marcadoEm)) g[m[1]] = { em: r.marcadoEm, ll: [Number(r.lat), Number(r.lon)] };
+  });
+  const comPonto = {}; obrasComPonto().forEach(function (x) { comPonto[x.o.id] = x; });
   const L = [];
-  obrasComPonto().forEach(function (x) {
-    let r = null; try { r = x.o.rede ? JSON.parse(x.o.rede) : null; } catch (e) { }
-    const longe = r && r.centro ? Math.hypot((r.centro[0] - x.lat) * 111320, (r.centro[1] - x.lon) * 101000) > 200 : true;
-    if (!r || !r.id || String(r.em) < lim || longe) L.push({ id: x.o.id, projeto: x.o.projeto, lat: x.lat, lon: x.lon, origem: x.origem });
+  ler('obras').forEach(function (o) {
+    if (o.status === 'concluida' || o.status === 'cancelada') return;
+    let des = null; try { des = o.desenho ? JSON.parse(o.desenho) : null; } catch (e) { }
+    const x = comPonto[o.id];
+    const temCod = des && (des.folhas || []).some(function (F) { return F && (F.eq || []).length; });
+    if (!x && !temCod) return;   // sem ponto e sem como localizar pelo desenho
+    const lat = x ? x.lat : Number(o.lat), lon = x ? x.lon : Number(o.lon);
+    let r = null, pg = null; try { r = o.rede ? JSON.parse(o.rede) : null; pg = o.projGeo ? JSON.parse(o.projGeo) : null; } catch (e) { }
+    const g = {}; Object.keys(gpsPoste[o.id] || {}).forEach(function (n) { g[n] = gpsPoste[o.id][n].ll; });
+    const longe = r && r.centro && lat ? Math.hypot((r.centro[0] - lat) * 111320, (r.centro[1] - lon) * 101000) > 200 : !r;
+    const redeVelha = !r || !r.id || String(r.em) < lim || longe;
+    const projVelho = des && (!pg || (pg.ngps || 0) !== Object.keys(g).length);
+    if (redeVelha || projVelho) L.push({ id: o.id, projeto: o.projeto, lat: lat || null, lon: lon || null, origem: x ? x.origem : (o.locOrigem || ''), desenho: des, gps: g });
   });
   return { ok: true, pendentes: L };
 }
@@ -1335,8 +1363,12 @@ function gravarRede(p, req) {
   const arq = pastaRede().createFile(Utilities.newBlob(JSON.stringify(r), 'application/json', 'rede_' + o.projeto + '.json'));
   if (ant && ant.id) { try { DriveApp.getFileById(ant.id).setTrashed(true); } catch (e) { } }
   const meta = { id: arq.getId(), em: agoraIso(), centro: r.centro || null, n: { p: (r.p || []).length, t: (r.t || []).length, c: (r.c || []).length, x: (r.x || []).length } };
+  const campos = { rede: JSON.stringify(meta) };
+  if (req.projGeo) { req.projGeo.em = agoraIso(); campos.projGeo = JSON.stringify(req.projGeo); }
+  // obra sem localização boa: a ponte achou pelos códigos de equipamento escritos no desenho
+  if (req.ponto && LOC_PRECISA.indexOf(o.locOrigem) < 0) { campos.lat = req.ponto[0]; campos.lon = req.ponto[1]; campos.locOrigem = 'desenho'; campos.chave = ''; }
   let ok = false;
-  comTrava(function () { ok = atualizarLinha('obras', req.id, { rede: JSON.stringify(meta) }); if (ok) marcarAlteracao(); });
+  comTrava(function () { ok = atualizarLinha('obras', req.id, campos); if (ok) marcarAlteracao(); });
   return ok ? { ok: true, meta: meta } : { ok: false, erro: 'obra não encontrada' };
 }
 /** Devolve ao app (só Copel) a rede de 1 km de uma obra. */
