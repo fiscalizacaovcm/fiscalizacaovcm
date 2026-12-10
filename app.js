@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.30.0';
+const VERSAO_APP = '1.30.1';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -543,7 +543,8 @@ async function mapaPainel(el, obras, op = {}) {
   const resumo = !!op.resumo;
   const Lf = await carregarLeaflet();
   if (MAPA) { try { MAPA.stop(); MAPA.off(); MAPA.remove() } catch (e) { } MAPA = null }
-  const P = prefMapa(); const salvar = () => lsSet('fisc.mapa', P); const copel = souCopel();
+  const P = prefMapa(); if (resumo) P.on = { proj: 1, desl: 1, mt: 1, pst: 1, ch: 1, tr: 1, gps: 0 };   // o Painel mostra sempre tudo (as camadas desligadas na página Mapa valem só lá)
+  const salvar = () => { if (!resumo) lsSet('fisc.mapa', P) }; const copel = souCopel();
   if (!resumo) el.style.height = Math.max(460, innerHeight - 190) + 'px';
   const m = MAPA = Lf.map(el, { preferCanvas: true, zoomControl: false, attributionControl: true, zoomSnap: .5, minZoom: 6, maxZoom: 19 });   // sem limite o zoom ia a 30 e a rede sumia
   Lf.control.zoom({ position: 'bottomright' }).addTo(m);
@@ -607,7 +608,7 @@ async function mapaPainel(el, obras, op = {}) {
     });
   }
   // ---------- rede de 1 km (carrega por obra: ao selecionar ou ao aproximar) ----------
-  const carregadas = new Set(), info = t => $('#mapinfo') && ($('#mapinfo').textContent = t);
+  const carregadas = new Set(), info = t => { if ($('#mapinfo')) $('#mapinfo').textContent = t; else if (resumo) { let b = el.querySelector('.minfo'); if (!b) { b = document.createElement('div'); b.className = 'minfo'; el.appendChild(b) } b.textContent = t; b.style.display = t && !/^Carregando/.test(t) ? '' : 'none' } };
   const desenhaRede = async o => {
     if (carregadas.has(o.id) || !copel || !o.rede) return; carregadas.add(o.id);
     let R; try { info('Carregando a rede da obra ' + o.projeto + '…'); R = await redeDaObra(o) } catch (e) { carregadas.delete(o.id); info('Rede da obra ' + o.projeto + ': ' + msgServidor(e)); return }
