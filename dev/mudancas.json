@@ -1,6 +1,8 @@
 {
- "versao": "1.28.0",
+ "versao": "1.29.0",
  "mudancas": [
+  "Menu principal (Início, Painel, Mapa, Obras…) agora fica numa barra lateral à esquerda, com ícones; em telas menores ela vira só ícones.",
+  "“Empenhar obra” virou o primeiro item do menu (só para o gestor).",
   "Aba Mapa: Camadas e Fundo saíram de cima do mapa e foram para a barra lateral, junto com a lista das obras.",
   "Rede das obras que você empenhar aqui: barra DESENVOLVIMENTO > Rede Copel (ponte) — copie o pedido, rode python ponte.py --dev no PC da Copel e importe o resposta_dev.json.",
   "Corrigido: dando zoom na obra, o mapa passava do limite e a rede sumia (zoom agora vai até o nível de rua).",

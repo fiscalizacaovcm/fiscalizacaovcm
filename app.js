@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.28.0';
+const VERSAO_APP = '1.29.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -409,6 +409,8 @@ function route() {
   $('.modesw').classList.toggle('hidden', !!soCampo);
   $$('.modesw button').forEach(b => b.classList.toggle('on', b.dataset.m === S.mode));
   $('#nav').classList.toggle('hidden', S.mode === 'campo' || S.view === 'conta');
+  document.body.classList.toggle('comnav', !$('#nav').classList.contains('hidden'));   // menu principal na barra lateral
+  document.documentElement.style.setProperty('--toph', $('#topo').offsetHeight + 'px');
   $('#navnova').classList.toggle('hidden', !souGestor());
   atualizarAbas();
   $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === S.view || (S.view === 'obra' && a.dataset.v === 'obras') || (S.view === 'hobra' && a.dataset.v === 'historico') || (S.view === 'doc' && a.dataset.v === 'docs')));
@@ -518,6 +520,7 @@ async function redeDaObra(o) {
 const COR_ALIM = ['#d97706', '#2563eb', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#b45309', '#4f46e5'];
 const corAlim = a => COR_ALIM[[...String(a)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % COR_ALIM.length];
 const COR_POSTE = { ok: '#16a34a', alt: '#ea580c', bad: '#dc2626', novo: '#9333ea', fis: '#2563eb', rep: '#dc2626' };
+addEventListener('resize', () => { const t = document.getElementById('topo'); if (t) document.documentElement.style.setProperty('--toph', t.offsetHeight + 'px') });
 let MAPA = null;
 // símbolos no padrão de diagrama unifilar: chave = círculo com a lâmina (NF fechada / NA aberta), trafo = dois círculos
 const SIMB = {
@@ -539,7 +542,7 @@ function sitPosteMapa(o, n) {
 async function mapaPainel(el, obras, op = {}) {
   const resumo = !!op.resumo;
   const Lf = await carregarLeaflet();
-  if (MAPA) { try { MAPA.remove() } catch (e) { } MAPA = null }
+  if (MAPA) { try { MAPA.stop(); MAPA.off(); MAPA.remove() } catch (e) { } MAPA = null }
   const P = prefMapa(); const salvar = () => lsSet('fisc.mapa', P); const copel = souCopel();
   if (!resumo) el.style.height = Math.max(460, innerHeight - 190) + 'px';
   const m = MAPA = Lf.map(el, { preferCanvas: true, zoomControl: false, attributionControl: true, zoomSnap: .5, minZoom: 6, maxZoom: 19 });   // sem limite o zoom ia a 30 e a rede sumia
@@ -658,8 +661,8 @@ async function mapaPainel(el, obras, op = {}) {
   const cen = Lf.control({ position: 'bottomright' });
   cen.onAdd = () => { const b = Lf.DomUtil.create('button', 'mcen'); b.type = 'button'; b.title = 'Ver todas as obras'; b.innerHTML = '⤢'; Lf.DomEvent.disableClickPropagation(b); b.onclick = enq; return b };
   cen.addTo(m);
-  if (resumo) { const ro = new ResizeObserver(() => { m.invalidateSize(); enq() }); ro.observe(el) }
-  const verRede = () => { aplicarCamadas(); if (m.getZoom() < 14) return; const b = m.getBounds().pad(.3); lista.forEach(x => { const L = limites(x); if (L.some(p => b.contains(p))) desenhaRede(x.o) }) };
+  if (resumo) { const ro = new ResizeObserver(() => { if (MAPA !== m || !el.isConnected) { ro.disconnect(); return } m.invalidateSize(); tudo.length && m.fitBounds(tudo, { padding: [50, 50], maxZoom: 16, animate: false }) }); ro.observe(el) }
+  const verRede = () => { if (MAPA !== m) return; aplicarCamadas(); if (m.getZoom() < 14) return; const b = m.getBounds().pad(.3); lista.forEach(x => { const L = limites(x); if (L.some(p => b.contains(p))) desenhaRede(x.o) }) };
   m.on('zoomend moveend', verRede); verRede();
   if (resumo) lista.slice(0, 12).forEach(x => desenhaRede(x.o));   // no Painel a rede de cada obra já aparece, como contexto
   // ---------- legenda ----------
