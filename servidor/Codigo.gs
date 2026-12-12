@@ -7,11 +7,11 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.29';
+const VERSAO_SERVIDOR = '1.30';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
-  'postes', 'criadoPor', 'criadoEm', 'atualizadoEm', 'concluidaEm', 'resumo', 'pep', 'encerramento', 'folhas', 'chave', 'rede', 'desenho', 'projGeo', 'locLink'];
+  'postes', 'criadoPor', 'criadoEm', 'atualizadoEm', 'concluidaEm', 'resumo', 'pep', 'encerramento', 'folhas', 'chave', 'rede', 'desenho', 'projGeo', 'locLink', 'encarregado'];
 const COLS_REGS = ['id', 'obra', 'poste', 'tipo', 'alt', 'obs', 'fotoId', 'lat', 'lon', 'gpsOrigem', 'precisao', 'dataExec',
   'marcadoEm', 'recebidoEm', 'nome', 'empresa', 'x', 'y', 'invalido', 'invalidadoPor', 'alteradoEm', 'folha'];
 const COLS_DOCS = ['id', 'obra', 'projeto', 'pep', 'empreiteira', 'tipo', 'nome', 'pdfId', 'hash', 'enviadoPor', 'enviadoEm', 'status',
@@ -292,6 +292,9 @@ function doPost(e) {
       case 'redePendentes': return json(redePendentes(p, req));
       case 'gravarRede': return json(gravarRede(p, req));
       case 'redeObra': return json(redeObra(p, req));
+      case 'criarEncarregado': return json(criarEncarregado(p, req));
+      case 'ativarEncarregado': return json(ativarEncarregado(p, req));
+      case 'despacharObra': return json(despacharObra(p, req));
       case 'bdoAtualizar': return json(bdoAtualizar(p, req));
       case 'bdoTeste': return json(bdoTeste(p, req));
       case 'enviarAnexo': return json(enviarAnexo(p, req));
@@ -322,6 +325,8 @@ function dados(p, req) {
   if (req.desde && ult && ult < req.desde) return { ok: true, semMudanca: true, agora: agora };
   let obras = ler('obras');
   if (p.papel === 'empreiteira') obras = obras.filter(function (o) { return norm(o.empreiteira) === norm(p.empresa); });
+  // encarregado vê só as obras despachadas para ele (obra ainda sem despacho: a equipe toda vê)
+  if (p.funcao === 'encarregado') obras = obras.filter(function (o) { return !String(o.encarregado || '').trim() || norm(o.encarregado) === norm(p.responsavel); });
   const ids = {};
   obras.forEach(function (o) { ids[o.id] = 1; });
   const idsObras = obras.map(function (o) { return o.id; });
@@ -345,6 +350,7 @@ function dados(p, req) {
   out.bdo = bdoVisiveis(p, idsObras);
   out.perfil = publico(p);
   if (p.papel === 'empreiteira') out.encarregados = listaEncarregados(p.empresa);
+  if (p.funcao === 'dono' || p.funcao === 'supervisor_emp') out.equipe = equipeEmpresa(p.empresa);
   out.sim = lerSimMap();
   out.fiscais = listaFiscais();
   out.prazosPde = prazosPde();
@@ -654,6 +660,7 @@ function registrar(p, req) {
   const obra = ler('obras').filter(function (o) { return o.id === r.obra; })[0];
   if (!obra) return recusa('obra não encontrada ou já concluída');
   if (p.papel === 'empreiteira' && norm(obra.empreiteira) !== norm(p.empresa)) return recusa('esta obra não é da sua empresa');
+  if (p.funcao === 'encarregado' && String(obra.encarregado || '').trim() && norm(obra.encarregado) !== norm(p.responsavel)) return recusa('esta obra foi despachada para outro encarregado');
   // idempotente: o celular pode reenviar o mesmo registro quando o sinal volta
   if (buscarLinha('registros', r.id)) return { ok: true, id: r.id, repetido: true };
   // poste já aprovado pelo fiscal fica travado para a empreiteira: um novo registro derrubaria a aprovação (e a medição).
@@ -1494,6 +1501,56 @@ function atualizarPlantas(p, req) {
  *  abas e manda os arquivos das pastas do Drive para a LIXEIRA (reversível ~30 dias).
  *  opts.assinantes=true também zera a aba de assinaturas.
  *  opts.manterAssinaturaImg=true preserva, na pastaDocs, os arquivos "assinatura_*". */
+/* ===================== equipe da empreiteira: o dono/supervisor cria os encarregados e despacha as obras ===================== */
+const podeGerirEquipe = function (p) { return p.funcao === 'dono' || p.funcao === 'supervisor_emp' || p.papel === 'gestor'; };
+function equipeEmpresa(empresa) {
+  const obras = ler('obras'), n = {};
+  obras.forEach(function (o) { if (o.encarregado && norm(o.empreiteira) === norm(empresa)) n[norm(o.encarregado)] = (n[norm(o.encarregado)] || 0) + 1; });
+  return ler('chaves').filter(function (r) { return normFuncao(r.papel, r.empresa) === 'encarregado' && norm(r.empresa) === norm(empresa); }).map(function (r) {
+    const at = String(r.ativa).toUpperCase();
+    return { nome: String(r.responsavel || ''), chave: r.chave, ativo: at !== 'NÃO' && at !== 'NAO', criadaEm: r.criadaEm, ultimoUso: r.ultimoUso, obras: n[norm(r.responsavel)] || 0 };
+  });
+}
+function criarEncarregado(p, req) {
+  if (!podeGerirEquipe(p)) return { ok: false, erro: 'só o dono ou o supervisor da empreiteira cria acesso de encarregado' };
+  const empresa = p.papel === 'gestor' ? String(req.empresa || '').trim() : p.empresa;
+  const nome = String(req.nome || '').trim().replace(/\s+/g, ' ');
+  if (!empresa) return { ok: false, erro: 'informe a empreiteira' };
+  if (nome.length < 3) return { ok: false, erro: 'escreva o nome do encarregado' };
+  let codigo = '';
+  comTrava(function () {
+    const L = ler('chaves');
+    if (L.some(function (r) { return norm(r.responsavel) === norm(nome) && norm(r.empresa) === norm(empresa) && normFuncao(r.papel, r.empresa) === 'encarregado'; })) return;
+    const usados = {}; L.forEach(function (r) { usados[r.chave] = 1; });
+    const pref = lerConfig().prefixo || 'XXX';
+    do { codigo = pref + '-' + aleatorio(4) + '-' + aleatorio(4); } while (usados[codigo]);
+    anexar('chaves', { chave: codigo, papel: 'encarregado', empresa: empresa, responsavel: nome, ativa: 'SIM', criadaEm: agoraIso(), ultimoUso: '' });
+    marcarAlteracao();
+  });
+  if (!codigo) return { ok: false, erro: 'já existe um encarregado com esse nome na ' + empresa };
+  return { ok: true, chave: codigo, nome: nome };
+}
+function ativarEncarregado(p, req) {
+  if (!podeGerirEquipe(p)) return { ok: false, erro: 'sem permissão' };
+  const sh = aba('chaves'); const L = ler('chaves');
+  const i = L.findIndex(function (r) { return r.chave === req.chave; });
+  if (i < 0) return { ok: false, erro: 'acesso não encontrado' };
+  const r = L[i];
+  if (normFuncao(r.papel, r.empresa) !== 'encarregado' || (p.papel !== 'gestor' && norm(r.empresa) !== norm(p.empresa))) return { ok: false, erro: 'este acesso não é de um encarregado da sua empresa' };
+  comTrava(function () { sh.getRange(i + 2, ABAS.chaves.indexOf('ativa') + 1).setValue(req.ativo ? 'SIM' : 'NÃO'); marcarAlteracao(); });
+  return { ok: true };
+}
+function despacharObra(p, req) {
+  if (!podeGerirEquipe(p)) return { ok: false, erro: 'só o dono ou o supervisor da empreiteira despacha obras' };
+  const o = ler('obras').filter(function (x) { return x.id === req.id; })[0];
+  if (!o) return { ok: false, erro: 'obra não encontrada' };
+  if (p.papel !== 'gestor' && norm(o.empreiteira) !== norm(p.empresa)) return { ok: false, erro: 'esta obra não é da sua empresa' };
+  const nome = String(req.encarregado || '').trim();
+  if (nome && !equipeEmpresa(o.empreiteira).some(function (e) { return e.ativo && norm(e.nome) === norm(nome); })) return { ok: false, erro: nome + ' não é encarregado ativo da ' + o.empreiteira };
+  comTrava(function () { atualizarLinha('obras', o.id, { encarregado: nome, atualizadoEm: agoraIso() }); marcarAlteracao(); });
+  return { ok: true };
+}
+
 /* ===================== BDO do app Diário de Obra ===================== */
 /** Tokens da API: aba config, item "tokenDiarioObra" (um token) e/ou "tokenDiarioObra:<Empreiteira>" (um por empresa). Nunca no GitHub. */
 function tokensDO() {

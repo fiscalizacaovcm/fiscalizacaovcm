@@ -1,15 +1,16 @@
 {
- "versao": "1.36.0",
+ "versao": "1.37.0",
  "mudancas": [
+  "Equipe da empreiteira: o dono ou o supervisor da empreiteira cria o acesso do encarregado (o app gera o código) e manda pelo WhatsApp; pode bloquear e reativar.",
+  "Despacho: na mesma tela, escolhe o encarregado de cada obra. O encarregado passa a ver só as obras dele (obra ainda sem despacho continua visível para a equipe toda, para não sumir nada na transição).",
+  "Encarregado não consegue registrar em obra despachada para outro.",
+  "Início do supervisor: aviso “Obras sem encarregado”. Página da obra (Copel): mostra o encarregado. Campo: nova aba 👷 Equipe para dono/supervisor.",
+  "Teste: entre como “supervisor empreiteira” (Rita Souza, Serpa) na barra DESENVOLVIMENTO.",
   "Fotos em massa: escolha várias fotos de uma vez e o app descobre o poste pelo nome do arquivo (P12.jpg, poste 12.jpg, PS-012.jpg, 12-1.jpg, A1.jpg). Confira/corrija numa tela de revisão antes de enviar.",
   "Duas opções: só guardar a foto no poste (não muda o status) ou registrar como executado conforme (poste já executado entra só como foto).",
   "Usa data e GPS da própria foto (EXIF) e vai pela fila: sem sinal, guarda no celular e envia depois.",
   "Onde: Campo, botão 📷 no topo da obra; Gestão, “📷 Fotos em massa” no cartão Registros de campo.",
   "BDO automático: o servidor busca no app Diário de Obra (apiexterna.diariodeobra.app) os relatórios das obras ativas, de hora em hora, ligando pela obra que tem o nº do projeto no nome.",
-  "Página da obra: cartão “BDO · Diário de Obra” com os últimos dias (clima, mão de obra, equipamentos, atividades, ocorrências, fotos) e botão “Atualizar agora” para a Copel.",
-  "No desenvolvimento os BDOs são de EXEMPLO (aqui não dá para chamar a API). No homolog: token na aba config (tokenDiarioObra) e menu Fiscalização > BDO para ligar a busca automática.",
-  "Anexos da obra: guarde licença ambiental, autorização de passagem, autorização da prefeitura/DER, ART, croqui, fotos e outros arquivos (até 15 MB cada) na própria obra.",
-  "Copel e a empreiteira da obra veem e enviam. Remove quem enviou (ou o gestor).",
-  "Gestão: cartão “Anexos da obra” na página da obra. Campo: botão “Anexos” no topo da obra."
+  "Página da obra: cartão “BDO · Diário de Obra” com os últimos dias (clima, mão de obra, equipamentos, atividades, ocorrências, fotos) e botão “Atualizar agora” para a Copel."
  ]
 }

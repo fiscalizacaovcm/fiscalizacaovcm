@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.36.0';
+const VERSAO_APP = '1.37.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -159,7 +159,10 @@ async function sincronizar(op) {
   S.carregando = true; setSt('sincronizando…');
   let falhou = 0, mudou = !S.carregado;
   for (const s of [...S.sess]) {
-    const raw = await carregarRaw(s.pref);
+    let raw = await carregarRaw(s.pref);
+    // outra pessoa entrou neste aparelho (código diferente): o que ela vê pode ser outro recorte; começa do zero
+    if (raw.dono && raw.dono !== s.chave) { raw = S.raw[s.pref] = cacheVazio() }
+    raw.dono = s.chave;
     try {
       const d = await api(s, 'dados', raw.desde && !completo ? { desde: raw.desde } : {});
       if (d.docs && JSON.stringify(d.docs) !== JSON.stringify(raw.docs)) { raw.docs = d.docs; mudou = true; docsMudaram() }
@@ -170,6 +173,7 @@ async function sincronizar(op) {
       if (Array.isArray(d.anexos) && JSON.stringify(d.anexos) !== JSON.stringify(raw.anexos)) { raw.anexos = d.anexos; mudou = true }
       if (Array.isArray(d.bdo) && JSON.stringify(d.bdo) !== JSON.stringify(raw.bdo)) { raw.bdo = d.bdo; mudou = true }
       if (Array.isArray(d.encarregados)) raw.encarregados = d.encarregados;
+      if (Array.isArray(d.equipe) && JSON.stringify(d.equipe) !== JSON.stringify(raw.equipe)) { raw.equipe = d.equipe; mudou = true }
       if (d.perfil && (d.perfil.funcao !== s.funcao || d.perfil.papel !== s.papel || d.perfil.responsavel !== s.responsavel)) { s.funcao = d.perfil.funcao; s.papel = d.perfil.papel; s.responsavel = d.perfil.responsavel; salvarSess(); garantirNome(); mudou = true }
       if (Array.isArray(d.fiscais)) raw.fiscais = d.fiscais;
       if (aplicar(raw, d)) mudou = true;
@@ -397,6 +401,7 @@ function route() {
   else if (h === 'assinatura') { S.mode = 'campo'; S.view = 'assinatura' }
   else if (h === 'pdes') { S.mode = soCampo ? 'campo' : (S.mode || 'gestao'); S.view = 'pdes' }
   else if (h === 'fluxo') { S.mode = soCampo ? 'campo' : (S.mode || 'gestao'); S.view = 'fluxo' }
+  else if (h === 'equipe') { S.mode = soCampo ? 'campo' : (S.mode || 'gestao'); S.view = 'equipe' }
   else if (h === 'inicio' || h === '') { S.mode = soCampo ? 'campo' : lsGet('fisc.modo', innerWidth < 760 ? 'campo' : 'gestao'); S.view = 'inicio' }
   else if (m || soCampo) { S.mode = 'campo'; S.view = m && m[2] ? 'fobra' : 'flist'; S.obraId = m && m[2] ? m[2] : null }
   else {
@@ -435,7 +440,7 @@ function render(fromData) {
   if (S.view === 'conta') { VIEWER = null; vConta(app); return }
   if (!S.carregado) { app.innerHTML = `<div class="empty">Carregando…</div>`; return }
   VIEWER = null;
-  ({ painel: vPainel, mapa: vMapa, obras: vObras, nova: vNova, obra: vObra, flist: vFlist, fobra: vFobra, historico: vHistorico, hobra: vHObra, docs: vDocs, doc: vDoc, assinar: vAssinar, assinatura: vAssinatura, fluxo: vFluxo, pdes: vPdes, inicio: vInicio }[S.view] || vInicio)(app);
+  ({ painel: vPainel, mapa: vMapa, obras: vObras, nova: vNova, obra: vObra, flist: vFlist, fobra: vFobra, historico: vHistorico, hobra: vHObra, docs: vDocs, doc: vDoc, assinar: vAssinar, assinatura: vAssinatura, fluxo: vFluxo, pdes: vPdes, equipe: vEquipe, inicio: vInicio }[S.view] || vInicio)(app);
 }
 function filtroDivHtml() {
   if (S.sess.length < 2) return '';
@@ -892,7 +897,7 @@ function renderObraSide() {
     ${hist && o.encerramento ? `<div class="small muted" style="margin-top:6px">Encerramento: ${esc(o.encerramento)}</div>` : ''}</div>
    <div class="card"><h3>Dados do empenho</h3><div class="kv">
     ${S.sess.length > 1 ? `<b>Divisão</b><span>${esc((sessObra(o) || {}).div || '')}</span>` : ''}
-    <b>PEP</b><span>${esc(o.pep || '—')}</span><b>Empreiteira</b><span>${esc(o.empreiteira || '—')}</span><b>AES</b><span>${esc(o.aes || '—')}</span><b>US</b><span>${fmt(o.us)}</span>
+    <b>PEP</b><span>${esc(o.pep || '—')}</span><b>Empreiteira</b><span>${esc(o.empreiteira || '—')}</span><b>Encarregado</b><span>${esc(o.encarregado || 'toda a equipe (sem despacho)')}</span><b>AES</b><span>${esc(o.aes || '—')}</span><b>US</b><span>${fmt(o.us)}</span>
     <b>Empenho</b><span>${dBR(o.empenhoEm)}</span><b>Prazo</b><span>${dBR(o.prazo)}${d != null && I.pct < 1 ? ` <span class="chip ${d < 0 ? 'bad' : d <= 10 ? 'alt' : ''}">${d < 0 ? -d + ' d atrasada' : d + ' d'}</span>` : ''}</span>
     <b>Cliente</b><span>${esc(o.cliente || '—')}</span><b>Local</b><span>${esc(o.local || '—')}</span><b>Município</b><span>${esc(o.municipio || '—')}</span>
     <b>OSE</b><span>${esc(o.ose || '—')}</span><b>Projetista</b><span>${esc(o.projetista || '—')}</span><b>Status</b><span>${o.status === 'concluida' ? '<span class="chip ok">concluída</span>' : '<span class="chip or">em andamento</span>'}</span>
@@ -1450,6 +1455,44 @@ function chaveHtml(c, curto) {
     ${!curto && c.alternativas && c.alternativas.length ? `<div class="small" style="margin-top:4px;color:#92400e">Atenção: outro trecho a ${c.alternativas[0].dist} m${c.alternativas[0].chave ? ` (chave ${esc(c.alternativas[0].chave)})` : ''}. Confira no projeto qual é o certo.</div>` : ''}
     ${!curto && c.cadeia && c.cadeia.length > 1 ? `<div class="small muted" style="margin-top:4px">Até a subestação: ${c.cadeia.map(esc).join(' ← ')}</div>` : ''}`;
 }
+/* ===================== equipe da empreiteira (dono / supervisor): acessos dos encarregados e despacho das obras ===================== */
+const equipeMinha = () => S.sess.flatMap(s => (S.raw[s.pref] || {}).equipe || []);
+function vEquipe(app) {
+  const s = S.sess.find(x => ['dono', 'supervisor_emp'].includes(funcaoDe(x)));
+  if (!s) { app.innerHTML = '<div class="fcard empty" style="margin:16px">Só o dono ou o supervisor da empreiteira gerencia a equipe.</div>'; return }
+  const E = (S.raw[s.pref] || {}).equipe || [], ativos = E.filter(e => e.ativo);
+  const obras = ativasIni().filter(o => o.pref === s.pref).sort((a, b) => String(a.projeto).localeCompare(String(b.projeto)));
+  const link = location.origin + location.pathname;
+  const msg = e => encodeURIComponent(`Olá, ${e.nome.split(' ')[0]}! Seu acesso ao app Fiscalização de Obras (${s.empresa}):\n${link}\nCódigo: ${e.chave}\nNo celular, abra o link, entre com o código e use "Adicionar à tela inicial".`);
+  app.innerHTML = `<div class="hini ${S.mode === 'campo' ? 'campo' : 'gestao'}">${cabecalhoIni(minhaFuncao(), 'equipe')}
+   <div class="hsec"><div class="hsec-t">Encarregados · ${esc(s.empresa)} (${ativos.length} ativo(s))</div>
+    <div class="fcard"><div style="display:flex;gap:8px"><input class="i" id="encnome" placeholder="Nome do encarregado (ex.: Carlos Lima)" style="flex:1"><button class="btn pri" id="encadd">Criar acesso</button></div>
+     <div class="small muted" style="margin-top:6px">O app gera o código de acesso. Mande para ele pelo WhatsApp. O encarregado vê só as obras despachadas para ele (e as que ainda não foram despachadas).</div></div>
+    ${E.length ? E.map(e => `<div class="fcard eqc ${e.ativo ? '' : 'off'}"><div class="t"><b>${esc(e.nome)}</b>${e.ativo ? `<span class="chip">${e.obras} obra(s)</span>` : '<span class="chip bad">bloqueado</span>'}</div>
+      <div class="small"><code class="cod">${esc(e.chave)}</code> · ${e.ultimoUso ? 'último acesso ' + dBR(e.ultimoUso) : 'ainda não entrou'}</div>
+      <div class="eqb">${e.ativo ? `<button class="btn sm ghost" data-cp="${esc(e.chave)}">Copiar código</button><a class="btn sm ghost" style="text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text=${msg(e)}">Enviar no WhatsApp</a>` : ''}<button class="btn sm ghost" data-at="${esc(e.chave)}" data-v="${e.ativo ? 0 : 1}">${e.ativo ? 'Bloquear' : 'Reativar'}</button></div></div>`).join('') : vazioIni('Nenhum encarregado cadastrado ainda.')}
+   </div>
+   <div class="hsec"><div class="hsec-t">Despacho das obras (${obras.filter(o => o.encarregado).length} de ${obras.length} despachada(s))</div>
+    ${obras.length ? obras.map(o => { const I = S.idx[o.id]; return `<div class="fcard"><div class="t"><b>${esc(o.projeto)}</b><span class="pct" style="color:var(--or)">${fmt1(I.pct * 100)}%</span></div><div class="s">${esc(o.descricao || '')}${o.municipio ? ' · ' + esc(o.municipio) : ''}${o.prazo ? ' · prazo ' + dBR(o.prazo) : ''}</div>
+      <select class="i" data-desp="${esc(o.id)}" style="margin-top:8px"><option value="">— toda a equipe (sem despacho)</option>${ativos.map(e => `<option ${norm(e.nome) === norm(o.encarregado || '') ? 'selected' : ''}>${esc(e.nome)}</option>`).join('')}${o.encarregado && !ativos.some(e => norm(e.nome) === norm(o.encarregado)) ? `<option selected>${esc(o.encarregado)} (bloqueado)</option>` : ''}</select></div>` }).join('') : vazioIni('Nenhuma obra ativa.')}
+   </div></div>`;
+  $('#encadd').onclick = async e => {
+    const nome = $('#encnome').value.trim(); if (nome.length < 3) return toast('Escreva o nome do encarregado', 1);
+    const b = e.currentTarget; b.disabled = true;
+    try { const j = await api(s, 'criarEncarregado', { nome }); toast(`Acesso criado: ${j.nome} · ${j.chave}`); await sincronizar(); render() } catch (er) { b.disabled = false; toast(msgServidor(er), 1) }
+  };
+  $$('[data-cp]', app).forEach(b => b.onclick = async () => { await copiarTexto(b.dataset.cp); toast('Código copiado') });
+  $$('[data-at]', app).forEach(b => b.onclick = async () => {
+    if (b.dataset.v === '0' && !b.dataset.conf) { b.dataset.conf = 1; b.textContent = 'Confirmar bloqueio'; return }
+    b.disabled = true;
+    try { await api(s, 'ativarEncarregado', { chave: b.dataset.at, ativo: b.dataset.v === '1' }); toast(b.dataset.v === '1' ? 'Acesso reativado' : 'Acesso bloqueado'); await sincronizar(); render() } catch (er) { b.disabled = false; toast(msgServidor(er), 1) }
+  });
+  $$('[data-desp]', app).forEach(sel => sel.onchange = async () => {
+    sel.disabled = true; const nome = sel.value.replace(/ \(bloqueado\)$/, '');
+    try { await api(s, 'despacharObra', { id: sel.dataset.desp, encarregado: nome }); toast(nome ? 'Obra despachada para ' + nome : 'Obra liberada para toda a equipe'); await sincronizar(); render() } catch (er) { sel.disabled = false; toast(msgServidor(er), 1) }
+  });
+}
+
 /* ===================== BDO (Boletim Diário de Obra) puxado do app Diário de Obra ===================== */
 const bdoObra = o => o ? ((S.raw[o.pref] || {}).bdo || []).filter(b => b.obra === o.id).sort((a, b) => String(b.data).localeCompare(String(a.data))) : [];
 function bdoDiaHtml(b) {
@@ -2356,7 +2399,9 @@ function iniSupEmp() {
   const rep = ativasIni().filter(o => S.idx[o.id].rep);
   const dp = docsPend();
   const strip = stripIni([[dev.length, 'devolvidos', 'bad', 'h-dev'], [hj.length, 'hoje', '', 'h-hoje'], [am.length, 'amanhã', '', 'h-am'], [sol.length + am.filter(d => d.status === 'solicitado').length, 'com o fiscal', '', 'h-sol'], [prog.length, 'obras sem PDE', 'or', 'h-prog'], [dp, 'para assinar', dp ? 'or' : '', 'h-doc']]);
+  const semEnc = equipeMinha().some(e => e.ativo) ? ativasIni().filter(o => !o.encarregado) : [];
   const html = strip + `<div class="hcol">
+    ${semEnc.length ? secIni('h-desp', `Obras sem encarregado (${semEnc.length})`, `<a class="fcard" href="#equipe" style="display:block;text-decoration:none;color:inherit;background:#fff7ed;border:1px solid #fed7aa"><b>👷 Despachar ${semEnc.length} obra(s) para os encarregados</b><div class="small muted">Enquanto não despachar, toda a equipe vê a obra.</div></a>`) : ''}
     ${secIni('h-dev', 'Devolvidos pelo fiscal: corrigir', dev.map(d => pdeCardHtml(d, 'sup')).join(''), 'alerta')}
     ${secIni('h-hoje', `Hoje · ${dBR(hoje())} · equipes em campo`, hj.length ? hj.map(d => pdeCardHtml(d, 'sup')).join('') : vazioIni('Nenhum PDE aprovado para hoje.'))}
     ${secIni('h-am', `Amanhã · ${dBR(amanha())} · preparar`, am.length ? am.map(d => pdeCardHtml(d, 'sup')).join('') : vazioIni('Nada programado para amanhã.'))}
@@ -2542,6 +2587,7 @@ function atualizarAbas() {
   const it = [['inicio', '🏠', 'Início'], ['campo', '📍', 'Obras']];
   if (f !== 'encarregado') it.push(['pdes', '📋', 'PDE/PLV']);
   if (emp && f !== 'encarregado') it.push(['assinar', '✍️', 'Assinar']);
+  if (emp && (f === 'dono' || f === 'supervisor_emp')) it.push(['equipe', '👷', 'Equipe']);
   const ativo = S.view === 'flist' ? 'campo' : S.view;
   tb.innerHTML = it.map(([h, ic, l]) => `<a href="#${h}" class="${ativo === h ? 'on' : ''}"><span>${ic}</span>${l}</a>`).join('');
 }
