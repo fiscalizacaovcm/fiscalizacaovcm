@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.42.0';
+const VERSAO_APP = '1.42.1';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -581,7 +581,7 @@ async function mapaPainel(el, obras, op = {}) {
   // fundo: ruas (OSM), satélite (Esri) ou nenhum (papel quadriculado). Se a rede bloquear, avisa e segue sem fundo.
   const tiles = {
     ruas: Lf.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 19, attribution: '© OpenStreetMap' }),
-    sat: Lf.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Esri World Imagery' })
+    sat: Lf.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 17, attribution: 'Esri World Imagery' })   // no interior do PR a Esri só tem foto até o 17; acima disso ela devolve "Map data not yet available": amplia a do 17
   };
   let falhas = 0; Object.values(tiles).forEach(t => t.on('tileerror', () => { if (++falhas === 6) { $('#mapinfo') && ($('#mapinfo').textContent = 'Fundo do mapa bloqueado nesta rede: usando o papel quadriculado.'); P.fundo = 'nada'; aplicarFundo() } }));
   const aplicarFundo = () => { Object.entries(tiles).forEach(([k, t]) => k === P.fundo ? t.addTo(m) : m.removeLayer(t)); el.classList.toggle('papel', P.fundo === 'nada'); el.classList.toggle('escuro', P.fundo === 'sat'); if (munLinhas && munLinhas.length) { const [ci, co] = corMun(); munLinhas.forEach(l => l.setStyle({ color: l.options.sai ? co : ci })) } $$('#mfundo button').forEach(b => b.classList.toggle('on', b.dataset.f === P.fundo)) };
