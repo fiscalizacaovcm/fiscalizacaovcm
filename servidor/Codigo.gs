@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.25';
+const VERSAO_SERVIDOR = '1.26';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -1354,7 +1354,7 @@ function redePendentes(p, req) {
     let r = null, pg = null; try { r = o.rede ? JSON.parse(o.rede) : null; pg = o.projGeo ? JSON.parse(o.projGeo) : null; } catch (e) { }
     const g = {}; Object.keys(gpsPoste[o.id] || {}).forEach(function (n) { g[n] = gpsPoste[o.id][n].ll; });
     const longe = r && r.centro && lat ? Math.hypot((r.centro[0] - lat) * 111320, (r.centro[1] - lon) * 101000) > 200 : !r;
-    const redeVelha = !r || !r.id || String(r.em) < lim || longe;
+    const redeVelha = !r || !r.id || String(r.em) < lim || longe || (r.v || 1) < 2;   // v2: até 1 km de cada poste do projeto
     const projVelho = des && (!pg || (pg.ngps || 0) !== Object.keys(g).length);
     if (redeVelha || projVelho) L.push({ id: o.id, projeto: o.projeto, lat: x ? lat : null, lon: x ? lon : null, origem: x ? x.origem : (o.locOrigem || ''), desenho: des, gps: g, link: link || '' });
   });
@@ -1376,9 +1376,15 @@ function gravarRede(p, req) {
   let ant = null; try { ant = o.rede ? JSON.parse(o.rede) : null; } catch (e) { }
   const arq = pastaRede().createFile(Utilities.newBlob(JSON.stringify(r), 'application/json', 'rede_' + o.projeto + '.json'));
   if (ant && ant.id) { try { DriveApp.getFileById(ant.id).setTrashed(true); } catch (e) { } }
-  const meta = { id: arq.getId(), em: agoraIso(), centro: r.centro || null, n: { p: (r.p || []).length, t: (r.t || []).length, c: (r.c || []).length, x: (r.x || []).length } };
+  const meta = { id: arq.getId(), em: agoraIso(), centro: r.centro || null, v: r.ancoras != null ? 2 : 1, n: { p: (r.p || []).length, t: (r.t || []).length, c: (r.c || []).length, x: (r.x || []).length } };
   const campos = { rede: JSON.stringify(meta) };
-  if (req.projGeo) { req.projGeo.em = agoraIso(); campos.projGeo = JSON.stringify(req.projGeo); }
+  if (req.projGeo) {
+    req.projGeo.em = agoraIso();
+    // o desenho é o projeto original: reaplica as modificações já aprovadas (suprimido, deslocado, acrescentado)
+    let postes = []; try { postes = JSON.parse(o.postes || '[]'); } catch (e) { }
+    reaplicarModsGeo(postes, req.projGeo);
+    campos.projGeo = JSON.stringify(req.projGeo);
+  }
   // obra sem localização boa: a ponte achou pelos códigos de equipamento escritos no desenho
   if (req.ponto && LOC_PRECISA.indexOf(o.locOrigem) < 0) { campos.lat = req.ponto[0]; campos.lon = req.ponto[1]; campos.locOrigem = req.pontoOrigem === 'link' ? 'link' : req.pontoOrigem === 'qr' ? 'qr' : 'desenho'; campos.chave = ''; campos.locLink = ''; }
   let ok = false;
@@ -1555,6 +1561,21 @@ function cancelarModificacao(p, req) {
   return { ok: true };
 }
 /** Aplica no projeto da obra: suprime, desloca, acrescenta postes ou anota a alteração. Chamar dentro de comTrava. */
+/** Projeto no mapa refeito pela ponte (a partir do desenho original): aplica de novo as modificações aprovadas. */
+function reaplicarModsGeo(postes, pg) {
+  if (!pg || !pg.postes) return pg;
+  (postes || []).forEach(function (pp) {
+    if (!pp) return;
+    const g = pg.postes.findIndex(function (q) { return String(q[0]) === String(pp.n); });
+    if (pp.sup) { if (g >= 0) { pg.sup = (pg.sup || []).concat([pg.postes[g].slice(0, 3)]); pg.postes.splice(g, 1); } return; }
+    if (pp.gps && pp.gps.length === 2) {
+      if (g >= 0) { pg.postes[g][1] = pp.gps[0]; pg.postes[g][2] = pp.gps[1]; }
+      else if (pp.add) pg.postes.push([pp.n, pp.gps[0], pp.gps[1], 'mod']);
+    }
+  });
+  return pg;
+}
+
 function aplicarModificacao(obraId, itens, modId) {
   const o = ler('obras').filter(function (x) { return x.id === obraId; })[0];
   if (!o) return 'obra não encontrada ou já concluída';
@@ -1573,13 +1594,14 @@ function aplicarModificacao(obraId, itens, modId) {
       if (!pp.orig) pp.orig = { x: pp.x, y: pp.y, f: pp.f || 0 };
       if (it.x != null) { pp.x = it.x; pp.y = it.y; pp.f = it.folha || 0; }
       pp.mod = (pp.mod ? pp.mod + ' | ' : '') + 'deslocado' + (it.desc ? ': ' + it.desc : '');
+      if (it.gps) pp.gps = [it.gps.lat, it.gps.lon];
       const g = geoIdx(pp.n); if (g >= 0 && it.gps) { pg.postes[g][1] = it.gps.lat; pg.postes[g][2] = it.gps.lon; }
     } else if (it.tipo === 'alterar') {
       pp.mod = (pp.mod ? pp.mod + ' | ' : '') + it.desc;
     } else if (it.tipo === 'acrescentar') {
       const qtd = postes.filter(function (q) { return q && /^A\d+$/.test(String(q.n)); }).length;
       const n = 'A' + (qtd + 1);
-      postes.push({ n: n, x: it.x != null ? it.x : 0.02, y: it.y != null ? it.y : 0.02, f: it.folha || 0, nota: it.desc, mod: 'acrescentado', add: modId });
+      postes.push({ n: n, x: it.x != null ? it.x : 0.02, y: it.y != null ? it.y : 0.02, f: it.folha || 0, nota: it.desc, mod: 'acrescentado', add: modId, gps: it.gps ? [it.gps.lat, it.gps.lon] : null });
       if (pg && pg.postes && it.gps) pg.postes.push([n, it.gps.lat, it.gps.lon, 'mod']);
     }
     if (pp) pp.modId = modId;
