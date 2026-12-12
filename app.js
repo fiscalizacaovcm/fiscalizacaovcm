@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.33.0';
+const VERSAO_APP = '1.34.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -167,6 +167,7 @@ async function sincronizar(op) {
       if (d.sim && JSON.stringify(d.sim) !== JSON.stringify(raw.sim)) { raw.sim = d.sim; mudou = true }
       if (Array.isArray(d.pdes) && JSON.stringify(d.pdes) !== JSON.stringify(raw.pdes)) { raw.pdes = d.pdes; mudou = true }
       if (Array.isArray(d.mods) && JSON.stringify(d.mods) !== JSON.stringify(raw.mods)) { raw.mods = d.mods; mudou = true }
+      if (Array.isArray(d.anexos) && JSON.stringify(d.anexos) !== JSON.stringify(raw.anexos)) { raw.anexos = d.anexos; mudou = true }
       if (Array.isArray(d.encarregados)) raw.encarregados = d.encarregados;
       if (d.perfil && (d.perfil.funcao !== s.funcao || d.perfil.papel !== s.papel || d.perfil.responsavel !== s.responsavel)) { s.funcao = d.perfil.funcao; s.papel = d.perfil.papel; s.responsavel = d.perfil.responsavel; salvarSess(); garantirNome(); mudou = true }
       if (Array.isArray(d.fiscais)) raw.fiscais = d.fiscais;
@@ -920,6 +921,7 @@ function renderObraSide() {
   $$('[data-pk]', side).forEach(el => el.onclick = () => { SEL = el.dataset.pk; irParaPoste(o, SEL, OPTS_OBRA); renderObraSide() });
   ligarFiscalWeb(o, side);
   { const c = document.createElement('div'); c.className = 'card'; c.id = 'docsobra'; side.insertBefore(c, side.children[1] || null); cardDocsObra(o) }
+  if (!hist) { const c = document.createElement('div'); c.className = 'card'; c.id = 'anxobra'; side.insertBefore(c, side.children[1] || null); cardAnexos(o, c) }
   if (!hist) { const c = document.createElement('div'); c.className = 'card'; c.id = 'modsobra'; side.insertBefore(c, side.children[1] || null); cardMods(o, c) }
   if (souCopel() && !o.historico) { const c = document.createElement('div'); c.className = 'card'; c.id = 'redeobra'; side.insertBefore(c, side.children[2] || null); cardRede(o, c) }
   $('#addf') && ($('#addf').onclick = () => escolherPdf(f => processarPdf(f, o)));
@@ -1444,6 +1446,65 @@ function chaveHtml(c, curto) {
     ${!curto && c.alternativas && c.alternativas.length ? `<div class="small" style="margin-top:4px;color:#92400e">Atenção: outro trecho a ${c.alternativas[0].dist} m${c.alternativas[0].chave ? ` (chave ${esc(c.alternativas[0].chave)})` : ''}. Confira no projeto qual é o certo.</div>` : ''}
     ${!curto && c.cadeia && c.cadeia.length > 1 ? `<div class="small muted" style="margin-top:4px">Até a subestação: ${c.cadeia.map(esc).join(' ← ')}</div>` : ''}`;
 }
+/* ===================== anexos da obra (licença, autorização, ART, croqui...) ===================== */
+const TIPOS_ANX = ['Licença ambiental', 'Autorização de passagem', 'Autorização da prefeitura / DER', 'ART', 'Croqui', 'Foto', 'Outro'];
+const anexosObra = o => o ? S.sess.filter(s => s.pref === o.pref).flatMap(s => (S.raw[s.pref] || {}).anexos || []).filter(a => a.obra === o.id).sort((a, b) => String(b.enviadoEm).localeCompare(String(a.enviadoEm))) : [];
+const tamTx = n => n > 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const iconeAnx = m => /pdf/.test(m) ? '📄' : /^image/.test(m) ? '🖼️' : /sheet|excel|csv/.test(m) ? '📊' : /word|document/.test(m) ? '📝' : '📎';
+function anexosHtml(o) {
+  const L = anexosObra(o), s = sessObra(o) || {};
+  const pode = a => s.papel === 'gestor' || (s.papel === 'empreiteira' ? norm(a.empresa) === norm(s.empresa) : a.empresa === 'Copel');
+  if (!L.length) return '<div class="small muted" style="margin-top:6px">Nenhum anexo. Guarde aqui licença, autorização de passagem, ART, croqui e o que mais a obra precisar: a Copel e a empreiteira veem.</div>';
+  return `<div class="anxl">${L.map(a => `<div class="anx"><button class="anxa" data-ab="${esc(a.id)}" title="Abrir"><span class="ic">${iconeAnx(a.mime)}</span><span style="min-width:0"><b>${esc(a.nome)}</b><span class="small muted">${esc(a.tipo)} · ${tamTx(a.tamanho)} · ${dBR(a.enviadoEm)} · ${esc(a.enviadoPor || a.empresa)}${a.empresa && a.enviadoPor ? ' (' + esc(a.empresa) + ')' : ''}</span>${a.obs ? `<span class="small">${esc(a.obs)}</span>` : ''}</span></button>${pode(a) ? `<button class="btn sm ghost" data-ar="${esc(a.id)}" title="Remover">×</button>` : ''}</div>`).join('')}</div>`;
+}
+function formAnexoHtml() {
+  return `<div class="anxf"><select class="i" id="anxtp">${TIPOS_ANX.map(t => `<option>${esc(t)}</option>`).join('')}</select><input class="i" id="anxobs" placeholder="observação (opcional): nº da licença, validade…"><label class="btn sm pri" style="text-align:center;cursor:pointer">+ Escolher arquivo(s)<input type="file" id="anxfile" multiple hidden></label><div class="small muted" id="anxst"></div></div>`;
+}
+function ligarAnexos(o, root, depois) {
+  const st = $('#anxst', root);
+  $('#anxfile', root) && ($('#anxfile', root).onchange = async e => {
+    const fs = [...e.target.files]; if (!fs.length) return;
+    const tipo = $('#anxtp', root).value, obs = $('#anxobs', root).value;
+    let ok = 0;
+    for (const f of fs) {
+      if (f.size > 15 * 1048576) { toast(`${f.name}: maior que 15 MB`, 1); continue }
+      st.textContent = `Enviando ${f.name}…`;
+      try { await api(sessObra(o), 'enviarAnexo', { obra: o.id, tipo, obs, nome: f.name, mime: f.type || 'application/octet-stream', b64: await blobB64(f), nomePessoa: S.nome }); ok++ }
+      catch (er) { toast(`${f.name}: ${er.rede ? 'sem sinal, tente de novo com internet' : msgServidor(er)}`, 1) }
+    }
+    st.textContent = ''; if (ok) { toast(ok + ' anexo(s) guardado(s)'); await sincronizar(); depois() }
+  });
+  $$('[data-ab]', root).forEach(b => b.onclick = async () => {
+    const a = anexosObra(o).find(x => x.id === b.dataset.ab); if (!a) return; b.disabled = true;
+    try {
+      const j = await api(sessObra(o), 'anexoArq', { id: a.id });
+      const blob = new Blob([b64Bytes(j.b64)], { type: j.mime || a.mime }), url = URL.createObjectURL(blob);
+      if (/^image/.test(blob.type)) lightbox(url);
+      else { const w = window.open(url, '_blank'); if (!w) { const el = document.createElement('a'); el.href = url; el.download = a.nome; document.body.appendChild(el); el.click(); el.remove() } }
+      setTimeout(() => URL.revokeObjectURL(url), 120000);
+    } catch (er) { toast('Não abriu: ' + msgServidor(er), 1) }
+    b.disabled = false;
+  });
+  $$('[data-ar]', root).forEach(b => b.onclick = async () => {
+    if (!b.dataset.conf) { b.dataset.conf = 1; b.textContent = 'Remover?'; return }
+    b.disabled = true;
+    try { await api(sessObra(o), 'removerAnexo', { id: b.dataset.ar }); toast('Anexo removido'); await sincronizar(); depois() } catch (er) { b.disabled = false; toast(msgServidor(er), 1) }
+  });
+}
+function cardAnexos(o, el) {
+  const n = anexosObra(o).length;
+  el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">Anexos da obra${n ? ' · ' + n : ''}</h3><button class="btn sm ghost" id="anxadd">+ Anexar</button></div>
+    <div id="anxfw" hidden>${formAnexoHtml()}</div>${anexosHtml(o)}`;
+  $('#anxadd', el).onclick = () => { $('#anxfw', el).hidden = !$('#anxfw', el).hidden };
+  ligarAnexos(o, el, () => { const c = $('#anxobra'); c && cardAnexos(getObra(o.id), c) });
+}
+function painelAnexos(o) {
+  openLayer(`<div class="ov"><div class="box" style="max-width:560px"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">Anexos · ${esc(o.projeto)}</h2><button class="btn sm ghost" id="ax">×</button></div>
+    ${formAnexoHtml()}${anexosHtml(o)}</div></div>`);
+  $('#ax').onclick = () => { closeLayer(); render() };
+  ligarAnexos(o, $('#layer'), () => painelAnexos(getObra(o.id)));
+}
+
 /* ===================== modificações de projeto (empreiteira propõe em campo, Copel aprova) ===================== */
 let PLACE_CB = null, MODF = null;
 const todasMods = () => S.sess.flatMap(s => ((S.raw[s.pref] || {}).mods || []).map(m => Object.assign({ pref: s.pref }, m, { itens: Array.isArray(m.itens) ? m.itens : [], fotos: Array.isArray(m.fotos) ? m.fotos : [] })));
@@ -1720,7 +1781,7 @@ function vFobra(app) {
   if (!o) { app.innerHTML = `<div class="fcard empty" style="margin:16px">Obra não encontrada. <a href="#campo">Voltar</a></div>`; return }
   if (!S.nome) { pedirNome(() => render()); return }
   const foco = S.focoPde && S.focoPde.obra === o.id ? S.focoPde : null;
-  app.innerHTML = `<div class="fobra"><div class="fbar"><a href="#campo" class="btn sm ghost" style="text-decoration:none">←</a><div style="flex:1;min-width:0"><b>${esc(o.projeto)}</b><div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(o.descricao || '')} · ${esc(o.empreiteira || '')}</div></div>${o.pdf ? `<a class="btn sm ghost" href="${esc(driveVer(o.pdf.id))}" target="_blank" rel="noopener" style="text-decoration:none">PDF</a>` : ''}</div>
+  app.innerHTML = `<div class="fobra"><div class="fbar"><a href="#campo" class="btn sm ghost" style="text-decoration:none">←</a><div style="flex:1;min-width:0"><b>${esc(o.projeto)}</b><div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(o.descricao || '')} · ${esc(o.empreiteira || '')}</div></div>${o.pdf ? `<a class="btn sm ghost" href="${esc(driveVer(o.pdf.id))}" target="_blank" rel="noopener" style="text-decoration:none">PDF</a>` : ''}<button class="btn sm ghost" id="anxbt">Anexos${anexosObra(o).length ? ' · ' + anexosObra(o).length : ''}</button></div>
    ${foco ? `<div class="pdefoco"><b>${esc(foco.rot)}</b> · ${foco.postes.length} poste(s) destacado(s) na planta<button class="btn sm ghost" id="fcx">×</button></div>` : ''}
    <div id="vw"></div><div class="fbot"><div style="flex:1" id="fsum"></div>${minhaFuncao() === 'encarregado' ? '' : souCopel() ? '<button class="btn sm ghost" id="pdebt">DEC voluntário</button>' : '<button class="btn sm ghost" id="pdebt">PDE/PLV</button>'}<button class="btn sm ghost" id="modbt" title="Modificação de projeto">✎ Modificar${modsObra(o).filter(m => m.status === 'proposta').length ? ' · ' + modsObra(o).filter(m => m.status === 'proposta').length : ''}</button><button class="btn sm dk" id="novo">+ Poste não previsto</button></div></div>`;
   FOLHA = 0;
@@ -1733,6 +1794,7 @@ function vFobra(app) {
   $('#novo').onclick = () => { VIEWER.setPlacing(!VIEWER.placing, 'Toque na planta onde ficou o poste novo') };
   $('#pdebt') && ($('#pdebt').onclick = () => iniciarPde(o));
   $('#modbt').onclick = () => painelMods(o);
+  $('#anxbt').onclick = () => painelAnexos(o);
   updFbot();
   if (PDE_CORRIGIR && PDE_CORRIGIR.obra === o.id) { const b = PDE_CORRIGIR; PDE_CORRIGIR = null; iniciarPde(o, b); return }
   const rasc = lsGet('fisc.rascunho', null);

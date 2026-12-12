@@ -1,14 +1,14 @@
 {
- "versao": "1.33.0",
+ "versao": "1.34.0",
  "mudancas": [
+  "Anexos da obra: guarde licença ambiental, autorização de passagem, autorização da prefeitura/DER, ART, croqui, fotos e outros arquivos (até 15 MB cada) na própria obra.",
+  "Copel e a empreiteira da obra veem e enviam. Remove quem enviou (ou o gestor).",
+  "Gestão: cartão “Anexos da obra” na página da obra. Campo: botão “Anexos” no topo da obra.",
   "Rede Copel: agora vem até 1 km de CADA poste do projeto (inclusive os das pontas), e não mais só em volta do ponto da obra. Projeto comprido fica todo coberto.",
   "Os dados de teste foram refeitos com a regra nova (a rede das 3 obras mudou). Por isso os dados de teste voltaram ao início.",
   "Ponte: nova versão com a regra de 1 km por poste. No homolog, a próxima rodada da ponte refaz a rede de todas as obras sozinha.",
   "Modificação aprovada continua valendo quando a ponte refaz o projeto no mapa (poste suprimido não volta, acrescentado com GPS continua).",
   "Modificação de projeto em campo: a empreiteira propõe (suprimir, deslocar ou acrescentar poste, alterar estrutura/material), com justificativa, fotos, marcação na planta e GPS.",
-  "A Copel (fiscal ou gestor) aprova ou reprova com motivo. Aprovada, já vale no projeto: poste suprimido sai da contagem e fica riscado na planta, poste acrescentado entra como A1, A2…, deslocado vai para a posição nova.",
-  "Lançada pela própria Copel, a modificação vale na hora.",
-  "Início do gestor e do fiscal: nova seção “Modificações de projeto aguardando análise”. Página da obra: cartão “Modificações de projeto”. Campo: botão “Modificar projeto” na barra de baixo.",
-  "Planta: proposta aguardando aparece tracejada em roxo; poste modificado ganha contorno roxo. Mapa: suprimido aparece tracejado em cinza."
+  "A Copel (fiscal ou gestor) aprova ou reprova com motivo. Aprovada, já vale no projeto: poste suprimido sai da contagem e fica riscado na planta, poste acrescentado entra como A1, A2…, deslocado vai para a posição nova."
  ]
 }

@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.26';
+const VERSAO_SERVIDOR = '1.27';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -27,6 +27,10 @@ const TIPOS_PDE = ['PDE', 'PLV', 'DEC Voluntário'];
 const COLS_MOD = ['id', 'obra', 'projeto', 'empreiteira', 'itens', 'justificativa', 'fotos', 'status', 'motivo',
   'propostoEm', 'propostoPor', 'empresa', 'analisadoEm', 'analisadoPor', 'alteradoEm'];
 const TIPOS_MOD = ['suprimir', 'deslocar', 'acrescentar', 'alterar'];
+/* anexos da obra (licença, autorização de passagem, ART, croqui...): Copel e a empreiteira da obra veem e enviam */
+const COLS_ANX = ['id', 'obra', 'projeto', 'empreiteira', 'tipo', 'nome', 'arqId', 'mime', 'tamanho', 'obs', 'enviadoPor', 'empresa', 'enviadoEm', 'removido', 'alteradoEm'];
+const TIPOS_ANX = ['Licença ambiental', 'Autorização de passagem', 'Autorização da prefeitura / DER', 'ART', 'Croqui', 'Foto', 'Outro'];
+const MAX_ANX = 15 * 1024 * 1024;
 /* ---------- prazos de PDE/PLV (MIT 160806) em dias úteis: sem sábado, domingo e feriados nacionais + PR ---------- */
 const PRAZOS_PDE_PADRAO = { prazoPde: 10, prazoPlv: 5, prazoComplexo: 15, confirmarAntes: 3 };
 function prazosPde() {
@@ -84,7 +88,8 @@ const ABAS = {
   aes: COLS_AES,
   pde: COLS_PDE,
   simulacao: COLS_SIM,
-  modificacoes: COLS_MOD
+  modificacoes: COLS_MOD,
+  anexos: COLS_ANX
 };
 const COL_DATA = ['empenhoEm', 'prazo', 'dataExec'];
 const COL_NUM = ['us', 'lat', 'lon', 'plantaW', 'plantaH', 'precisao', 'x', 'y', 'folha', 'custo'];
@@ -281,6 +286,9 @@ function doPost(e) {
       case 'redePendentes': return json(redePendentes(p, req));
       case 'gravarRede': return json(gravarRede(p, req));
       case 'redeObra': return json(redeObra(p, req));
+      case 'enviarAnexo': return json(enviarAnexo(p, req));
+      case 'anexoArq': return json(anexoArq(p, req));
+      case 'removerAnexo': return json(removerAnexo(p, req));
       case 'proporModificacao': return json(proporModificacao(p, req));
       case 'analisarModificacao': return json(analisarModificacao(p, req));
       case 'cancelarModificacao': return json(cancelarModificacao(p, req));
@@ -325,6 +333,7 @@ function dados(p, req) {
   out.pde = resumoPde(p);
   out.pdes = pdesRecentes(p);
   out.mods = modsVisiveis(p, idsObras);
+  out.anexos = anexosVisiveis(p, idsObras);
   out.perfil = publico(p);
   if (p.papel === 'empreiteira') out.encarregados = listaEncarregados(p.empresa);
   out.sim = lerSimMap();
@@ -1476,6 +1485,73 @@ function atualizarPlantas(p, req) {
  *  abas e manda os arquivos das pastas do Drive para a LIXEIRA (reversível ~30 dias).
  *  opts.assinantes=true também zera a aba de assinaturas.
  *  opts.manterAssinaturaImg=true preserva, na pastaDocs, os arquivos "assinatura_*". */
+/* ===================== anexos da obra ===================== */
+function pastaAnexos() {
+  const cfg = lerConfig();
+  if (cfg.pastaAnexos) { try { return DriveApp.getFolderById(cfg.pastaAnexos); } catch (e) { } }
+  const f = DriveApp.createFolder('Fiscalização ' + (cfg.divisao || '') + ' · anexos das obras');
+  salvarConfig('pastaAnexos', f.getId());
+  return f;
+}
+function anxPublico(a) {
+  return { id: a.id, obra: a.obra, tipo: a.tipo, nome: a.nome, mime: a.mime, tamanho: Number(a.tamanho) || 0, obs: a.obs,
+    enviadoPor: a.enviadoPor, empresa: a.empresa, enviadoEm: a.enviadoEm };
+}
+function anexosVisiveis(p, idsObras) {
+  if (!aba('anexos')) return [];
+  const ids = {}; (idsObras || []).forEach(function (i) { ids[i] = 1; });
+  return ler('anexos').filter(function (a) {
+    return ids[a.obra] && a.removido !== 'SIM' && (p.papel !== 'empreiteira' || norm(a.empreiteira) === norm(p.empresa));
+  }).map(anxPublico);
+}
+function obraVisivel(p, id) {
+  const o = acharObraQualquer(id);
+  if (!o) return null;
+  if (p.papel === 'empreiteira' && norm(o.empreiteira) !== norm(p.empresa)) return null;
+  return o;
+}
+function enviarAnexo(p, req) {
+  const o = obraVisivel(p, req.obra);
+  if (!o) return { ok: false, erro: 'obra não encontrada' };
+  if (!req.b64) return { ok: false, erro: 'arquivo vazio' };
+  const bytes = Utilities.base64Decode(req.b64);
+  if (bytes.length > MAX_ANX) return { ok: false, erro: 'arquivo maior que 15 MB' };
+  const tipo = TIPOS_ANX.indexOf(req.tipo) >= 0 ? req.tipo : 'Outro';
+  const nome = String(req.nome || 'anexo').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 120);
+  const mime = String(req.mime || 'application/octet-stream').slice(0, 100);
+  const id = 'ANX-' + aleatorio(8), agora = agoraIso();
+  const arq = pastaAnexos().createFile(Utilities.newBlob(bytes, mime, o.projeto + '_' + nome));
+  comTrava(function () {
+    if (!aba('anexos')) garantirEstrutura();
+    anexar('anexos', { id: id, obra: o.id, projeto: o.projeto, empreiteira: o.empreiteira, tipo: tipo, nome: nome, arqId: arq.getId(), mime: mime,
+      tamanho: bytes.length, obs: String(req.obs || '').slice(0, 300), enviadoPor: req.nomePessoa || p.responsavel || '',
+      empresa: p.papel === 'empreiteira' ? p.empresa : 'Copel', enviadoEm: agora, removido: '', alteradoEm: agora });
+    marcarAlteracao();
+  });
+  return { ok: true, id: id };
+}
+function anexoDe(p, id) {
+  const a = aba('anexos') ? ler('anexos').filter(function (x) { return x.id === id && x.removido !== 'SIM'; })[0] : null;
+  if (!a) return null;
+  if (p.papel === 'empreiteira' && norm(a.empreiteira) !== norm(p.empresa)) return null;
+  return a;
+}
+function anexoArq(p, req) {
+  const a = anexoDe(p, req.id);
+  if (!a) return { ok: false, erro: 'anexo não encontrado' };
+  const b = DriveApp.getFileById(a.arqId).getBlob();
+  return { ok: true, b64: Utilities.base64Encode(b.getBytes()), nome: a.nome, mime: a.mime };
+}
+function removerAnexo(p, req) {
+  const a = anexoDe(p, req.id);
+  if (!a) return { ok: false, erro: 'anexo não encontrado' };
+  const dono = p.papel === 'empreiteira' ? norm(a.empresa) === norm(p.empresa) : (p.papel === 'gestor' || a.empresa === 'Copel');
+  if (!dono) return { ok: false, erro: 'só quem enviou (ou o gestor) pode remover' };
+  comTrava(function () { atualizarLinha('anexos', a.id, { removido: 'SIM', alteradoEm: agoraIso() }); marcarAlteracao(); });
+  try { DriveApp.getFileById(a.arqId).setTrashed(true); } catch (e) { }
+  return { ok: true };
+}
+
 /* ===================== modificações de projeto (empreiteira propõe, Copel aprova) ===================== */
 function modPublico(m) {
   let itens = [], fotos = [];
@@ -1612,7 +1688,7 @@ function aplicarModificacao(obraId, itens, modId) {
 
 function _zerarBase(opts) {
   opts = opts || {};
-  var LIMPAR = ['obras', 'registros', 'obras_historico', 'registros_historico', 'documentos', 'aes', 'pde', 'modificacoes'];
+  var LIMPAR = ['obras', 'registros', 'obras_historico', 'registros_historico', 'documentos', 'aes', 'pde', 'modificacoes', 'anexos'];
   if (opts.assinantes) LIMPAR.push('assinantes');
   var ss = SpreadsheetApp.getActive();
   var relato = [];
