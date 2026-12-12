@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.43.0';
+const VERSAO_APP = '1.44.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -899,7 +899,7 @@ const OPTS_OBRA = { getSel: () => SEL, onMarker: k => { if (infoMarcaMod(k)) ret
 function vObra(app) {
   const o = getObra(S.obraId); const hist = S.view === 'hobra';
   if (!o) { app.innerHTML = `<div class="card empty">Obra não encontrada. <a href="#obras">Voltar</a></div>`; return }
-  SEL = null;
+  SEL = null; if (S.abaObraDe !== o.id) { ABA_OBRA = 'resumo'; S.abaObraDe = o.id }
   app.innerHTML = `<div class="toolbar"><a href="#${hist ? 'historico' : 'obras'}" class="btn ghost sm" style="text-decoration:none">← ${hist ? 'Histórico' : 'Obras'}</a><h2 style="margin:0">Projeto ${esc(o.projeto)}</h2>${hist ? `<span class="chip ok">concluída ${dBR((o.concluidaEm || '').slice(0, 10))}</span>` : ''}<span class="muted">${esc(o.descricao || '')}</span><span style="flex:1"></span>
     <div class="legend"><span style="--c:var(--pend)">a executar</span><span style="--c:var(--ok)">conforme</span><span style="--c:var(--alt)">com alteração</span><span style="--c:var(--bad)">não executado</span><span style="--c:var(--novo)">não previsto</span><span class="small">✓ = aprovado pelo fiscal</span><span class="small">▢ quadrado = retirar</span></div></div>
    <div class="det"><div id="vw"></div><div class="grid" id="side"></div></div>`;
@@ -912,7 +912,7 @@ function renderObraSide() {
   const regs = [...I.regs].filter(r => !SEL || (r.tipo === 'novo' ? 'N:' + r.id : r.poste) === SEL).reverse();
   const d = diasAte(o.prazo);
   side.innerHTML = `
-   <div class="card"><div style="display:flex;justify-content:space-between;align-items:baseline"><h3 style="margin:0">Avanço</h3><b class="pct" style="font-size:22px;color:var(--or)">${fmt1(I.pct * 100)}%</b></div>
+   <div class="card" data-tab="resumo"><div style="display:flex;justify-content:space-between;align-items:baseline"><h3 style="margin:0">Avanço</h3><b class="pct" style="font-size:22px;color:var(--or)">${fmt1(I.pct * 100)}%</b></div>
     <div class="bar" style="height:12px;margin:8px 0"><i class="b-ok" style="width:${I.ok / (I.tot || 1) * 100}%"></i><i class="b-alt" style="width:${I.alt / (I.tot || 1) * 100}%"></i><i class="b-bad" style="width:${I.bad / (I.tot || 1) * 100}%"></i></div>
     ${I.vaosTot ? `<div class="small" style="margin-bottom:4px"><b>Vãos:</b> ${I.vaosOk} de ${I.vaosTot} com cabo lançado</div>` : ''}<div class="small">${I.exec} de ${I.tot} postes · ${I.ok} conforme · ${I.alt} com alteração · ${I.bad} não executado(s)${I.novos.length ? ` · ${I.novos.length} não previsto(s)` : ''}</div>
     <div class="small muted" style="margin-top:4px">${I.sim ? `US executadas: ${fmt(I.usExec)} de ${fmt(I.usCampoPrev)} em campo${I.usMob ? ` · mobilização ${fmt(I.usMob)} à parte` : ''}` : `US executadas: ${fmt(I.usExec)} de ${fmt(o.us)} (proporção de postes)`}</div>
@@ -922,7 +922,7 @@ function renderObraSide() {
     <div class="small">${I.fis} de ${I.tot} postes aprovados (medidos)${I.rep ? ` · <b style="color:var(--bad)">${I.rep} reprovado(s)</b>` : ''} · US medidas: ${fmt(I.usMed)}${I.sim && I.usMob && !I.encerr ? ` · + mobilização ${fmt(I.usMob)} a medir no fechamento` : ''}</div>
     ${!hist && podeFiscalizar(o) && aFiscalizar(o).length ? `<button class="btn sm" id="flote" style="margin-top:10px;background:var(--ok);color:#fff">✔️ Aprovar todos os executados (${aFiscalizar(o).length})</button><div class="small muted" style="margin-top:4px">Ou clique num poste da planta para aprovar ou reprovar um por um.</div>` : ''}
     ${hist && o.encerramento ? `<div class="small muted" style="margin-top:6px">Encerramento: ${esc(o.encerramento)}</div>` : ''}</div>
-   <div class="card"><h3>Dados do empenho</h3><div class="kv">
+   <div class="card" data-tab="dados"><h3>Dados do empenho</h3><div class="kv">
     ${S.sess.length > 1 ? `<b>Divisão</b><span>${esc((sessObra(o) || {}).div || '')}</span>` : ''}
     <b>PEP</b><span>${esc(o.pep || '—')}</span><b>Empreiteira</b><span>${esc(o.empreiteira || '—')}</span><b>Encarregado</b><span>${esc(o.encarregado || 'toda a equipe (sem despacho)')}</span><b>AES</b><span>${esc(o.aes || '—')}</span><b>US</b><span>${fmt(o.us)}</span>
     <b>Empenho</b><span>${dBR(o.empenhoEm)}</span><b>Prazo</b><span>${dBR(o.prazo)}${d != null && I.pct < 1 ? ` <span class="chip ${d < 0 ? 'bad' : d <= 10 ? 'alt' : ''}">${d < 0 ? -d + ' d atrasada' : d + ' d'}</span>` : ''}</span>
@@ -931,7 +931,7 @@ function renderObraSide() {
    </div>
    <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">${o.pdf ? `<a class="btn sm ghost" href="${esc(driveVer(o.pdf.id))}" target="_blank" rel="noopener" style="text-decoration:none">Abrir PDF do projeto</a>` : ''}
     ${podeEditarObra(o) ? (hist ? `<button class="btn sm dk" id="reab">Reabrir obra</button>` : `<button class="btn sm ghost" id="edob">Editar dados</button><button class="btn sm ghost" id="addf">+ Adicionar folha</button>${o.pdf ? '<button class="btn sm ghost" id="regp" title="Refaz a imagem da planta a partir do PDF guardado">Refazer imagem da planta</button>' : ''}<button class="btn sm dk" id="conc">Encerrar obra (manual)</button>`) : ''}</div></div>
-   <div class="card" ${SEL ? 'style="order:-1"' : ''}><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">${SEL ? esc(rotuloPoste(o, SEL)) : 'Registros de campo'}</h3>${SEL ? `<button class="btn sm ghost" id="clr">Ver todos</button>` : hist ? '' : `<button class="btn sm ghost" id="fmassa">📷 Fotos em massa</button>`}</div>
+   <div class="card" data-tab="campo"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">${SEL ? esc(rotuloPoste(o, SEL)) : 'Registros de campo'}</h3>${SEL ? `<button class="btn sm ghost" id="clr">Ver todos</button>` : hist ? '' : `<button class="btn sm ghost" id="fmassa">📷 Fotos em massa</button>`}</div>
    ${SEL && SEL.startsWith('P') ? (() => { const p = o.postes.find(p => 'P' + p.n === SEL); return p && (p.estruturas || []).length ? `<div style="margin:8px 0">${estHtml(p)}</div>` : p && p.nota ? `<div class="small muted" style="margin:6px 0">Previsto: ${esc(p.nota)}</div>` : '' })() : ''}
    ${fiscalWebHtml(o)}
    <div class="feed" style="margin-top:8px">${regs.length ? regs.map(r => regHtml(o, r)).join('') : `<div class="muted small">${SEL ? 'Nenhum registro para este poste.' : 'Nenhum registro em campo ainda.'}</div>`}</div></div>`;
@@ -955,14 +955,46 @@ function renderObraSide() {
   });
   $$('[data-pk]', side).forEach(el => el.onclick = () => { SEL = el.dataset.pk; irParaPoste(o, SEL, OPTS_OBRA); renderObraSide() });
   ligarFiscalWeb(o, side);
-  { const c = document.createElement('div'); c.className = 'card'; c.id = 'docsobra'; side.insertBefore(c, side.children[1] || null); cardDocsObra(o) }
-  if (!hist) { const c = document.createElement('div'); c.className = 'card'; c.id = 'bdoobra'; side.insertBefore(c, side.children[1] || null); cardBdo(o, c) }
-  if (!hist) { const c = document.createElement('div'); c.className = 'card'; c.id = 'anxobra'; side.insertBefore(c, side.children[1] || null); cardAnexos(o, c) }
-  if (!hist) { const c = document.createElement('div'); c.className = 'card'; c.id = 'modsobra'; side.insertBefore(c, side.children[1] || null); cardMods(o, c) }
-  if (souCopel() && !o.historico) { const c = document.createElement('div'); c.className = 'card'; c.id = 'redeobra'; side.insertBefore(c, side.children[2] || null); cardRede(o, c) }
+  const novoCard = (id, tab) => { const c = document.createElement('div'); c.className = 'card'; c.id = id; c.dataset.tab = tab; side.appendChild(c); return c };
+  novoCard('docsobra', 'docs'); cardDocsObra(o);
+  if (!hist) cardAnexos(o, novoCard('anxobra', 'docs'));
+  if (!hist) cardMods(o, novoCard('modsobra', 'projeto'));
+  if (souCopel() && !o.historico) cardRede(o, novoCard('redeobra', 'projeto'));
+  if (!hist) cardBdo(o, novoCard('bdoobra', 'bdo'));
+  abasObra(o, side, hist, regs.length);
   $('#addf') && ($('#addf').onclick = () => escolherPdf(f => processarPdf(f, o)));
   $('#regp') && ($('#regp').onclick = e => refazerPlanta(o, e.currentTarget));
 }
+/* Página da obra: o painel da direita em abas (sem rolar a tela toda). Clicou num poste → aba Campo. */
+let ABA_OBRA = 'resumo';
+function abasObra(o, side, hist, nRegs) {
+  const I = S.idx[o.id], modP = modsObra(o).filter(m => m.status === 'proposta').length;
+  if (SEL) ABA_OBRA = 'campo';
+  const abas = [['resumo', 'Resumo', 0], ['campo', 'Campo', SEL ? 0 : I.regs.length], ['projeto', 'Projeto', modP, !!modP], ['docs', 'Docs', anexosObra(o).length], ['bdo', 'BDO', bdoObra(o).length], ['dados', 'Dados', 0]]
+    .filter(([k]) => $$(`[data-tab="${k}"]`, side).length);
+  if (!abas.some(a => a[0] === ABA_OBRA)) ABA_OBRA = 'resumo';
+  // resumo: o essencial da obra num olhar, com atalhos para o que pede ação
+  const d = diasAte(o.prazo), pend = [];
+  if (modP) pend.push(['projeto', `${modP} modificação(ões) de projeto aguardando análise`]);
+  if (!hist && podeFiscalizar(o) && aFiscalizar(o).length) pend.push(['resumo', `${aFiscalizar(o).length} poste(s) executado(s) para fiscalizar`]);
+  if (I.bad) pend.push(['campo', `${I.bad} poste(s) não executado(s)`]);
+  if (d != null && d < 0 && I.pct < 1) pend.push(['dados', `prazo vencido há ${-d} dia(s)`]);
+  if (!['qr', 'link', 'utm', 'coordenada'].includes(o.locOrigem) && souCopel() && !hist) pend.push(['projeto', 'sem o ponto do projeto: rede e chave podem estar no lugar errado']);
+  const res = $('[data-tab="resumo"]', side);
+  res.insertAdjacentHTML('beforeend', `<div class="oresumo">
+    <div class="kv" style="margin-top:12px"><b>Empreiteira</b><span>${esc(o.empreiteira || '—')}${o.encarregado ? ' · ' + esc(o.encarregado) : ''}</span>
+    <b>Prazo</b><span>${dBR(o.prazo)}${d != null && I.pct < 1 ? ` <span class="chip ${d < 0 ? 'bad' : d <= 10 ? 'alt' : ''}">${d < 0 ? -d + ' d atrasada' : d + ' d'}</span>` : ''}</span>
+    <b>Local</b><span>${esc([o.local, o.municipio].filter(Boolean).join(' · ') || '—')}</span>${o.chave && o.chave.chave ? `<b>Chave</b><span>${esc(o.chave.chave)}${o.chave.end ? ' · ' + esc(o.chave.end) : ''}</span>` : ''}</div>
+    ${pend.length ? `<div class="opend">${pend.map(([t, x]) => `<button type="button" data-ir="${t}">⚠️ ${esc(x)} <span>›</span></button>`).join('')}</div>` : (!hist ? '<div class="small muted" style="margin-top:10px">Nada pendente nesta obra agora.</div>' : '')}</div>`);
+  const bar = document.createElement('div'); bar.className = 'otabs';
+  bar.innerHTML = abas.map(([k, t, n, alerta]) => `<button type="button" data-aba="${k}" class="${k === ABA_OBRA ? 'on' : ''}">${t}${n ? ` <i class="${alerta ? 'al' : ''}">${n}</i>` : ''}</button>`).join('');
+  side.prepend(bar);
+  const mostrar = k => { ABA_OBRA = k; $$('[data-aba]', bar).forEach(b => b.classList.toggle('on', b.dataset.aba === k)); $$('[data-tab]', side).forEach(c => c.style.display = c.dataset.tab === k ? '' : 'none'); side.scrollTop = 0 };
+  $$('[data-aba]', bar).forEach(b => b.onclick = () => { if (b.dataset.aba !== 'campo' && SEL) { SEL = null; VIEWER && VIEWER.refresh(); ABA_OBRA = b.dataset.aba; return renderObraSide() } mostrar(b.dataset.aba) });
+  $$('[data-ir]', side).forEach(b => b.onclick = () => mostrar(b.dataset.ir));
+  mostrar(ABA_OBRA);
+}
+
 function regHtml(o, r) {
   const key = r.tipo === 'novo' ? 'N:' + r.id : r.poste;
   const gm = r.gps && r.gps.lat != null ? `<a href="https://www.google.com/maps?q=${r.gps.lat},${r.gps.lon}" target="_blank" rel="noopener">GPS${r.gps.origem === 'foto' ? ' (foto)' : ''}</a>` : '<span title="Sem localização">sem GPS</span>';
