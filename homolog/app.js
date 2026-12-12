@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.25.0';
+const VERSAO_APP = '1.41.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -43,9 +43,10 @@ const dtBR = iso => { if (!iso) return ''; const d = new Date(iso); if (isNaN(d)
 const diasAte = s => { if (!s) return null; const a = new Date(s + 'T12:00:00'), b = new Date(hoje() + 'T12:00:00'); return Math.round((a - b) / 864e5) };
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : (Date.now().toString(36) + Math.random().toString(36).slice(2, 10)));
 function toast(msg, err) { const t = document.createElement('div'); t.className = 'toast' + (err ? ' err' : ''); t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), err ? 5200 : 2600) }
-const driveImg = (id, w) => `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${w || 1600}`;
-const driveImg2 = (id, w) => `https://lh3.googleusercontent.com/d/${encodeURIComponent(id)}=w${w || 1600}`;
-const driveVer = id => `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`;
+// no ambiente de desenvolvimento (artefato) os arquivos ficam no navegador: o DEV devolve um endereço blob:
+const driveImg = (id, w) => CFG.dev && window.DEV ? DEV.imgUrl(id) : `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${w || 1600}`;
+const driveImg2 = (id, w) => CFG.dev && window.DEV ? DEV.imgUrl(id) : `https://lh3.googleusercontent.com/d/${encodeURIComponent(id)}=w${w || 1600}`;
+const driveVer = id => CFG.dev && window.DEV ? DEV.imgUrl(id) : `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`;
 function fotoSrc(f, w) { if (!f) return ''; if (f.local) return f.local; return driveImg(f.id, w) }
 function imgFallback(el) { el.onerror = () => { if (el.dataset.fb || !el.dataset.id) return; el.dataset.fb = 1; el.src = driveImg2(el.dataset.id, el.dataset.w) } }
 
@@ -100,7 +101,7 @@ function blobB64(b) { return new Promise((ok, ko) => { const fr = new FileReader
 
 function normalizar(pref, d) {
   const obras = (d.obras || []).map(o => Object.assign({}, o, {
-    pref, postes: Array.isArray(o.postes) ? o.postes : [], us: Number(o.us) || 0,
+    pref, postes: Array.isArray(o.postes) ? o.postes : [], suprimidos: Array.isArray(o.suprimidos) ? o.suprimidos : [], us: Number(o.us) || 0,
     lat: o.lat === '' || o.lat == null ? null : Number(o.lat), lon: o.lon === '' || o.lon == null ? null : Number(o.lon),
     planta: { id: o.plantaId, w: Number(o.plantaW) || 2000, h: Number(o.plantaH) || 1400 }, pdf: o.pdfId ? { id: o.pdfId, nome: o.pdfNome } : null
   }));
@@ -158,14 +159,21 @@ async function sincronizar(op) {
   S.carregando = true; setSt('sincronizando…');
   let falhou = 0, mudou = !S.carregado;
   for (const s of [...S.sess]) {
-    const raw = await carregarRaw(s.pref);
+    let raw = await carregarRaw(s.pref);
+    // outra pessoa entrou neste aparelho (código diferente): o que ela vê pode ser outro recorte; começa do zero
+    if (raw.dono && raw.dono !== s.chave) { raw = S.raw[s.pref] = cacheVazio() }
+    raw.dono = s.chave;
     try {
       const d = await api(s, 'dados', raw.desde && !completo ? { desde: raw.desde } : {});
       if (d.docs && JSON.stringify(d.docs) !== JSON.stringify(raw.docs)) { raw.docs = d.docs; mudou = true; docsMudaram() }
       if (d.pde && JSON.stringify(d.pde) !== JSON.stringify(raw.pde)) { raw.pde = d.pde; mudou = true }
       if (d.sim && JSON.stringify(d.sim) !== JSON.stringify(raw.sim)) { raw.sim = d.sim; mudou = true }
       if (Array.isArray(d.pdes) && JSON.stringify(d.pdes) !== JSON.stringify(raw.pdes)) { raw.pdes = d.pdes; mudou = true }
+      if (Array.isArray(d.mods) && JSON.stringify(d.mods) !== JSON.stringify(raw.mods)) { raw.mods = d.mods; mudou = true }
+      if (Array.isArray(d.anexos) && JSON.stringify(d.anexos) !== JSON.stringify(raw.anexos)) { raw.anexos = d.anexos; mudou = true }
+      if (Array.isArray(d.bdo) && JSON.stringify(d.bdo) !== JSON.stringify(raw.bdo)) { raw.bdo = d.bdo; mudou = true }
       if (Array.isArray(d.encarregados)) raw.encarregados = d.encarregados;
+      if (Array.isArray(d.equipe) && JSON.stringify(d.equipe) !== JSON.stringify(raw.equipe)) { raw.equipe = d.equipe; mudou = true }
       if (d.perfil && (d.perfil.funcao !== s.funcao || d.perfil.papel !== s.papel || d.perfil.responsavel !== s.responsavel)) { s.funcao = d.perfil.funcao; s.papel = d.perfil.papel; s.responsavel = d.perfil.responsavel; salvarSess(); garantirNome(); mudou = true }
       if (Array.isArray(d.fiscais)) raw.fiscais = d.fiscais;
       if (aplicar(raw, d)) mudou = true;
@@ -184,6 +192,7 @@ async function sincronizar(op) {
   setSt(falhou ? 'sem conexão · dados salvos no aparelho' : '', !!falhou);
   if (!S.sess.length) { route(); return }
   if (mudou) render(true);
+  contadoresMenu();
   if (S.denovo) { S.denovo = false; setTimeout(() => sincronizar(), 300) }
 }
 
@@ -235,7 +244,7 @@ function todosRegs() {
   const ids = new Set(S.regs.map(r => r.id));
   return S.regs.concat(pend.filter(p => !ids.has(p.id)));
 }
-function novoIdx() { return { postes: new Map(), novos: [], regs: [], ultimo: null, porDia: {} } }
+function novoIdx() { return { postes: new Map(), novos: [], regs: [], ultimo: null, porDia: {}, vaos: {} } }
 function acumular(I, r) {
   I.regs.push(r);
   if (r.invalido) return;
@@ -243,6 +252,8 @@ function acumular(I, r) {
   const key = r.tipo === 'novo' ? 'N:' + r.id : r.poste;
   const st = I.postes.get(key) || { hist: [], first: null };
   st.hist.push(r);
+  if (r.tipo === 'foto') { I.postes.set(key, st); return }   // só foto: entra no histórico, não muda o status
+  if (r.tipo === 'cabo' || r.tipo === 'cabonao') { I.postes.delete(key); I.vaos = I.vaos || {}; I.vaos[r.poste] = r; return }   // vão: cabo lançado (ou desfeito)
   if (FISC.has(r.tipo)) st.fisc = r;
   else { st.last = r; if (EXEC.has(r.tipo) && !st.first) st.first = r.dataExec || (r.em || '').slice(0, 10) }
   I.postes.set(key, st);
@@ -281,6 +292,7 @@ function fechar(o, I) {
   }
   I.etapa = I.exec === 0 ? 'empenhada' : I.exec < tot ? 'execucao' : (tot && fis >= tot ? 'medida' : 'executada');
   I.pend = I.regs.filter(r => r.pendente).length;
+  { const V = vaosObra(o); I.vaosTot = V.length; I.vaosOk = V.filter(v => I.vaos[v.key] && I.vaos[v.key].tipo === 'cabo').length }
   const gps = I.regs.filter(r => r.gps && !r.invalido && r.gps.lat != null);
   I.gps = gps.length ? { lat: gps.reduce((s, r) => s + Number(r.gps.lat), 0) / gps.length, lon: gps.reduce((s, r) => s + Number(r.gps.lon), 0) / gps.length } : null;
 }
@@ -310,7 +322,7 @@ function statusPoste(o, key) {
   const f = fiscPoste(S.idx[o.id], key);
   return c + (f === 'aprovado' ? ' fis' : f === 'reprovado' ? ' rep' : '') + (st.last.pendente || (st.fisc && st.fisc.pendente) ? ' pend' : '');
 }
-const TIPO_TX = { conforme: 'Executado conforme projeto', alterado: 'Executado com alteração', nao: 'Não executado', novo: 'Poste não previsto', aprovado: 'Aprovado pelo fiscal (medido)', reprovado: 'Reprovado pelo fiscal' };
+const TIPO_TX = { cabo: 'Cabo lançado no vão', cabonao: 'Vão desmarcado (cabo não lançado)', foto: 'Foto do poste', conforme: 'Executado conforme projeto', alterado: 'Executado com alteração', nao: 'Não executado', novo: 'Poste não previsto', aprovado: 'Aprovado pelo fiscal (medido)', reprovado: 'Reprovado pelo fiscal' };
 const TIPO_CH = { conforme: 'ok', alterado: 'alt', nao: 'bad', novo: 'novo', aprovado: 'ok', reprovado: 'bad' };
 const TIPO_RET = { conforme: 'Retirado conforme projeto', alterado: 'Retirado com alteração', nao: 'Não retirado' };
 function tipoTx(o, r) {
@@ -392,13 +404,14 @@ function route() {
   else if (h === 'assinatura') { S.mode = 'campo'; S.view = 'assinatura' }
   else if (h === 'pdes') { S.mode = soCampo ? 'campo' : (S.mode || 'gestao'); S.view = 'pdes' }
   else if (h === 'fluxo') { S.mode = soCampo ? 'campo' : (S.mode || 'gestao'); S.view = 'fluxo' }
+  else if (h === 'equipe') { S.mode = soCampo ? 'campo' : (S.mode || 'gestao'); S.view = 'equipe' }
   else if (h === 'inicio' || h === '') { S.mode = soCampo ? 'campo' : lsGet('fisc.modo', innerWidth < 760 ? 'campo' : 'gestao'); S.view = 'inicio' }
   else if (m || soCampo) { S.mode = 'campo'; S.view = m && m[2] ? 'fobra' : 'flist'; S.obraId = m && m[2] ? m[2] : null }
   else {
     m = h.match(/^obra-(.+)$/); const mh = h.match(/^hist-(.+)$/);
     if (m) { S.mode = 'gestao'; S.view = 'obra'; S.obraId = m[1] }
     else if (mh) { S.mode = 'gestao'; S.view = 'hobra'; S.obraId = mh[1] }
-    else if (['painel', 'obras', 'nova', 'historico'].includes(h)) { S.mode = 'gestao'; S.view = h }
+    else if (['painel', 'mapa', 'obras', 'nova', 'historico'].includes(h)) { S.mode = 'gestao'; S.view = h }
     else { S.mode = soCampo ? 'campo' : lsGet('fisc.modo', innerWidth < 760 ? 'campo' : 'gestao'); S.view = 'inicio' }
   }
   if (S.view !== 'hobra' && S.hist) { S.hist = null; reindex() }
@@ -408,7 +421,10 @@ function route() {
   $('.modesw').classList.toggle('hidden', !!soCampo);
   $$('.modesw button').forEach(b => b.classList.toggle('on', b.dataset.m === S.mode));
   $('#nav').classList.toggle('hidden', S.mode === 'campo' || S.view === 'conta');
+  document.body.classList.toggle('comnav', !$('#nav').classList.contains('hidden'));   // menu principal na barra lateral
+  document.documentElement.style.setProperty('--toph', $('#topo').offsetHeight + 'px');
   $('#navnova').classList.toggle('hidden', !souGestor());
+  contadoresMenu();
   atualizarAbas();
   $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === S.view || (S.view === 'obra' && a.dataset.v === 'obras') || (S.view === 'hobra' && a.dataset.v === 'historico') || (S.view === 'doc' && a.dataset.v === 'docs')));
   closeLayer(); render();
@@ -428,7 +444,7 @@ function render(fromData) {
   if (S.view === 'conta') { VIEWER = null; vConta(app); return }
   if (!S.carregado) { app.innerHTML = `<div class="empty">Carregando…</div>`; return }
   VIEWER = null;
-  ({ painel: vPainel, obras: vObras, nova: vNova, obra: vObra, flist: vFlist, fobra: vFobra, historico: vHistorico, hobra: vHObra, docs: vDocs, doc: vDoc, assinar: vAssinar, assinatura: vAssinatura, fluxo: vFluxo, pdes: vPdes, inicio: vInicio }[S.view] || vInicio)(app);
+  ({ painel: vPainel, mapa: vMapa, obras: vObras, nova: vNova, obra: vObra, flist: vFlist, fobra: vFobra, historico: vHistorico, hobra: vHObra, docs: vDocs, doc: vDoc, assinar: vAssinar, assinatura: vAssinatura, fluxo: vFluxo, pdes: vPdes, equipe: vEquipe, inicio: vInicio }[S.view] || vInicio)(app);
 }
 function filtroDivHtml() {
   if (S.sess.length < 2) return '';
@@ -437,70 +453,91 @@ function filtroDivHtml() {
 function ligarFiltroDiv() { $('#fdiv') && ($('#fdiv').onchange = e => { S.divFiltro = e.target.value; render() }) }
 
 /* ---------- painel ---------- */
+/* ===== Painel: uma tela só, sem rolar nem filtrar — abre e lê ===== */
 function vPainel(app) {
   const base = obrasVisiveis();
   const ativas = base.filter(o => o.status !== 'concluida' && o.status !== 'cancelada');
-  let us = 0, usP = 0, usE = 0, usM = 0, usMob = 0, pt = 0, pe = 0, pf = 0, hojeN = 0, alt = 0, bad = 0, rep = 0; const h = hoje(); const et = { empenhada: 0, execucao: 0, executada: 0, medida: 0 }; const usEt = { empenhada: 0, execucao: 0, executada: 0, medida: 0 };
-  for (const o of ativas) { const I = S.idx[o.id]; us += o.us || 0; usP += I.usPrev; usE += I.usExec; usM += I.usMed; usMob += I.usMob; pt += I.tot; pe += I.exec; pf += I.fis; alt += I.alt; bad += I.bad; rep += I.rep; et[I.etapa]++; usEt[I.etapa] += I.usPrev }
+  let usP = 0, usE = 0, usM = 0, usMob = 0, pt = 0, pe = 0, pf = 0, hojeN = 0, alt = 0, bad = 0, rep = 0; const h = hoje(); const et = { empenhada: 0, execucao: 0, executada: 0, medida: 0 }; const usEt = { empenhada: 0, execucao: 0, executada: 0, medida: 0 };
+  for (const o of ativas) { const I = S.idx[o.id]; usP += I.usPrev; usE += I.usExec; usM += I.usMed; usMob += I.usMob; pt += I.tot; pe += I.exec; pf += I.fis; alt += I.alt; bad += I.bad; rep += I.rep; et[I.etapa]++; usEt[I.etapa] += I.usPrev }
   const ids = new Set(base.map(o => o.id));
   for (const r of todosRegs()) if (!r.invalido && r.dataExec === h && ids.has(r.obra)) hojeN++;
+  const pde = pdeResumo(), venc = ativas.filter(o => { const d = diasAte(o.prazo); return d != null && d < 0 && S.idx[o.id].pct < 1 }).length;
+  const pc = (a, b) => b ? fmt1(a / b * 100) + '%' : '—';
+  const hist = qtdHistorico(), totEt = ativas.length + hist || 1;
   app.innerHTML = `
   ${S.sess.length > 1 ? `<div class="toolbar">${filtroDivHtml()}</div>` : ''}
-  <div class="grid k4">
-    <div class="kpi"><b>${ativas.length}</b><span>obras em andamento</span><small><a href="#historico" style="color:#8b97aa">${qtdHistorico()} encerradas no histórico</a></small></div>
-    <div class="kpi"><b>${fmt(usP)}</b><span>US previstas</span><small>obras em andamento${usMob ? ` · ${fmt(usMob)} de mobilização` : ''}</small></div>
-    <div class="kpi"><b>${fmt(usE)}</b><span>US executadas</span><small>${usP ? fmt1(usE / usP * 100) + '%' : '—'} · ${fmt(pe)} de ${fmt(pt)} postes · ${alt} com alteração</small></div>
-    <div class="kpi"><b>${fmt(usM)}</b><span>US medidas (fiscalizadas)</span><small>${usP ? fmt1(usM / usP * 100) + '%' : '—'} · ${fmt(pf)} postes aprovados${rep ? ` · ${rep} reprovados` : ''}</small></div>
-    <div class="kpi"><b>${hojeN}</b><span>registros hoje</span><small>${dBR(h)}</small></div>
-  </div>
-  <div class="card etapas" style="margin-top:14px">${[['empenhada', 'Empenhadas', 'sem registro em campo'], ['execucao', 'Em execução', 'empreiteira registrando'], ['executada', 'Executadas em campo', 'aguardando fiscalização'], ['medida', 'Medidas', 'todos os postes aprovados · aguardando FF']].map(([k, t, sub]) => `<div><b>${et[k]}</b><span>${t}</span><small>${fmt(usEt[k])} US · ${sub}</small></div>`).join('<i>›</i>')}<i>›</i><a href="#historico"><b>${qtdHistorico()}</b><span>Encerradas</span><small>FF emitida · no histórico</small></a></div>
-  <div class="grid two" style="margin-top:14px">
-    <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">Obras e rede</h2><span class="small muted" id="mapinfo"></span></div>
-      <div id="mapa" class="lmap" style="margin-top:8px"></div><div id="mapleg" class="small" style="margin-top:6px"></div></div>
-    <div class="grid" style="align-content:start">
-      <div class="card chart"><h2>Avanço diário · postes executados</h2><div id="graf"></div></div>
-      <div class="card"><h2>Pontos de atenção</h2><div id="aten"></div></div>
+  <div class="pnl">
+    <div class="pk">
+      <div class="kpi"><b>${ativas.length}</b><span>obras em andamento</span><small>${hist} encerradas no histórico</small></div>
+      <div class="kpi"><b>${fmt(usP)}</b><span>US previstas</span><small>${usMob ? `${fmt(usMob)} de mobilização` : 'obras em andamento'}</small></div>
+      <div class="kpi"><b>${fmt(usE)}</b><span>US executadas</span><small>${pc(usE, usP)} · ${fmt(pe)} de ${fmt(pt)} postes</small></div>
+      <div class="kpi"><b>${fmt(usM)}</b><span>US medidas</span><small>${pc(usM, usP)} · ${fmt(pf)} postes aprovados</small></div>
+      <div class="kpi ${venc ? 'alerta' : ''}"><b>${venc}</b><span>com prazo vencido</span><small>${bad + rep ? `${bad} não exec. · ${rep} reprovados` : 'sem pendência de execução'}</small></div>
+      <div class="kpi ${pde.sol ? 'alerta' : ''}"><b>${pde.sol || 0}</b><span>PDE/PLV aguardando</span><small>${hojeN} registro(s) hoje · ${dBR(h)}</small></div>
     </div>
-  </div>
-  ${S.sess.length > 1 && !S.divFiltro ? '<div class="card" style="margin-top:14px"><h2>Por divisão</h2><div id="pdiv"></div></div>' : ''}
-  <div class="card" style="margin-top:14px"><h2>Por empreiteira</h2><div id="emp"></div></div>`;
+    <div class="card pmap"><div class="ph"><h2>Obras e rede</h2><a class="small" href="#mapa">abrir o mapa completo →</a></div><div id="mapa" class="lmap"></div><div id="mapleg" class="mleg"></div></div>
+    <div class="pside">
+      <div class="card"><h2>Etapas</h2><div class="pfun">${[['empenhada', 'Empenhadas', '#94a3b8'], ['execucao', 'Em execução', '#f97316'], ['executada', 'Executadas', '#eab308'], ['medida', 'Medidas', '#2563eb']].map(([k, t, c]) => `<div style="--c:${c}"><b>${et[k]}</b><span>${t}</span><small>${fmt(usEt[k])} US</small></div>`).join('')}<div style="--c:#16a34a"><b>${hist}</b><span>Encerradas</span><small>FF emitida</small></div></div></div>
+      <div class="card chart"><h2>Postes executados · 21 dias</h2><div id="graf"></div></div>
+      <div class="card"><h2>Empreiteiras</h2><div id="emp"></div></div>
+      <div class="card patn"><h2>Pontos de atenção</h2><div id="aten"></div></div>
+    </div>
+  </div>`;
   ligarFiltroDiv();
   alertaArmazenamento(app);
-  { const r = pdeResumo(); if (r.sol) { const d = document.createElement('a'); d.href = '#pdes'; d.className = 'note'; d.style.cssText = 'display:block;margin-bottom:12px;background:#fff7ed;border-color:#fed7aa;color:#9a3412;text-decoration:none'; d.innerHTML = `📋 <b>${r.sol}</b> pedido(s) de PDE/PLV aguardando análise do fiscal. Toque para ver.`; app.prepend(d) } }
-  mapaPainel($('#mapa'), ativas.length ? ativas : base).catch(e => { console.warn('mapa', e); desenharMapa($('#mapa'), ativas.length ? ativas : base) });
+  mapaPainel($('#mapa'), ativas.length ? ativas : base, { resumo: true }).catch(e => { console.warn('mapa', e); desenharMapa($('#mapa'), ativas.length ? ativas : base) });
   desenharGrafico($('#graf'), ativas);
+  // empreiteiras: avanço em US (executado e medido), as que têm mais US primeiro
+  const E = {};
+  for (const o of ativas) { const I = S.idx[o.id], k = o.empreiteira || '(sem empreiteira)'; const e = E[k] || (E[k] = { n: 0, us: 0, usE: 0, usM: 0, venc: 0 }); e.n++; e.us += I.usPrev; e.usE += I.usExec; e.usM += I.usMed; const d = diasAte(o.prazo); if (d != null && d < 0 && I.pct < 1) e.venc++ }
+  const ks = Object.keys(E).sort((a, b) => E[b].us - E[a].us);
+  $('#emp').innerHTML = ks.length ? ks.slice(0, 4).map(k => { const e = E[k]; return `<div class="pemp"><div><b>${esc(k)}</b> <span class="small muted">${e.n} obra(s) · ${fmt(e.us)} US${e.venc ? ` · <span style="color:var(--bad)">${e.venc} vencida(s)</span>` : ''}</span></div><div class="pbar"><i style="width:${e.us ? e.usE / e.us * 100 : 0}%"></i><u style="width:${e.us ? e.usM / e.us * 100 : 0}%"></u></div><span class="pct">${pc(e.usE, e.us)}</span></div>` }).join('') + (ks.length > 4 ? `<div class="small muted">+ ${ks.length - 4} empreiteira(s)</div>` : '') + '<div class="small muted pleg"><i></i> executado <u></u> medido</div>' : '<div class="small muted">Nenhuma obra em andamento.</div>';
+  // pontos de atenção: os mais graves primeiro, o que couber na tela
   const at = [];
   for (const o of ativas) {
     const I = S.idx[o.id]; const d = diasAte(o.prazo);
     if (d != null && d < 0 && I.pct < 1) at.push([0, o, `<span class="chip bad">prazo vencido há ${-d} d</span>`]);
     else if (d != null && d <= 10 && I.pct < 1) at.push([1, o, `<span class="chip alt">prazo em ${d} d · ${fmt1(I.pct * 100)}%</span>`]);
-    if (I.bad) at.push([2, o, `<span class="chip bad">${I.bad} poste(s) não executado(s)</span>`]);
+    if (I.bad) at.push([2, o, `<span class="chip bad">${I.bad} não executado(s)</span>`]);
+    if (I.rep) at.push([2, o, `<span class="chip bad">${I.rep} reprovado(s)</span>`]);
+    if (I.etapa === 'executada') at.push([1, o, `<span class="chip alt">falta fiscalizar ${I.tot - I.fis}</span>`]);
+    if (I.etapa === 'medida') at.push([1, o, `<span class="chip ok">emitir a FF</span>`]);
     const sem = I.ultimo ? Math.floor((Date.now() - new Date(I.ultimo)) / 864e5) : null;
-    if (sem != null && sem >= 3 && I.pct < 1) at.push([3, o, `<span class="chip">sem registro há ${sem} d</span>`]);
-    if (!I.ultimo) at.push([4, o, `<span class="chip">ainda sem registro em campo</span>`]);
-    if (I.rep) at.push([2, o, `<span class="chip bad">${I.rep} poste(s) reprovado(s) pelo fiscal</span>`]);
-    if (I.etapa === 'executada') at.push([1, o, `<span class="chip alt">executada · falta fiscalizar ${I.tot - I.fis} poste(s)</span>`]);
-    if (I.etapa === 'medida') at.push([1, o, `<span class="chip ok">todos os postes aprovados · emitir a FF</span>`]);
+    if (sem != null && sem >= 3 && I.pct < 1) at.push([3, o, `<span class="chip">parada há ${sem} d</span>`]);
   }
   at.sort((a, b) => a[0] - b[0]);
-  $('#aten').innerHTML = at.length ? `<table>${at.slice(0, 8).map(([, o, c]) => `<tr class="cl" data-o="${esc(o.id)}"><td><b>${esc(o.projeto)}</b><div class="small muted">${esc(o.empreiteira || '—')}${S.sess.length > 1 ? ' · ' + esc((sessObra(o) || {}).div || '') : ''}</div></td><td class="n">${c}</td></tr>`).join('')}</table>` : `<div class="muted small">Nada pendente.</div>`;
-  const agrupar = (fk) => {
-    const E = {};
-    for (const o of ativas) {
-      const I = S.idx[o.id]; const k = fk(o); const e = E[k] || (E[k] = { n: 0, us: 0, usE: 0, tot: 0, exec: 0, alt: 0, bad: 0, ult: null });
-      e.n++; e.us += o.us || 0; e.usE += I.usExec; e.usM = (e.usM || 0) + I.usMed; e.tot += I.tot; e.exec += I.exec; e.alt += I.alt; e.bad += I.bad; if (I.ultimo && (!e.ult || I.ultimo > e.ult)) e.ult = I.ultimo
-    }
-    const ks = Object.keys(E).sort((a, b) => E[b].us - E[a].us);
-    return ks.length ? `<table><thead><tr><th></th><th class="n">Obras</th><th class="n">US</th><th class="n">US exec.</th><th class="n">US medidas</th><th class="n">Postes</th><th>Avanço</th><th class="n">Alter.</th><th class="n">Não exec.</th><th>Último registro</th></tr></thead><tbody>${ks.map(k => { const e = E[k]; const p = e.tot ? e.exec / e.tot : 0; return `<tr><td><b>${esc(k)}</b></td><td class="n">${e.n}</td><td class="n">${fmt(e.us)}</td><td class="n">${fmt(e.usE)}</td><td class="n">${fmt(e.usM)}</td><td class="n">${e.exec}/${e.tot}</td><td><div style="display:flex;gap:8px;align-items:center"><div class="bar" style="flex:1"><i class="b-ok" style="width:${p * 100}%"></i></div><span class="pct">${fmt1(p * 100)}%</span></div></td><td class="n">${e.alt}</td><td class="n">${e.bad}</td><td>${e.ult ? dtBR(e.ult) : '—'}</td></tr>` }).join('')}</tbody></table>` : `<div class="empty">Nenhuma obra em andamento.${souGestor() ? ' <a href="#nova">Empenhar a primeira obra</a>.' : ''}</div>`;
-  };
-  $('#emp').innerHTML = agrupar(o => o.empreiteira || '(sem empreiteira)');
-  $('#pdiv') && ($('#pdiv').innerHTML = agrupar(o => (sessObra(o) || {}).div || o.pref));
-  $$('[data-o]', app).forEach(el => el.onclick = () => go('obra-' + el.dataset.o));
+  const el = $('#aten');
+  el.innerHTML = at.length ? at.map(([, o, c]) => `<div class="patr cl" data-o="${esc(o.id)}"><span><b>${esc(o.projeto)}</b> <span class="small muted">${esc(o.empreiteira || '—')}</span></span>${c}</div>`).join('') : '<div class="small muted">Nada pendente.</div>';
+  // corta o que não cabe e diz quantos ficaram de fora (o painel não rola)
+  requestAnimationFrame(() => { const R = [...el.querySelectorAll('.patr')]; const lim = el.getBoundingClientRect().bottom; let fora = 0; R.forEach(r => { if (r.getBoundingClientRect().bottom > lim - 22) { r.remove(); fora++ } }); if (fora) el.insertAdjacentHTML('beforeend', `<a class="small" href="#inicio" style="display:block;margin-top:4px">+ ${fora} outro(s) ponto(s)</a>`) });
+  $$('[data-o]', app).forEach(x => x.onclick = () => go('obra-' + x.dataset.o));
+}
+/* ===== Mapa completo: lista das obras, camadas, rede e área desligada ===== */
+function vMapa(app) {
+  const base = obrasVisiveis(), ativas = base.filter(o => o.status !== 'concluida' && o.status !== 'cancelada');
+  app.innerHTML = `${S.sess.length > 1 ? `<div class="toolbar">${filtroDivHtml()}</div>` : ''}<div class="card mapcard"><div class="mhead"><h2 style="margin:0">Mapa das obras</h2><span class="small muted" id="mapinfo"></span></div>
+    <div class="mwrap"><aside class="mside"><div class="mbox"><div class="mtit">Camadas</div><div id="mchips" class="mchips lat"></div><div class="mtit">Fundo</div><div id="mfundo" class="seg"></div></div><div class="mlist" id="mlist"></div></aside><div id="mapa" class="lmap"></div></div><div id="mapleg" class="mleg"></div></div>`;
+  ligarFiltroDiv();
+  mapaPainel($('#mapa'), ativas.length ? ativas : base).catch(e => { console.warn('mapa', e); desenharMapa($('#mapa'), ativas.length ? ativas : base) });
 }
 /* ===== mapa do Painel: obras (postes executados) + rede Copel até 1 km de cada obra ===== */
 function loadCss(href) { if ([...document.styleSheets].some(x => x.href && x.href.includes(href.replace('./', '')))) return; const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; document.head.appendChild(l) }
-async function leaflet() { if (window.L && window.L.map) return window.L; loadCss(LIB.leafletCss); await loadScript(LIB.leaflet); return window.L }
+async function carregarLeaflet() {   // (não chamar de "leaflet": a biblioteca cria window.leaflet e apagaria a função)
+ if (window.L && window.L.map) return window.L; loadCss(LIB.leafletCss); await loadScript(LIB.leaflet); return window.L }
 const REDE_CACHE = {};
+/** Vãos do projeto: árvore mínima entre os postes (projeto de rede é radial), preferindo ligar números seguidos.
+ *  Evita o zigue-zague de ligar só pela numeração (o projetista nem sempre numera na ordem do traçado). */
+function vaosProjeto(P) {
+  const n = P.length; if (n < 2) return [];
+  const d = (i, j) => { const a = P[i], b = P[j]; const w = Math.hypot((a[1] - b[1]) * 111320, (a[2] - b[2]) * 101000); return Math.abs(+a[0] - +b[0]) === 1 ? w * .8 : w };
+  const dentro = new Set([0]), E = [];
+  while (dentro.size < n) {
+    let m = null;
+    for (const i of dentro) for (let j = 0; j < n; j++) if (!dentro.has(j)) { const w = d(i, j); if (!m || w < m[2]) m = [i, j, w] }
+    dentro.add(m[1]); if (m[2] < 150) E.push([P[m[0]][0], P[m[1]][0]]);
+  }
+  return E;
+}
 async function redeDaObra(o) {
   if (REDE_CACHE[o.id]) return REDE_CACHE[o.id];
   const j = await api(sessObra(o), 'redeObra', { id: o.id });
@@ -509,6 +546,7 @@ async function redeDaObra(o) {
 const COR_ALIM = ['#d97706', '#2563eb', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#b45309', '#4f46e5'];
 const corAlim = a => COR_ALIM[[...String(a)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % COR_ALIM.length];
 const COR_POSTE = { ok: '#16a34a', alt: '#ea580c', bad: '#dc2626', novo: '#9333ea', fis: '#2563eb', rep: '#dc2626' };
+addEventListener('resize', () => { const t = document.getElementById('topo'); if (t) document.documentElement.style.setProperty('--toph', t.offsetHeight + 'px') });
 let MAPA = null;
 // símbolos no padrão de diagrama unifilar: chave = círculo com a lâmina (NF fechada / NA aberta), trafo = dois círculos
 const SIMB = {
@@ -516,86 +554,152 @@ const SIMB = {
   chNA: (z = 16) => `<svg width="${z}" height="${z}" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#fff" stroke="#dc2626" stroke-width="1.6"/><line x1="3.5" y1="10.5" x2="11.5" y2="4.5" stroke="#dc2626" stroke-width="2" stroke-linecap="round"/></svg>`,
   trafo: (z = 18) => `<svg width="${z}" height="${z}" viewBox="0 0 18 18"><circle cx="6.5" cy="9" r="5" fill="#fff" stroke="#7c3aed" stroke-width="1.6"/><circle cx="11.5" cy="9" r="5" fill="none" stroke="#7c3aed" stroke-width="1.6"/></svg>`
 };
-async function mapaPainel(el, obras) {
-  const Lf = await leaflet();
-  if (MAPA) { try { MAPA.remove() } catch (e) { } MAPA = null }
-  el.style.height = Math.max(420, Math.min(640, innerHeight - 260)) + 'px';
-  const m = MAPA = Lf.map(el, { preferCanvas: true, zoomControl: true, attributionControl: true });
+const CAMADAS = [['proj', 'Projeto'], ['desl', 'Área desligada'], ['mt', 'Rede MT'], ['pst', 'Postes da rede'], ['ch', 'Chaves'], ['tr', 'Trafos'], ['gps', 'GPS de campo']];
+const FUNDOS = [['ruas', 'Mapa'], ['sat', 'Satélite'], ['nada', 'Sem fundo']];
+function prefMapa() { const p = lsGet('fisc.mapa', {}) || {}; return { fundo: p.fundo || (CFG.dev ? 'nada' : 'ruas'), on: Object.assign({ proj: 1, desl: 1, mt: 1, pst: 1, ch: 1, tr: 1, gps: 0 }, p.on || {}) } }
+/* situação de cada poste do projeto (cor no mapa) */
+function sitPosteMapa(o, n) {
+  const sp = statusPoste(o, 'P' + n), meta = (o.postes || []).find(p => String(p.n) === String(n)) || {};
+  const impl = /\b(ok|alt|novo)\b/.test(sp) && !sp.includes('rep'), fis = sp.includes('fis'), nao = sp.startsWith('bad') || sp.includes('rep'), ret = meta.acao === 'retirar';
+  const cor = ret ? '#64748b' : nao ? '#dc2626' : fis ? '#2563eb' : impl ? '#16a34a' : '#f97316';
+  const tx = ret ? 'retirar' : fis ? 'implantado e aprovado pelo fiscal' : impl ? 'implantado' : nao ? 'não executado / reprovado' : 'a implantar';
+  return { impl: impl || fis, nao, ret, cor, tx, meta };
+}
+async function mapaPainel(el, obras, op = {}) {
+  const resumo = !!op.resumo;
+  const Lf = await carregarLeaflet();
+  if (MAPA) { try { MAPA.stop(); MAPA.off(); MAPA.remove() } catch (e) { } MAPA = null }
+  const P = prefMapa(); if (resumo) P.on = { proj: 1, desl: 1, mt: 1, pst: 1, ch: 1, tr: 1, gps: 0 };   // o Painel mostra sempre tudo (as camadas desligadas na página Mapa valem só lá)
+  const salvar = () => { if (!resumo) lsSet('fisc.mapa', P) }; const copel = souCopel();
+  if (!resumo) el.style.height = Math.max(460, innerHeight - 190) + 'px';
+  const m = MAPA = Lf.map(el, { preferCanvas: true, zoomControl: false, attributionControl: true, zoomSnap: .5, minZoom: 6, maxZoom: 19 });   // sem limite o zoom ia a 30 e a rede sumia
+  Lf.control.zoom({ position: 'bottomright' }).addTo(m);
+  Lf.control.scale({ imperial: false, position: 'bottomleft' }).addTo(m);
   const cv = Lf.canvas({ padding: .5 });
-  const ruas = Lf.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' });
-  const sat = Lf.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Esri World Imagery' });
-  let falhas = 0; const aviso = () => { if (++falhas === 6) $('#mapinfo') && ($('#mapinfo').textContent = 'Fundo do mapa bloqueado nesta rede: obras e rede elétrica continuam aparecendo.') };
-  ruas.on('tileerror', aviso); sat.on('tileerror', aviso); ruas.addTo(m);
-  const gObras = Lf.layerGroup().addTo(m), gExec = Lf.layerGroup().addTo(m), gRede = Lf.layerGroup().addTo(m);
-  const ctlCam = Lf.control.layers({ 'Mapa': ruas, 'Satélite': sat }, { 'Obras': gObras, 'Postes executados (GPS)': gExec, 'Rede Copel (1 km)': gRede }, { collapsed: true }).addTo(m);
-  Lf.control.scale({ imperial: false }).addTo(m);
-  const pts = []; const copel = souCopel();
-  for (const o of obras) {
-    const p = posObra(o); if (!p) continue; const I = S.idx[o.id]; pts.push([p.lat, p.lon]);
-    const cor = I.pct >= 1 ? 'var(--ok)' : I.exec > 0 ? 'var(--or)' : 'var(--pend)';
-    const ic = Lf.divIcon({ className: 'obmk', html: `<i style="background:${cor}"></i><b>${esc(o.projeto)}</b>`, iconSize: null, iconAnchor: [7, 7] });
-    Lf.marker([p.lat, p.lon], { icon: ic, zIndexOffset: 500 }).addTo(gObras).bindPopup(`<b>${esc(o.projeto)}</b> · ${esc(o.empreiteira || '')}<br>${esc(o.descricao || '')}${o.municipio ? ' · ' + esc(o.municipio) : ''}<br>${fmt(I.exec)} de ${fmt(I.tot)} postes · ${fmt1(I.pct * 100)}% · ${fmt(o.us)} US
-      ${o.chave && o.chave.chave ? `<br>Chave que desliga: <b>${esc(o.chave.chave)}</b>` : ''}<br><a href="#obra-${esc(o.id)}">Abrir a obra</a>${copel && o.rede ? ` · <a href="#" data-rede="${esc(o.id)}">Ver a rede (1 km)</a>` : ''}`);
-    // postes executados com GPS: cor pela situação (conforme, alterado, não executado, aprovado/reprovado pelo fiscal)
+  // fundo: ruas (OSM), satélite (Esri) ou nenhum (papel quadriculado). Se a rede bloquear, avisa e segue sem fundo.
+  const tiles = {
+    ruas: Lf.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 19, attribution: '© OpenStreetMap' }),
+    sat: Lf.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Esri World Imagery' })
+  };
+  let falhas = 0; Object.values(tiles).forEach(t => t.on('tileerror', () => { if (++falhas === 6) { $('#mapinfo') && ($('#mapinfo').textContent = 'Fundo do mapa bloqueado nesta rede: usando o papel quadriculado.'); P.fundo = 'nada'; aplicarFundo() } }));
+  const aplicarFundo = () => { Object.entries(tiles).forEach(([k, t]) => k === P.fundo ? t.addTo(m) : m.removeLayer(t)); el.classList.toggle('papel', P.fundo === 'nada'); el.classList.toggle('escuro', P.fundo === 'sat'); $$('#mfundo button').forEach(b => b.classList.toggle('on', b.dataset.f === P.fundo)) };
+  // camadas (uma por tipo; a rede de cada obra entra nelas quando carrega)
+  const G = {}; ['obras', 'proj', 'desl', 'mt', 'pst', 'ch', 'tr', 'gps'].forEach(k => G[k] = Lf.layerGroup());
+  G.obras.addTo(m);
+  const visivel = k => P.on[k] && (k !== 'pst' || m.getZoom() >= 16);
+  const aplicarCamadas = () => { CAMADAS.forEach(([k]) => visivel(k) ? G[k].addTo(m) : m.removeLayer(G[k])); el.classList.toggle('semrot', m.getZoom() < 16); el.classList.toggle('rua', m.getZoom() >= 16); el.classList.toggle('longe', m.getZoom() < 14.5); $$('#mchips button').forEach(b => b.classList.toggle('on', !!P.on[b.dataset.k])) };
+  // controles por cima do mapa
+  const ctl = Lf.control({ position: 'topright' });
+  ctl.onAdd = () => { const d = Lf.DomUtil.create('div', 'mctl'); d.innerHTML = `<div id="mfundo" class="seg">${FUNDOS.map(([k, t]) => `<button type="button" data-f="${k}">${t}</button>`).join('')}</div>`; Lf.DomEvent.disableClickPropagation(d); return d };
+  if (!resumo && !$('#mfundo')) ctl.addTo(m);
+  if ($('#mfundo')) $('#mfundo').innerHTML = FUNDOS.map(([k, t]) => `<button type="button" data-f="${k}">${t}</button>`).join('');
+  if ($('#mchips')) $('#mchips').innerHTML = CAMADAS.filter(([k]) => copel || ['proj', 'gps'].includes(k)).map(([k, t]) => `<button type="button" class="mchip ${k}" data-k="${k}"><i></i>${t}</button>`).join('');
+  $$('#mchips button').forEach(b => b.onclick = () => { P.on[b.dataset.k] = P.on[b.dataset.k] ? 0 : 1; salvar(); aplicarCamadas() });
+  $$('#mfundo button').forEach(b => b.onclick = () => { P.fundo = b.dataset.f; falhas = 0; salvar(); aplicarFundo() });
+  aplicarFundo();
+  // ---------- obras ----------
+  const lista = obras.map(o => ({ o, p: posObra(o), I: S.idx[o.id] })).filter(x => x.p || (x.o.projGeo && x.o.projGeo.postes));
+  const limites = x => { const L = (x.o.projGeo && x.o.projGeo.postes || []).map(p => [p[1], p[2]]); if (x.p) L.push([x.p.lat, x.p.lon]); return L };
+  const marcas = {};
+  for (const x of lista) {
+    const { o, I } = x; const L = limites(x); if (!L.length) continue;
+    // etiqueta da obra ACIMA do projeto (não cobre os postes)
+    const c = L.length > 1 ? [Math.max(...L.map(p => p[0])), L.reduce((a, p) => a + p[1], 0) / L.length] : L[0];
+    const st = I.pct >= 1 ? 'ok' : I.exec > 0 ? 'and' : 'ini';
+    const ic = Lf.divIcon({ className: 'obpill', html: `<span class="pill pin ${st}"><i></i><b>${esc(o.projeto)}</b><em>${fmt1(I.pct * 100)}%</em></span>`, iconSize: null, iconAnchor: [0, 0] });
+    marcas[o.id] = Lf.marker(c, { icon: ic, zIndexOffset: 1000, riseOnHover: true }).addTo(G.obras).on('click', () => resumo ? go('obra-' + o.id) : selecionar(o.id));
+    // projeto encaixado: vãos (casca branca + linha) e postes numerados
+    const PG = o.projGeo;
+    if (PG && PG.postes && PG.postes.length) {
+      const pos = {}; PG.postes.forEach(([n, la, lo]) => pos[n] = [la, lo]);
+      const VP = vaosObra(o).map(v => [v.a, v.b]).filter(([a, b]) => pos[a] && pos[b]), IV = (S.idx[o.id] || {}).vaos || {};
+      (VP.length ? VP : vaosProjeto(PG.postes)).forEach(([a, b]) => {
+        if (!pos[a] || !pos[b]) return; const lv = IV['V:' + a + '-' + b], ok = lv ? lv.tipo === 'cabo' : (sitPosteMapa(o, a).impl && sitPosteMapa(o, b).impl && !Object.keys(IV).length);
+        Lf.polyline([pos[a], pos[b]], { renderer: cv, color: '#fff', weight: 8, opacity: .9, interactive: false }).addTo(G.proj);
+        Lf.polyline([pos[a], pos[b]], { renderer: cv, color: ok ? '#16a34a' : '#f97316', weight: 4, dashArray: ok ? null : '8 7', lineCap: 'round' }).addTo(G.proj)
+          .bindTooltip(`Vão ${a}–${b} · ${ok ? 'cabo lançado' : 'a lançar'}`, { sticky: true });
+      });
+      PG.postes.forEach(([n, la, lo]) => {
+        const s = sitPosteMapa(o, n), cheio = s.impl || s.nao || s.ret;
+        const mk = Lf.circleMarker([la, lo], { renderer: cv, radius: 7.5, color: cheio ? '#fff' : s.cor, weight: 2.6, fillColor: cheio ? s.cor : '#fff', fillOpacity: 1 }).addTo(G.proj);
+        mk.bindTooltip(String(n), { permanent: true, direction: 'right', offset: [8, 0], className: 'ptlbl', opacity: 1 });
+        mk.bindPopup(`<b>Poste ${n}</b> · obra ${esc(o.projeto)}<br>${s.tx}${s.meta.nota ? '<br><span class="muted">' + esc(s.meta.nota) + '</span>' : ''}${s.meta.mod ? '<br><span style="color:#7e22ce">Modificado: ' + esc(s.meta.mod) + '</span>' : ''}`);
+      });
+      (PG.sup || []).forEach(([n, la, lo]) => Lf.circleMarker([la, lo], { renderer: cv, radius: 6, color: '#94a3b8', weight: 2, dashArray: '3 3', fillColor: '#fff', fillOpacity: .6 }).addTo(G.proj)
+        .bindTooltip(`Poste ${esc(n)} suprimido (modificação aprovada)`));
+    }
+    // GPS dos registros de campo
     I.postes.forEach((st, key) => {
       const ex = (st.hist || []).filter(r => EXEC.has(r.tipo) && !r.invalido && r.gps && r.gps.lat != null && r.gps.lat !== '');
       if (!ex.length) return; const g = ex[ex.length - 1].gps; const sp = statusPoste(o, key);
-      const c = sp.includes('rep') ? COR_POSTE.rep : sp.includes('fis') ? COR_POSTE.fis : COR_POSTE[sp.split(' ')[0]] || '#64748b';
-      Lf.circleMarker([+g.lat, +g.lon], { renderer: cv, radius: 6, color: '#fff', weight: 1.5, fillColor: c, fillOpacity: 1 }).addTo(gExec)
-        .bindPopup(`<b>${esc(rotuloPoste(o, key))}</b> · obra ${esc(o.projeto)}<br>${esc(TIPO_TX[st.last.tipo] || st.last.tipo)}${fiscPoste(I, key) ? ' · ' + esc(TIPO_TX[fiscPoste(I, key)]) : ''}<br>${st.last.dataExec ? dBR(st.last.dataExec) + ' · ' : ''}GPS ±${g.precisao || '?'} m`);
+      const c2 = sp.includes('rep') ? COR_POSTE.rep : sp.includes('fis') ? COR_POSTE.fis : COR_POSTE[sp.split(' ')[0]] || '#64748b';
+      Lf.circleMarker([+g.lat, +g.lon], { renderer: cv, radius: 5, color: '#111827', weight: 1, fillColor: c2, fillOpacity: 1 }).addTo(G.gps)
+        .bindPopup(`<b>${esc(rotuloPoste(o, key))}</b> · GPS de campo<br>${esc(TIPO_TX[st.last.tipo] || st.last.tipo)} · ±${g.precisao || '?'} m`);
     });
   }
-  // projeto encaixado no mapa (desenho do PDF): o que falta implantar tracejado em laranja, o implantado em verde
-  const gProj = Lf.layerGroup().addTo(m); let temProj = false;
-  for (const o of obras) {
-    const PG = o.projGeo; if (!PG || !PG.postes || !PG.postes.length) continue; temProj = true;
-    const I = S.idx[o.id]; const pos = {};
-    PG.postes.forEach(([n, la, lo]) => { pos[n] = [la, lo]; pts.push([la, lo]) });
-    const sit = n => { const sp = statusPoste(o, 'P' + n); const meta = (o.postes || []).find(p => p.n === +n) || {};
-      return { sp, impl: /\b(ok|alt|novo)\b/.test(sp) && !sp.includes('rep'), fis: sp.includes('fis'), nao: sp.startsWith('bad') || sp.includes('rep'), ret: meta.acao === 'retirar', meta } };
-    (PG.vaos || []).forEach(([a, b]) => { if (!pos[a] || !pos[b]) return; const A = sit(a), B = sit(b), ok = A.impl && B.impl;
-      Lf.polyline([pos[a], pos[b]], { renderer: cv, color: ok ? '#16a34a' : '#f97316', weight: ok ? 4.5 : 3.5, dashArray: ok ? null : '7 7', lineCap: 'round', opacity: .95 }).addTo(gProj)
-        .bindPopup(`<b>Vão ${a} – ${b}</b> · obra ${esc(o.projeto)}<br>${ok ? 'implantado' : 'a implantar'}<br><span class="muted">traçado pela sequência dos postes do projeto</span>`) });
-    PG.postes.forEach(([n, la, lo]) => {
-      const S2 = sit(n); const cor = S2.ret ? '#64748b' : S2.nao ? '#dc2626' : S2.fis ? '#2563eb' : S2.impl ? '#16a34a' : '#f97316';
-      const mk = Lf.circleMarker([la, lo], { renderer: cv, radius: 7, color: S2.impl || S2.fis || S2.nao ? '#fff' : cor, weight: 2.5, fillColor: S2.impl || S2.fis || S2.nao ? cor : '#fff', fillOpacity: 1 }).addTo(gProj);
-      mk.bindTooltip(String(n), { permanent: true, direction: 'right', offset: [7, 0], className: 'ptlbl', opacity: 1 });
-      mk.bindPopup(`<b>Poste ${n}</b> · obra ${esc(o.projeto)}<br>${S2.ret ? 'retirar' : S2.fis ? 'implantado e aprovado pelo fiscal' : S2.impl ? 'implantado' : S2.nao ? 'não executado / reprovado' : 'a implantar'}${S2.meta.nota ? '<br>' + esc(S2.meta.nota) : ''}<br><span class="muted">posição pelo desenho do projeto (${esc((PG.metodo || []).join(', '))})</span>`);
-    });
-  }
-  if (temProj) { ctlCam.addOverlay(gProj, 'Projeto (desenho do PDF)'); m.removeLayer(gExec); m.on('zoomend', () => { const z = m.getZoom(); el.classList.toggle('semrot', z < 16) }); el.classList.add('semrot') }
-  if (pts.length) m.fitBounds(pts, { padding: [40, 40], maxZoom: 15 }); else m.setView([-24.7, -51.4], 7);
-  // rede: carrega quando a obra está na tela com zoom de rua, ou ao pedir no balão da obra
-  const carregadas = new Set();
+  // ---------- rede de 1 km (carrega por obra: ao selecionar ou ao aproximar) ----------
+  const carregadas = new Set(), info = t => { if ($('#mapinfo')) $('#mapinfo').textContent = t; else if (resumo) { let b = el.querySelector('.minfo'); if (!b) { b = document.createElement('div'); b.className = 'minfo'; el.appendChild(b) } b.textContent = t; b.style.display = t && !/^Carregando/.test(t) ? '' : 'none' } };
   const desenhaRede = async o => {
     if (carregadas.has(o.id) || !copel || !o.rede) return; carregadas.add(o.id);
-    let R; try { R = await redeDaObra(o) } catch (e) { carregadas.delete(o.id); $('#mapinfo') && ($('#mapinfo').textContent = 'Rede da obra ' + o.projeto + ': ' + msgServidor(e)); return }
-    const g = Lf.layerGroup().addTo(gRede);
-    Lf.circle(R.centro, { renderer: cv, radius: R.raio || 1000, color: '#64748b', weight: 1, dashArray: '4 6', fill: false, interactive: false }).addTo(g);
-    (R.t || []).forEach(([alim, tr, bloco, geo]) => Lf.polyline(geo, { renderer: cv, color: corAlim(alim), weight: tr === 'T' ? 3.2 : 2, opacity: .85, lineCap: 'round', lineJoin: 'round', smoothFactor: 1.5 }).addTo(g)
-      .bindPopup(`<b>Trecho MT</b><br>alimentador ${esc(alim)} · ${tr === 'T' ? 'tronco' : 'ramal'}<br>bloco ${esc(bloco)}`));
-    (R.p || []).forEach(([la, lo, cod, tp]) => Lf.circleMarker([la, lo], { renderer: cv, radius: 3, color: '#475569', weight: 1.2, fillColor: '#fff', fillOpacity: 1 }).addTo(g)
-      .bindPopup(`<b>Poste</b> ${esc(cod)}${tp ? '<br>tipo ' + esc(tp) : ''}`));
-    (R.x || []).forEach(([la, lo, num, kva]) => Lf.marker([la, lo], { icon: Lf.divIcon({ className: 'trmk', html: SIMB.trafo(), iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(g)
-      .bindPopup(`<b>Transformador</b> ${esc(num)}${kva ? '<br>' + fmt1(kva) + ' kVA' : ''}`));
-    const alvo = o.chave && o.chave.chave ? norm(o.chave.chave).replace(/\s/g, '') : '';
-    (R.c || []).forEach(([la, lo, nome, pos, end, alim]) => {
-      const dest = alvo && norm(nome).replace(/\s/g, '') === alvo;
-      const sv = pos === 'A' ? SIMB.chNA(dest ? 22 : 16) : SIMB.chNF(dest ? 22 : 16);
-      Lf.marker([la, lo], { zIndexOffset: dest ? 900 : 300, icon: Lf.divIcon({ className: 'chmk' + (dest ? ' alvo' : ''), html: `<span class="sv">${sv}</span>${dest ? `<b>${esc(nome)}</b>` : ''}`, iconSize: null, iconAnchor: dest ? [11, 11] : [8, 8] }) }).addTo(g)
-        .bindPopup(`<b>Chave ${esc(nome)}</b><br>${pos === 'A' ? 'normalmente ABERTA (NA) · ponto de anel' : 'normalmente fechada (NF)'}${end ? '<br>' + esc(end) : ''}${alim ? '<br>alimentador ' + esc(alim) : ''}${dest ? `<br><b>chave que desliga o trecho da obra ${esc(o.projeto)}</b>` : ''}`);
+    let R; try { info('Carregando a rede da obra ' + o.projeto + '…'); R = await redeDaObra(o) } catch (e) { carregadas.delete(o.id); info('Rede da obra ' + o.projeto + ': ' + msgServidor(e)); return }
+    const desl = new Set(o.chave && o.chave.desl || []), alvo = o.chave && o.chave.chave ? norm(o.chave.chave).replace(/\s/g, '') : '';
+    (R.t || []).forEach(([alim, tr, bloco, geo]) => {
+      if (desl.has(bloco)) Lf.polyline(geo, { renderer: cv, color: '#ef4444', weight: 12, opacity: .22, lineCap: 'round', interactive: false }).addTo(G.desl);
+      Lf.polyline(geo, { renderer: cv, color: '#fff', weight: tr === 'T' ? 6 : 4.5, opacity: .85, interactive: false }).addTo(G.mt);
+      Lf.polyline(geo, { renderer: cv, color: desl.has(bloco) ? '#b91c1c' : '#334155', weight: tr === 'T' ? 3.2 : 2, opacity: .95, lineCap: 'round', lineJoin: 'round' }).addTo(G.mt)
+        .bindTooltip(`MT · alimentador ${esc(alim)} · ${tr === 'T' ? 'tronco' : 'ramal'}${desl.has(bloco) ? ' · desliga com a chave da obra' : ''}`, { sticky: true });
     });
-    $('#mapinfo') && ($('#mapinfo').textContent = `Rede carregada: ${carregadas.size} obra(s)`);
+    (R.p || []).forEach(([la, lo, cod, tp]) => Lf.circleMarker([la, lo], { renderer: cv, radius: 2.2, color: '#a8b3c2', weight: 1, fillColor: '#fff', fillOpacity: 1 }).addTo(G.pst).bindTooltip('Poste existente ' + esc(cod)));
+    (R.x || []).forEach(([la, lo, num, kva]) => Lf.marker([la, lo], { icon: Lf.divIcon({ className: 'trmk', html: SIMB.trafo(), iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(G.tr).bindTooltip(`Trafo ${esc(num)}${kva ? ' · ' + fmt1(kva) + ' kVA' : ''}`));
+    (R.c || []).forEach(([la, lo, nome, pos, end, alim]) => {
+      const dest = alvo && norm(nome).replace(/\s/g, '') === alvo, sv = pos === 'A' ? SIMB.chNA(dest ? 22 : 16) : SIMB.chNF(dest ? 22 : 16);
+      Lf.marker([la, lo], { zIndexOffset: dest ? 900 : 300, icon: Lf.divIcon({ className: 'chmk' + (dest ? ' alvo' : ''), html: `<span class="sv">${sv}</span>${dest ? `<b>${esc(nome)}</b>` : ''}`, iconSize: null, iconAnchor: dest ? [11, 11] : [8, 8] }) }).addTo(G.ch)
+        .bindPopup(`<b>Chave ${esc(nome)}</b><br>${pos === 'A' ? 'normalmente aberta (NA) · ponto de anel' : 'normalmente fechada (NF)'}${end ? '<br>' + esc(end) : ''}${alim ? '<br>alimentador ' + esc(alim) : ''}${dest ? `<br><b>desliga o trecho da obra ${esc(o.projeto)}</b>` : ''}`);
+    });
+    info(''); aplicarCamadas();
   };
-  const ver = () => { if (m.getZoom() < 14) return; const b = m.getBounds(); obras.forEach(o => { const p = posObra(o); if (p && b.pad(.3).contains([p.lat, p.lon])) desenhaRede(o) }) };
-  m.on('moveend', ver); ver();
-  m.on('popupopen', e => { const a = e.popup.getElement().querySelector('[data-rede]'); if (a) a.onclick = ev => { ev.preventDefault(); const o = getObra(a.dataset.rede); const p = posObra(o); m.setView([p.lat, p.lon], 15); desenhaRede(o) } });
-  const semLoc = obras.length - pts.length, semRede = copel ? obras.filter(o => posObra(o) && !o.rede).length : 0;
-  $('#mapleg').innerHTML = `<span class="lg"><i style="background:var(--pend)"></i>obra sem início</span><span class="lg"><i style="background:var(--or)"></i>em execução</span><span class="lg"><i style="background:var(--ok)"></i>executada</span>
-    · projeto: <span class="lg"><i style="background:#fff;border:2px solid #f97316"></i>a implantar</span><span class="lg"><i style="background:#16a34a"></i>implantado</span><span class="lg"><i style="background:#2563eb"></i>aprovado</span><span class="lg"><i style="background:#dc2626"></i>não exec.</span>
-    · GPS: <span class="lg"><i style="background:${COR_POSTE.ok}"></i>conforme</span><span class="lg"><i style="background:${COR_POSTE.alt}"></i>alterado</span><span class="lg"><i style="background:${COR_POSTE.bad}"></i>não exec./reprovado</span><span class="lg"><i style="background:${COR_POSTE.fis}"></i>aprovado</span>
-    ${copel ? `· rede: <span class="lg"><i style="background:#fff;border:1.5px solid #475569"></i>poste</span><span class="lg">${SIMB.chNF(14)} chave NF</span><span class="lg">${SIMB.chNA(14)} chave NA</span><span class="lg">${SIMB.trafo(16)} trafo</span> · aproxime (zoom de rua) para ver a rede` : ''}
-    ${semLoc ? `<div class="muted">${semLoc} obra(s) sem localização.</div>` : ''}${semRede ? `<div class="muted">${semRede} obra(s) ainda sem a rede de 1 km (a ponte busca na próxima rodada).</div>` : ''}`;
+  // ---------- lista lateral ----------
+  let sel = null, filtro = '';
+  const linha = x => { const { o, I } = x; const st = I.pct >= 1 ? 'ok' : I.exec > 0 ? 'and' : 'ini';
+    return `<button type="button" class="mrow ${sel === o.id ? 'sel' : ''}" data-o="${esc(o.id)}"><span class="dot ${st}"></span><span class="mt1"><b>${esc(o.projeto)}</b> <span class="muted">${esc(o.empreiteira || '')}</span><br><span class="small muted">${esc(o.municipio || '')}${o.chave && o.chave.chave ? ' · ' + esc(o.chave.chave) : ''}</span></span><span class="mpct"><b>${fmt1(I.pct * 100)}%</b><span class="bar"><i style="width:${Math.round(I.pct * 100)}%"></i></span></span></button>` };
+  const det = o => { const I = S.idx[o.id], c = o.chave || {}, R = REDE_CACHE[o.id];
+    const nDesl = R && c.desl ? (R.t || []).filter(t => c.desl.includes(t[2])).length : null;
+    return `<div class="mdet"><div style="display:flex;justify-content:space-between;gap:8px"><b style="font-size:16px">${esc(o.projeto)}</b><a class="small" href="#obra-${esc(o.id)}">abrir a obra →</a></div>
+      <div class="small muted">${esc(o.empreiteira || '')}${o.municipio ? ' · ' + esc(o.municipio) : ''}</div>
+      <div class="mk3"><div><b>${fmt(I.exec)}/${fmt(I.tot)}</b><span>postes</span></div><div><b>${fmt(I.fis)}</b><span>aprovados</span></div><div><b>${fmt(o.us)}</b><span>US</span></div></div>
+      ${c.chave ? `<div class="small"><span class="sv">${SIMB.chNF(14)}</span> Chave que desliga: <b>${esc(c.chave)}</b> · ${c.radial ? 'radial' : 'anel: ' + (c.anel || []).map(a => esc(a.chave)).join(', ')}${nDesl != null ? ` · ${nDesl} trecho(s) MT desligado(s) no raio de 1 km` : ''}</div>` : copel ? '<div class="small muted">Chave ainda não calculada.</div>' : ''}
+      ${o.projGeo && o.projGeo.postes ? '' : '<div class="small muted">Projeto ainda não encaixado no mapa.</div>'}</div>` };
+  const renderLista = () => {
+    if (!$('#mlist')) return;
+    const f = norm(filtro), L = lista.filter(x => !f || norm(`${x.o.projeto} ${x.o.empreiteira} ${x.o.municipio}`).includes(f));
+    $('#mlist').innerHTML = `<input class="i msearch" id="mbusca" placeholder="Buscar projeto, empreiteira, município" value="${esc(filtro)}">${sel ? det(getObra(sel)) : ''}<div class="mrows">${L.map(linha).join('') || '<div class="small muted" style="padding:10px">Nenhuma obra com localização.</div>'}</div>
+      ${obras.length - lista.length ? `<div class="small muted" style="padding:8px 4px">${obras.length - lista.length} obra(s) ainda sem localização.</div>` : ''}`;
+    const b = $('#mbusca'); b.oninput = () => { filtro = b.value; const pos = b.selectionStart; renderLista(); const nb = $('#mbusca'); nb.focus(); nb.setSelectionRange(pos, pos) };
+    $$('#mlist [data-o]').forEach(r => r.onclick = () => selecionar(r.dataset.o));
+  };
+  const selecionar = async id => {
+    sel = id; const x = lista.find(y => y.o.id === id); if (!x) return;
+    $$('.obpill .pill').forEach(p => p.classList.remove('sel')); const mk = marcas[id]; mk && mk.getElement() && mk.getElement().querySelector('.pill').classList.add('sel');
+    const L = limites(x); m.flyToBounds(L.length > 1 ? L : [L[0], L[0]], { padding: [70, 70], maxZoom: 17, duration: .8 });
+    renderLista(); await desenhaRede(x.o); renderLista();
+  };
+  renderLista();
+  // ---------- enquadramento e zoom ----------
+  const tudo = lista.flatMap(limites);
+  if (tudo.length) m.fitBounds(tudo, { padding: [50, 50], maxZoom: resumo ? 16 : 15 }); else m.setView([-24.7, -51.4], 7);
+  // botão para voltar ao enquadramento de todas as obras (o mapa pode ser movido à vontade)
+  const enq = () => tudo.length && m.fitBounds(tudo, { padding: [50, 50], maxZoom: resumo ? 16 : 15 });
+  const cen = Lf.control({ position: 'bottomright' });
+  cen.onAdd = () => { const b = Lf.DomUtil.create('button', 'mcen'); b.type = 'button'; b.title = 'Ver todas as obras'; b.innerHTML = '⤢'; Lf.DomEvent.disableClickPropagation(b); b.onclick = enq; return b };
+  cen.addTo(m);
+  if (resumo) { const ro = new ResizeObserver(() => { if (MAPA !== m || !el.isConnected) { ro.disconnect(); return } m.invalidateSize(); tudo.length && m.fitBounds(tudo, { padding: [50, 50], maxZoom: 16, animate: false }) }); ro.observe(el) }
+  const verRede = () => { if (MAPA !== m) return; aplicarCamadas(); if (m.getZoom() < 14) return; const b = m.getBounds().pad(.3); lista.forEach(x => { const L = limites(x); if (L.some(p => b.contains(p))) desenhaRede(x.o) }) };
+  m.on('zoomend moveend', verRede); verRede();
+  if (resumo) lista.slice(0, 12).forEach(x => desenhaRede(x.o));   // no Painel a rede de cada obra já aparece, como contexto
+  // ---------- legenda ----------
+  $('#mapleg').innerHTML = `<span class="lg"><i class="pi ini"></i>obra sem início</span><span class="lg"><i class="pi and"></i>em execução</span><span class="lg"><i class="pi ok"></i>executada</span>
+    <span class="sep"></span><span class="lg"><i style="background:#fff;border:2.5px solid #f97316"></i>poste a implantar</span><span class="lg"><i style="background:#16a34a"></i>implantado</span><span class="lg"><i style="background:#2563eb"></i>aprovado</span><span class="lg"><i style="background:#dc2626"></i>não executado</span>
+    ${copel ? `<span class="sep"></span><span class="lg"><i class="ln"></i>rede MT</span><span class="lg"><i class="ln dl"></i>desliga com a chave</span><span class="lg">${SIMB.chNF(14)} chave NF</span><span class="lg">${SIMB.chNA(14)} chave NA</span><span class="lg">${SIMB.trafo(16)} trafo</span>` : ''}`;
 }
 function desenharMapa(el,obras){
   const M=PRMAP;const [x0,x1,y0,y1]=M.b;
@@ -669,10 +773,10 @@ function vObras(app) {
 }
 
 /* ================= visualizador da planta ================= */
-function Viewer(host,{img,imgAlt,iw,ih,getMarkers,onMarker,onPlace,editable,onMove,fitMarkers}){
+function Viewer(host,{img,imgAlt,iw,ih,getMarkers,onMarker,onPlace,editable,onMove,fitMarkers,getLines,onLine}){
   host.classList.add('viewer');
-  host.innerHTML=`<div class="stage"><img alt="planta"><div class="mks"></div></div><div class="zbtns"><button data-z="+">+</button><button data-z="-">−</button><button data-z="f">⤢</button></div>`;
-  const stage=$('.stage',host),im=$('img',stage),mks=$('.mks',stage);
+  host.innerHTML=`<div class="stage"><img alt="planta"><svg class="lns" xmlns="http://www.w3.org/2000/svg"></svg><div class="mks"></div></div><div class="zbtns"><button data-z="+">+</button><button data-z="-">−</button><button data-z="f">⤢</button></div>`;
+  const stage=$('.stage',host),im=$('img',stage),mks=$('.mks',stage),lns=$('.lns',stage);lns.setAttribute('width',iw);lns.setAttribute('height',ih);lns.setAttribute('viewBox',`0 0 ${iw} ${ih}`);
   im.onerror=()=>{if(imgAlt&&im.src!==imgAlt)im.src=imgAlt};im.src=img;im.width=iw;im.height=ih;stage.style.width=iw+'px';stage.style.height=ih+'px';
   let z=1,tx=0,ty=0,minZ=.05;const ptrs=new Map();let pinch=null,drag=null,moved=0,placing=false,mdrag=null;
   const apply=()=>{stage.style.transform=`translate(${tx}px,${ty}px) scale(${z})`;stage.style.setProperty('--inv',1/z)};
@@ -686,7 +790,14 @@ function Viewer(host,{img,imgAlt,iw,ih,getMarkers,onMarker,onPlace,editable,onMo
   function focus(x,y,zz){const r=host.getBoundingClientRect();z=Math.max(z,zz||z);tx=r.width/2-x*iw*z;ty=r.height/2-y*ih*z;apply()}
   const toImg=(cx,cy)=>{const r=host.getBoundingClientRect();return {x:((cx-r.left)-tx)/z/iw,y:((cy-r.top)-ty)/z/ih}};
   function draw(){
-    mks.innerHTML='';
+    mks.innerHTML='';lns.innerHTML='';
+    for(const l of (getLines?getLines():[])){
+      const g=document.createElementNS('http://www.w3.org/2000/svg','g');g.setAttribute('class','ln '+(l.cls||''));g.dataset.k=l.key;
+      g.innerHTML=`<line x1="${l.x1*iw}" y1="${l.y1*ih}" x2="${l.x2*iw}" y2="${l.y2*ih}" class="hit"/><line x1="${l.x1*iw}" y1="${l.y1*ih}" x2="${l.x2*iw}" y2="${l.y2*ih}" class="vis"/>`;
+      g.addEventListener('pointerdown',e=>e.stopPropagation());
+      g.addEventListener('click',e=>{e.stopPropagation();onLine&&onLine(l.key)});
+      lns.appendChild(g);
+    }
     for(const m of getMarkers()){
       const d=document.createElement('div');d.className='mk '+(m.cls||'');d.textContent=m.label;d.style.left=(m.x*iw)+'px';d.style.top=(m.y*ih)+'px';d.dataset.k=m.key;
       d.addEventListener('pointerdown',e=>{ e.stopPropagation(); if(editable){mdrag={k:m.key,el:d,sx:e.clientX,sy:e.clientY,mv:0};d.setPointerCapture(e.pointerId)} });
@@ -719,10 +830,18 @@ function estHtml(p) {
 }
 function markersObra(o, sel, f) {
   const L = (o.postes || []).filter(p => f == null || (p.f || 0) === f).map(p => ({ key: 'P' + p.n, label: String(p.n), x: p.x, y: p.y, cls: statusPoste(o, 'P' + p.n) + (p.acao === 'retirar' ? ' ret' : '') + (sel === 'P' + p.n ? ' sel' : '') }));
+  const alvo = new Set(); modsObra(o).filter(m => m.status === 'proposta').forEach(m => m.itens.forEach(it => it.poste && alvo.add('P' + it.poste)));
+  L.forEach(m => { const p = o.postes.find(p => 'P' + p.n === m.key); if (p && p.mod) m.cls += ' pmod'; if (alvo.has(m.key)) m.cls += ' modalvo' });
   const I = S.idx[o.id]; (I ? I.novos : []).forEach((n, i) => (f == null || (n.f || 0) === f) && L.push({ key: n.key, label: '+' + (i + 1), x: n.x, y: n.y, cls: statusPoste(o, n.key) + (sel === n.key ? ' sel' : '') }));
+  // modificação de projeto: poste suprimido (riscado) e o que está proposto, aguardando a Copel (tracejado roxo)
+  (o.suprimidos || []).filter(p => f == null || (p.f || 0) === f).forEach(p => L.push({ key: 'S:' + p.n, label: String(p.n), x: p.x, y: p.y, cls: 'sup' }));
+  modsObra(o).filter(m => m.status === 'proposta').forEach(m => (m.itens || []).forEach((it, i) => {
+    if (it.x == null || (f != null && (it.folha || 0) !== f)) return;
+    L.push({ key: 'M:' + m.id + ':' + i, label: it.tipo === 'acrescentar' ? '+?' : String(it.poste) + '?', x: it.x, y: it.y, cls: 'modp' });
+  }));
   return L;
 }
-function rotuloPoste(o, key) { if (key && key.startsWith('P')) return 'Poste ' + key.slice(1); const I = S.idx[o.id]; const i = I.novos.findIndex(n => n.key === key); return 'Poste não previsto +' + (i + 1) }
+function rotuloPoste(o, key) { if (key && key.startsWith('V:')) return 'Vão ' + key.slice(2).replace('-', '–'); if (key && key.startsWith('P')) return 'Poste ' + key.slice(1); const I = S.idx[o.id]; const i = I.novos.findIndex(n => n.key === key); return 'Poste não previsto +' + (i + 1) }
 function plantaSrc(o) { return { src: driveImg(o.planta.id, Math.max(o.planta.w, o.planta.h)), alt: driveImg2(o.planta.id, Math.max(o.planta.w, o.planta.h)) } }
 
 /* ---------- planta com várias folhas ---------- */
@@ -747,7 +866,7 @@ function montarPlanta(o, opts) {
   if (FOLHA >= o.folhas.length) FOLHA = 0;
   const fo = o.folhas[FOLHA], W = Math.max(fo.w, fo.h);
   const host = hostLimpo('#vw');
-  const v = Viewer(host, { img: driveImg(fo.id, W), imgAlt: driveImg2(fo.id, W), iw: fo.w, ih: fo.h, fitMarkers: true, getMarkers: () => { const L = markersObra(o, opts.getSel ? opts.getSel() : null, FOLHA); return opts.decorar ? opts.decorar(L) : L }, onMarker: opts.onMarker, onPlace: opts.onPlace });
+  const v = Viewer(host, { img: driveImg(fo.id, W), imgAlt: driveImg2(fo.id, W), iw: fo.w, ih: fo.h, fitMarkers: true, getMarkers: () => { const L = markersObra(getObra(o.id) || o, opts.getSel ? opts.getSel() : null, FOLHA); return opts.decorar ? opts.decorar(L) : L }, onMarker: opts.onMarker, onPlace: opts.onPlace, getLines: () => linhasVaos(getObra(o.id) || o, FOLHA, opts.getVaoSel ? opts.getVaoSel() : null), onLine: k => opts.onLine ? opts.onLine(k) : infoVao(getObra(o.id) || o, k) });
   v.obraId = o.id;
   abasFolhas(host, o.folhas.length, FOLHA, opts.rotulo || (i => `Folha ${i + 1} · ${markersObra(o, null, i).length}`), i => { FOLHA = i; VIEWER = montarPlanta(o, opts) });
   return v;
@@ -761,7 +880,7 @@ function irParaPoste(o, key, opts) {
 
 /* ---------- detalhe da obra (gestão) ---------- */
 let SEL = null;
-const OPTS_OBRA = { getSel: () => SEL, onMarker: k => { SEL = k; VIEWER.refresh(); renderObraSide() } };
+const OPTS_OBRA = { getSel: () => SEL, onMarker: k => { if (infoMarcaMod(k)) return; SEL = k; VIEWER.refresh(); renderObraSide() }, onPlace: p => { VIEWER.setPlacing(false); if (PLACE_CB) { const cb = PLACE_CB; PLACE_CB = null; cb(p) } } };
 function vObra(app) {
   const o = getObra(S.obraId); const hist = S.view === 'hobra';
   if (!o) { app.innerHTML = `<div class="card empty">Obra não encontrada. <a href="#obras">Voltar</a></div>`; return }
@@ -780,7 +899,7 @@ function renderObraSide() {
   side.innerHTML = `
    <div class="card"><div style="display:flex;justify-content:space-between;align-items:baseline"><h3 style="margin:0">Avanço</h3><b class="pct" style="font-size:22px;color:var(--or)">${fmt1(I.pct * 100)}%</b></div>
     <div class="bar" style="height:12px;margin:8px 0"><i class="b-ok" style="width:${I.ok / (I.tot || 1) * 100}%"></i><i class="b-alt" style="width:${I.alt / (I.tot || 1) * 100}%"></i><i class="b-bad" style="width:${I.bad / (I.tot || 1) * 100}%"></i></div>
-    <div class="small">${I.exec} de ${I.tot} postes · ${I.ok} conforme · ${I.alt} com alteração · ${I.bad} não executado(s)${I.novos.length ? ` · ${I.novos.length} não previsto(s)` : ''}</div>
+    ${I.vaosTot ? `<div class="small" style="margin-bottom:4px"><b>Vãos:</b> ${I.vaosOk} de ${I.vaosTot} com cabo lançado</div>` : ''}<div class="small">${I.exec} de ${I.tot} postes · ${I.ok} conforme · ${I.alt} com alteração · ${I.bad} não executado(s)${I.novos.length ? ` · ${I.novos.length} não previsto(s)` : ''}</div>
     <div class="small muted" style="margin-top:4px">${I.sim ? `US executadas: ${fmt(I.usExec)} de ${fmt(I.usCampoPrev)} em campo${I.usMob ? ` · mobilização ${fmt(I.usMob)} à parte` : ''}` : `US executadas: ${fmt(I.usExec)} de ${fmt(o.us)} (proporção de postes)`}</div>
     ${hist ? '' : `<div style="margin-top:10px">${etapaChip(I)}</div>`}
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:12px"><h3 style="margin:0">Fiscalização</h3><b class="pct" style="font-size:18px;color:var(--ok)">${fmt1(I.pctFis * 100)}%</b></div>
@@ -790,18 +909,19 @@ function renderObraSide() {
     ${hist && o.encerramento ? `<div class="small muted" style="margin-top:6px">Encerramento: ${esc(o.encerramento)}</div>` : ''}</div>
    <div class="card"><h3>Dados do empenho</h3><div class="kv">
     ${S.sess.length > 1 ? `<b>Divisão</b><span>${esc((sessObra(o) || {}).div || '')}</span>` : ''}
-    <b>PEP</b><span>${esc(o.pep || '—')}</span><b>Empreiteira</b><span>${esc(o.empreiteira || '—')}</span><b>AES</b><span>${esc(o.aes || '—')}</span><b>US</b><span>${fmt(o.us)}</span>
+    <b>PEP</b><span>${esc(o.pep || '—')}</span><b>Empreiteira</b><span>${esc(o.empreiteira || '—')}</span><b>Encarregado</b><span>${esc(o.encarregado || 'toda a equipe (sem despacho)')}</span><b>AES</b><span>${esc(o.aes || '—')}</span><b>US</b><span>${fmt(o.us)}</span>
     <b>Empenho</b><span>${dBR(o.empenhoEm)}</span><b>Prazo</b><span>${dBR(o.prazo)}${d != null && I.pct < 1 ? ` <span class="chip ${d < 0 ? 'bad' : d <= 10 ? 'alt' : ''}">${d < 0 ? -d + ' d atrasada' : d + ' d'}</span>` : ''}</span>
     <b>Cliente</b><span>${esc(o.cliente || '—')}</span><b>Local</b><span>${esc(o.local || '—')}</span><b>Município</b><span>${esc(o.municipio || '—')}</span>
     <b>OSE</b><span>${esc(o.ose || '—')}</span><b>Projetista</b><span>${esc(o.projetista || '—')}</span><b>Status</b><span>${o.status === 'concluida' ? '<span class="chip ok">concluída</span>' : '<span class="chip or">em andamento</span>'}</span>
    </div>
    <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">${o.pdf ? `<a class="btn sm ghost" href="${esc(driveVer(o.pdf.id))}" target="_blank" rel="noopener" style="text-decoration:none">Abrir PDF do projeto</a>` : ''}
     ${podeEditarObra(o) ? (hist ? `<button class="btn sm dk" id="reab">Reabrir obra</button>` : `<button class="btn sm ghost" id="edob">Editar dados</button><button class="btn sm ghost" id="addf">+ Adicionar folha</button>${o.pdf ? '<button class="btn sm ghost" id="regp" title="Refaz a imagem da planta a partir do PDF guardado">Refazer imagem da planta</button>' : ''}<button class="btn sm dk" id="conc">Encerrar obra (manual)</button>`) : ''}</div></div>
-   <div class="card" ${SEL ? 'style="order:-1"' : ''}><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">${SEL ? esc(rotuloPoste(o, SEL)) : 'Registros de campo'}</h3>${SEL ? `<button class="btn sm ghost" id="clr">Ver todos</button>` : ''}</div>
+   <div class="card" ${SEL ? 'style="order:-1"' : ''}><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">${SEL ? esc(rotuloPoste(o, SEL)) : 'Registros de campo'}</h3>${SEL ? `<button class="btn sm ghost" id="clr">Ver todos</button>` : hist ? '' : `<button class="btn sm ghost" id="fmassa">📷 Fotos em massa</button>`}</div>
    ${SEL && SEL.startsWith('P') ? (() => { const p = o.postes.find(p => 'P' + p.n === SEL); return p && (p.estruturas || []).length ? `<div style="margin:8px 0">${estHtml(p)}</div>` : p && p.nota ? `<div class="small muted" style="margin:6px 0">Previsto: ${esc(p.nota)}</div>` : '' })() : ''}
    ${fiscalWebHtml(o)}
    <div class="feed" style="margin-top:8px">${regs.length ? regs.map(r => regHtml(o, r)).join('') : `<div class="muted small">${SEL ? 'Nenhum registro para este poste.' : 'Nenhum registro em campo ainda.'}</div>`}</div></div>`;
   $('#clr') && ($('#clr').onclick = () => { SEL = null; VIEWER.refresh(); renderObraSide() });
+  $('#fmassa') && ($('#fmassa').onclick = () => fotosEmMassa(o));
   $('#edob') && ($('#edob').onclick = () => editarObra(o));
   $('#conc') && ($('#conc').onclick = async e => {
     const b = e.currentTarget;
@@ -821,6 +941,9 @@ function renderObraSide() {
   $$('[data-pk]', side).forEach(el => el.onclick = () => { SEL = el.dataset.pk; irParaPoste(o, SEL, OPTS_OBRA); renderObraSide() });
   ligarFiscalWeb(o, side);
   { const c = document.createElement('div'); c.className = 'card'; c.id = 'docsobra'; side.insertBefore(c, side.children[1] || null); cardDocsObra(o) }
+  if (!hist) { const c = document.createElement('div'); c.className = 'card'; c.id = 'bdoobra'; side.insertBefore(c, side.children[1] || null); cardBdo(o, c) }
+  if (!hist) { const c = document.createElement('div'); c.className = 'card'; c.id = 'anxobra'; side.insertBefore(c, side.children[1] || null); cardAnexos(o, c) }
+  if (!hist) { const c = document.createElement('div'); c.className = 'card'; c.id = 'modsobra'; side.insertBefore(c, side.children[1] || null); cardMods(o, c) }
   if (souCopel() && !o.historico) { const c = document.createElement('div'); c.className = 'card'; c.id = 'redeobra'; side.insertBefore(c, side.children[2] || null); cardRede(o, c) }
   $('#addf') && ($('#addf').onclick = () => escolherPdf(f => processarPdf(f, o)));
   $('#regp') && ($('#regp').onclick = e => refazerPlanta(o, e.currentTarget));
@@ -885,9 +1008,10 @@ function editarObra(o) {
     const lt = $('#eloc').value.trim();
     if (lt) {
       let c = coordsDeTexto(lt);
-      if (!c) { try { const j = await api(sessObra(o), 'localizacao', { texto: lt }); c = { lat: j.lat, lon: j.lon } } catch (e) { return toast('Localização: ' + msgServidor(e), 1) } }
-      if (!c) return toast('Não achei coordenada nesse link', 1);
-      Object.assign(v, { lat: +c.lat.toFixed(7), lon: +c.lon.toFixed(7), locOrigem: 'link' }); limparChave = true;   // a ponte recalcula a chave com o ponto novo
+      if (!c && /^https?:\/\//i.test(lt)) { try { const j = await api(sessObra(o), 'localizacao', { texto: lt }); c = { lat: j.lat, lon: j.lon } } catch (e) { console.warn('link', e) } }
+      if (c) { Object.assign(v, { lat: +c.lat.toFixed(7), lon: +c.lon.toFixed(7), locOrigem: 'link', locLink: '' }); limparChave = true }   // a ponte recalcula a chave com o ponto novo
+      else if (/^https?:\/\//i.test(lt)) { v.locLink = lt; toast('Link guardado: a ponte da Copel abre e marca o ponto na próxima rodada') }
+      else return toast('Não achei coordenada nesse texto', 1);
     }
     try { $('#ok').disabled = true; await api(sessObra(o), 'atualizarObra', { id: o.id, campos: v, limparChave }); closeLayer(); toast('Dados salvos'); sincronizar() } catch (e) { $('#ok').disabled = false; toast('Não foi possível salvar: ' + e.message, 1) }
   };
@@ -1120,16 +1244,17 @@ async function processarPdf(file, obraAdd) {
     if (!loc && municipio) { const c = PRMAP.c.find(z => z[0] === municipio); loc = { lat: c[1], lon: c[2], src: 'municipio' } }
     const divs = S.sess.filter(s => s.papel === 'gestor');
     // QR code do projeto (link do Google Maps) é a localização mais confiável; link curto o servidor abre
-    const qrTx = (pags.find(pg => pg.qr) || {}).qr;
+    const qrTx = (pags.find(pg => pg.qr) || {}).qr; let qrLink = '';
     if (qrTx) {
       let c = coordsDeTexto(qrTx);
       if (!c && /^https?:\/\//i.test(qrTx) && divs[0]) { st('Abrindo o link do QR code…'); try { const j = await api(divs[0], 'localizacao', { texto: qrTx }); c = { lat: j.lat, lon: j.lon } } catch (e) { console.warn('qr link', e) } }
+      if (!c && /^https?:\/\//i.test(qrTx)) qrLink = qrTx;   // a ponte (no PC da Copel) abre o link depois
       if (c) loc = { lat: +c.lat.toFixed(7), lon: +c.lon.toFixed(7), src: 'qr' };
     }
     NOVA = {
       modo: obraAdd ? 'add' : 'novo', obra: obraAdd || null, file, folhas: pags.map(pg => ({ png: pg.png, url: pg.url, w: pg.w, h: pg.h })), des: pags.map(pg => pg.des || null), f: 0,
       postes: J.postes, rep: J.rep, total, ignoradas,
-      campos: { ...campos, municipio, empenhoEm: hoje(), pref: obraAdd ? obraAdd.pref : (S.divFiltro && divs.some(s => s.pref === S.divFiltro) ? S.divFiltro : (divs[0] || {}).pref) }, loc, utm, sel: null, divs
+      campos: { ...campos, municipio, empenhoEm: hoje(), pref: obraAdd ? obraAdd.pref : (S.divFiltro && divs.some(s => s.pref === S.divFiltro) ? S.divFiltro : (divs[0] || {}).pref) }, loc, utm, sel: null, divs, link: qrLink
     };
     if (!obraAdd) {
       // número do projeto: vem do carimbo; o nome do arquivo serve de reserva e de conferência
@@ -1259,7 +1384,7 @@ async function salvarNova() {
     const folhas = []; for (const fo of N.folhas.slice(1)) folhas.push({ b64: await blobB64(fo.png), w: fo.w, h: fo.h });
     const pdfB64 = N.file.size < 25e6 ? await blobB64(N.file) : null;
     sst.textContent = `Enviando para a ${s.div}… (pode levar alguns segundos${folhas.length ? ', são ' + N.folhas.length + ' folhas' : ''})`;
-    const obra = Object.assign({}, v, { postes: N.postes.map(p => ({ n: p.n, x: p.x, y: p.y, nota: p.nota || '', acao: p.acao || '', estruturas: p.estruturas || [], f: p.f || 0 })), lat: loc ? loc.lat : '', lon: loc ? loc.lon : '', locOrigem: loc ? loc.src : '' });
+    const obra = Object.assign({}, v, { postes: N.postes.map(p => ({ n: p.n, x: p.x, y: p.y, nota: p.nota || '', acao: p.acao || '', estruturas: p.estruturas || [], f: p.f || 0 })), lat: loc ? loc.lat : '', lon: loc ? loc.lon : '', locOrigem: loc ? loc.src : '', locLink: N.link || '' });
     if ((N.des || []).some(Boolean)) obra.desenho = JSON.stringify({ folhas: N.des });   // para a ponte encaixar o projeto no mapa
     const j = await api(s, 'empenhar', { aesItem: N.aesItem && N.aesItem.pref === s.pref ? N.aesItem.id : null, obra, planta: { b64: plantaB64, w: N.folhas[0].w, h: N.folhas[0].h }, folhas, pdf: pdfB64 ? { b64: pdfB64, nome: N.file.name } : null });
     toast('Obra ' + v.projeto + ' empenhada'); NOVA = null;
@@ -1342,6 +1467,433 @@ function chaveHtml(c, curto) {
     ${!curto && c.alternativas && c.alternativas.length ? `<div class="small" style="margin-top:4px;color:#92400e">Atenção: outro trecho a ${c.alternativas[0].dist} m${c.alternativas[0].chave ? ` (chave ${esc(c.alternativas[0].chave)})` : ''}. Confira no projeto qual é o certo.</div>` : ''}
     ${!curto && c.cadeia && c.cadeia.length > 1 ? `<div class="small muted" style="margin-top:4px">Até a subestação: ${c.cadeia.map(esc).join(' ← ')}</div>` : ''}`;
 }
+/** Números no menu lateral: o que espera ação de quem está logado (vermelho) e quantas obras estão em andamento. */
+function contadoresMenu() {
+  if (!$('#nb-obras')) return;
+  const set = (id, n) => { const el = $('#' + id); if (el) el.textContent = n ? String(n) : '' };
+  try {
+    const A = S.carregado ? ativasIni() : [];
+    set('nb-obras', A.length);
+    const copel = S.sess.some(s => ['gestor', 'fiscal'].includes(s.papel));
+    const pdeP = copel ? pdesIni().filter(d => d.status === 'solicitado').length : 0;
+    set('nb-pdes', pdeP);
+    set('nb-docs', typeof docsPend === 'function' ? docsPend() : 0);
+    const acoes = modsPendentes().length + (copel ? A.filter(o => aFiscalizar(o).length).length : 0);
+    set('nb-inicio', acoes);
+  } catch (e) { console.warn('contadores', e) }
+}
+
+/* ===================== equipe da empreiteira (dono / supervisor): acessos dos encarregados e despacho das obras ===================== */
+const equipeMinha = () => S.sess.flatMap(s => (S.raw[s.pref] || {}).equipe || []);
+function vEquipe(app) {
+  const s = S.sess.find(x => ['dono', 'supervisor_emp'].includes(funcaoDe(x)));
+  if (!s) { app.innerHTML = '<div class="fcard empty" style="margin:16px">Só o dono ou o supervisor da empreiteira gerencia a equipe.</div>'; return }
+  const E = (S.raw[s.pref] || {}).equipe || [], ativos = E.filter(e => e.ativo);
+  const obras = ativasIni().filter(o => o.pref === s.pref).sort((a, b) => String(a.projeto).localeCompare(String(b.projeto)));
+  const link = location.origin + location.pathname;
+  const msg = e => encodeURIComponent(`Olá, ${e.nome.split(' ')[0]}! Seu acesso ao app Fiscalização de Obras (${s.empresa}):\n${link}\nCódigo: ${e.chave}\nNo celular, abra o link, entre com o código e use "Adicionar à tela inicial".`);
+  app.innerHTML = `<div class="hini ${S.mode === 'campo' ? 'campo' : 'gestao'}">${cabecalhoIni(minhaFuncao(), 'equipe')}
+   <div class="hsec"><div class="hsec-t">Encarregados · ${esc(s.empresa)} (${ativos.length} ativo(s))</div>
+    <div class="fcard"><div style="display:flex;gap:8px"><input class="i" id="encnome" placeholder="Nome do encarregado (ex.: Carlos Lima)" style="flex:1"><button class="btn pri" id="encadd">Criar acesso</button></div>
+     <div class="small muted" style="margin-top:6px">O app gera o código de acesso. Mande para ele pelo WhatsApp. O encarregado vê só as obras despachadas para ele (e as que ainda não foram despachadas).</div></div>
+    ${E.length ? E.map(e => `<div class="fcard eqc ${e.ativo ? '' : 'off'}"><div class="t"><b>${esc(e.nome)}</b>${e.ativo ? `<span class="chip">${e.obras} obra(s)</span>` : '<span class="chip bad">bloqueado</span>'}</div>
+      <div class="small"><code class="cod">${esc(e.chave)}</code> · ${e.ultimoUso ? 'último acesso ' + dBR(e.ultimoUso) : 'ainda não entrou'}</div>
+      <div class="eqb">${e.ativo ? `<button class="btn sm ghost" data-cp="${esc(e.chave)}">Copiar código</button><a class="btn sm ghost" style="text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text=${msg(e)}">Enviar no WhatsApp</a>` : ''}<button class="btn sm ghost" data-at="${esc(e.chave)}" data-v="${e.ativo ? 0 : 1}">${e.ativo ? 'Bloquear' : 'Reativar'}</button></div></div>`).join('') : vazioIni('Nenhum encarregado cadastrado ainda.')}
+   </div>
+   <div class="hsec"><div class="hsec-t">Despacho das obras (${obras.filter(o => o.encarregado).length} de ${obras.length} despachada(s))</div>
+    ${obras.length ? obras.map(o => { const I = S.idx[o.id]; return `<div class="fcard"><div class="t"><b>${esc(o.projeto)}</b><span class="pct" style="color:var(--or)">${fmt1(I.pct * 100)}%</span></div><div class="s">${esc(o.descricao || '')}${o.municipio ? ' · ' + esc(o.municipio) : ''}${o.prazo ? ' · prazo ' + dBR(o.prazo) : ''}</div>
+      <select class="i" data-desp="${esc(o.id)}" style="margin-top:8px"><option value="">— toda a equipe (sem despacho)</option>${ativos.map(e => `<option ${norm(e.nome) === norm(o.encarregado || '') ? 'selected' : ''}>${esc(e.nome)}</option>`).join('')}${o.encarregado && !ativos.some(e => norm(e.nome) === norm(o.encarregado)) ? `<option selected>${esc(o.encarregado)} (bloqueado)</option>` : ''}</select></div>` }).join('') : vazioIni('Nenhuma obra ativa.')}
+   </div></div>`;
+  $('#encadd').onclick = async e => {
+    const nome = $('#encnome').value.trim(); if (nome.length < 3) return toast('Escreva o nome do encarregado', 1);
+    const b = e.currentTarget; b.disabled = true;
+    try { const j = await api(s, 'criarEncarregado', { nome }); toast(`Acesso criado: ${j.nome} · ${j.chave}`); await sincronizar(); render() } catch (er) { b.disabled = false; toast(msgServidor(er), 1) }
+  };
+  $$('[data-cp]', app).forEach(b => b.onclick = async () => { await copiarTexto(b.dataset.cp); toast('Código copiado') });
+  $$('[data-at]', app).forEach(b => b.onclick = async () => {
+    if (b.dataset.v === '0' && !b.dataset.conf) { b.dataset.conf = 1; b.textContent = 'Confirmar bloqueio'; return }
+    b.disabled = true;
+    try { await api(s, 'ativarEncarregado', { chave: b.dataset.at, ativo: b.dataset.v === '1' }); toast(b.dataset.v === '1' ? 'Acesso reativado' : 'Acesso bloqueado'); await sincronizar(); render() } catch (er) { b.disabled = false; toast(msgServidor(er), 1) }
+  });
+  $$('[data-desp]', app).forEach(sel => sel.onchange = async () => {
+    sel.disabled = true; const nome = sel.value.replace(/ \(bloqueado\)$/, '');
+    try { await api(s, 'despacharObra', { id: sel.dataset.desp, encarregado: nome }); toast(nome ? 'Obra despachada para ' + nome : 'Obra liberada para toda a equipe'); await sincronizar(); render() } catch (er) { sel.disabled = false; toast(msgServidor(er), 1) }
+  });
+}
+
+/* ===================== BDO (Boletim Diário de Obra) puxado do app Diário de Obra ===================== */
+const bdoObra = o => o ? ((S.raw[o.pref] || {}).bdo || []).filter(b => b.obra === o.id).sort((a, b) => String(b.data).localeCompare(String(a.data))) : [];
+function bdoDiaHtml(b) {
+  const r = b.resumo || {}, sec = (t, L) => L && L.length ? `<div class="bdos"><span class="lbl">${t}</span> ${L.map(esc).join(' · ')}</div>` : '';
+  const vazio = !['clima', 'maoDeObra', 'equipamentos', 'atividades', 'ocorrencias', 'comentarios'].some(k => (r[k] || []).length);
+  return `<details class="bdod"><summary><b>${dBR(b.data)}</b>${b.numero ? ` <span class="muted">nº ${esc(b.numero)}</span>` : ''}${b.status ? ` <span class="chip">${esc(b.status)}</span>` : ''}
+    <span class="small muted">${(r.maoDeObra || []).length ? (r.maoDeObra || []).length + ' na equipe · ' : ''}${(r.atividades || []).length} atividade(s)${(r.ocorrencias || []).length ? ` · <b style="color:var(--bad)">${r.ocorrencias.length} ocorrência(s)</b>` : ''}${r.fotos ? ' · ' + r.fotos + ' foto(s)' : ''}</span></summary>
+    ${r.horario ? `<div class="bdos"><span class="lbl">Horário</span> ${esc(r.horario)}</div>` : ''}${sec('Clima', r.clima)}${sec('Mão de obra', r.maoDeObra)}${sec('Equipamentos', r.equipamentos)}${sec('Atividades', r.atividades)}${sec('Ocorrências', r.ocorrencias)}${sec('Comentários', r.comentarios)}
+    ${vazio ? '<div class="small muted">Relatório sem detalhes no Diário de Obra.</div>' : ''}</details>`;
+}
+function cardBdo(o, el) {
+  const L = bdoObra(o), copel = ['gestor', 'fiscal'].includes(papelObra(o));
+  el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0">BDO · Diário de Obra${L.length ? ' · ' + L.length + ' dia(s)' : ''}</h3>${copel ? '<button class="btn sm ghost" id="bdoat">Atualizar agora</button>' : ''}</div>
+    ${L.length ? L.map(bdoDiaHtml).join('') : `<div class="small muted" style="margin-top:6px">Nenhum BDO desta obra ainda. O app busca no Diário de Obra de hora em hora a obra que tem o nº ${esc(String(o.projeto).replace(/\D/g, ''))} no nome.</div>`}`;
+  $('#bdoat', el) && ($('#bdoat', el).onclick = async e => {
+    const b = e.currentTarget; if (CFG.dev) return toast('No desenvolvimento a busca no Diário de Obra não roda (aqui não há internet para a API). Os BDOs mostrados são de exemplo.');
+    b.disabled = true; b.textContent = 'Buscando…';
+    try { const j = await api(sessObra(o), 'bdoAtualizar', {}); toast(`Diário de Obra: ${j.ligadas} obra(s) ligada(s), ${j.novos} relatório(s) novo(s)${j.erros && j.erros.length ? ' · ' + j.erros[0] : ''}`, j.erros && j.erros.length && !j.novos); await sincronizar() }
+    catch (er) { toast('BDO: ' + msgServidor(er), 1) }
+    const c = $('#bdoobra'); c && cardBdo(getObra(o.id), c);
+  });
+}
+
+/* ===================== TCO: Termo de Conclusão de Obra gerado pelo app ===================== */
+const TCO_FEITO = new Set();
+function dadosTco(o) {
+  const I = S.idx[o.id], dias = Object.keys(I.porDia || {}).sort(), s = sessObra(o) || {};
+  const mods = modsObra(o).filter(m => m.status === 'aprovada').flatMap(m => m.itens.map(it => `${MOD_TIPO[it.tipo] || it.tipo}${it.poste ? ' ' + it.poste : ''}${it.desc ? ': ' + it.desc : ''} (aprovada ${dBR(m.analisadoEm)})`));
+  const pf = pendFinal(o);
+  return {
+    div: s.div || '', projeto: o.projeto, pep: o.pep, aes: o.aes, ose: o.ose, descricao: o.descricao, local: [o.local, o.municipio].filter(Boolean).join(' · '),
+    empreiteira: o.empreiteira, encarregado: o.encarregado || '', empenho: dBR(o.empenhoEm), prazo: dBR(o.prazo), inicio: dias[0] ? dBR(dias[0]) : '—', fim: dias.length ? dBR(dias[dias.length - 1]) : '—',
+    postes: `${I.exec} de ${I.tot} executados · ${I.fis} aprovados pelo fiscal${I.novos.length ? ' · ' + I.novos.length + ' não previsto(s)' : ''}${(o.suprimidos || []).length ? ' · ' + o.suprimidos.length + ' suprimido(s) por modificação' : ''}`,
+    vaos: I.vaosTot ? `${I.vaosOk} de ${I.vaosTot} com cabo lançado` : '',
+    us: `${fmtUs(I.usPrev)} previstas · ${fmtUs(I.usExec)} executadas · ${fmtUs(I.usMed)} medidas`,
+    mods, pend: pf.pronta ? '' : pendFinalTxt(o), bdo: bdoObra(o).length, anexos: anexosObra(o).map(a => a.tipo + ': ' + a.nome)
+  };
+}
+async function pdfTco(D) {
+  const { PDFDocument, StandardFonts, rgb } = await pdfLibA();
+  const doc = await PDFDocument.create(), F = await doc.embedFont(StandardFonts.Helvetica), FB = await doc.embedFont(StandardFonts.HelveticaBold);
+  let pg = doc.addPage([595.28, 841.89]); const M = 56, W = 595.28 - 2 * M; let y = 841.89 - 60;
+  const limpa = t => String(t == null ? '' : t).replace(/[–—]/g, '-').replace(/[“”]/g, '"').replace(/[^\x20-\x7E\xA0-\xFF\n]/g, '');
+  const quebra = (t, f, sz, w) => { const out = []; for (const par of limpa(t).split('\n')) { let l = ''; for (const p of par.split(' ')) { const tt = l ? l + ' ' + p : p; if (f.widthOfTextAtSize(tt, sz) > w && l) { out.push(l); l = p } else l = tt } out.push(l) } return out };
+  const nova = () => { pg = doc.addPage([595.28, 841.89]); y = 841.89 - 60 };
+  const txt = (t, o2 = {}) => { const sz = o2.sz || 10.5, f = o2.b ? FB : F; for (const l of quebra(t, f, sz, o2.w || W)) { if (y < 70) nova(); pg.drawText(l, { x: o2.x || M, y, size: sz, font: f, color: o2.c || rgb(.1, .12, .16) }); y -= sz * 1.45 } };
+  const kv = (k, v) => { if (!v) return; if (y < 70) nova(); pg.drawText(limpa(k), { x: M, y, size: 10, font: FB, color: rgb(.35, .38, .45) }); const L = quebra(v, F, 10.5, W - 130); L.forEach((l, i) => { if (y < 70) nova(); pg.drawText(l, { x: M + 130, y, size: 10.5, font: F }); y -= 15 }) };
+  pg.drawRectangle({ x: 0, y: 841.89 - 8, width: 595.28, height: 8, color: rgb(.976, .451, .086) });
+  txt('COPEL DISTRIBUIÇÃO' + (D.div ? ' · ' + D.div : ''), { sz: 9, b: true, c: rgb(.4, .42, .48) }); y -= 4;
+  txt('TERMO DE CONCLUSÃO DE OBRA (TCO)', { sz: 17, b: true }); y -= 2;
+  txt('Projeto ' + D.projeto + (D.descricao ? ' · ' + D.descricao : ''), { sz: 11 }); y -= 10;
+  kv('PEP', D.pep); kv('AES', D.aes); kv('OSE', D.ose); kv('Local', D.local); kv('Empreiteira', D.empreiteira); kv('Encarregado', D.encarregado);
+  kv('Empenho / prazo', D.empenho + ' · prazo ' + D.prazo); kv('Execução', 'de ' + D.inicio + ' a ' + D.fim);
+  y -= 6; kv('Postes', D.postes); kv('Vãos', D.vaos); kv('US', D.us); kv('BDO', D.bdo ? D.bdo + ' dia(s) de relatório no Diário de Obra' : '');
+  if (D.mods.length) { y -= 8; txt('Modificações de projeto aprovadas', { b: true }); D.mods.forEach(m => txt('- ' + m)) }
+  if (D.anexos.length) { y -= 8; txt('Documentos anexos à obra', { b: true }); D.anexos.slice(0, 15).forEach(a => txt('- ' + a)) }
+  if (D.pend) { y -= 8; txt('Pendências registradas', { b: true, c: rgb(.7, .1, .1) }); txt(D.pend) }
+  y -= 14;
+  txt(`Declaramos que a obra do projeto ${D.projeto} foi concluída pela ${D.empreiteira}${D.pend ? ', com as pendências acima,' : ''} conforme o projeto e as modificações aprovadas pela Copel, e que o local foi entregue limpo e em condições de operação. A conclusão física aqui registrada não substitui a medição final (BMD) nem a FF emitidas pela fiscalização no SAP.`, { sz: 10.5 });
+  y -= 50; if (y < 140) { nova(); y -= 60 }
+  const linha = (x, rot) => { pg.drawLine({ start: { x, y }, end: { x: x + 210, y }, thickness: .8, color: rgb(.4, .4, .45) }); pg.drawText(limpa(rot), { x, y: y - 14, size: 9.5, font: F, color: rgb(.35, .38, .45) }) };
+  linha(M, 'Responsável da empreiteira'); linha(M + W - 210, 'Fiscal Copel');
+  pg = doc.getPages()[doc.getPageCount() - 1];
+  doc.getPages().forEach((p2, i) => p2.drawText(limpa(`Gerado automaticamente pelo app Fiscalização de Obras em ${dBR(hoje())} · página ${i + 1} de ${doc.getPageCount()}`), { x: M, y: 30, size: 8, font: F, color: rgb(.5, .52, .58) }));
+  return await doc.save();
+}
+async function gerarEnviarTco(o, auto) {
+  try {
+    const bytes = await pdfTco(dadosTco(o));
+    const j = await api(sessObra(o), 'enviarDocumento', { obra: o.id, tipo: 'TCO', pdf: { b64: await blobB64(new Blob([bytes], { type: 'application/pdf' })), nome: 'TCO_' + o.projeto + '.pdf' } });
+    return j.documento;
+  } catch (e) { if (!auto) toast('Não gerou o TCO: ' + msgServidor(e), 1); else console.warn('TCO', e); TCO_FEITO.delete(o.id); return null }
+}
+
+/* ===================== vãos (trechos entre postes): o campo marca o cabo lançado ===================== */
+const CACHE_VAOS = new Map();
+/** Vãos do projeto na planta: árvore mínima entre os postes de cada folha (projeto de rede é radial), preferindo números seguidos. */
+function vaosObra(o) {
+  const P = (o.postes || []).filter(p => p.x != null && p.y != null), sim = simObra(o), SV = sim && Array.isArray(sim.vaos) ? sim.vaos : [];
+  const ck = o.id + ':' + P.map(p => p.n + '@' + p.x + ',' + p.y + ',' + (p.f || 0)).join('|') + '#' + JSON.stringify(SV);
+  if (CACHE_VAOS.has(ck)) return CACHE_VAOS.get(ck);
+  const out = [];
+  // 1º: os vãos reais do projeto, que vêm da simulacao_ps (poste inicial → final) pela ponte
+  if (SV.length) {
+    const pp = n => P.find(p => String(p.n) === String(n));
+    for (const [a, b, m] of SV) {
+      const A = pp(a), B = pp(b), [x, y] = +a <= +b ? [A, B] : [B, A];
+      if (!A || !B) { out.push({ key: 'V:' + (+a <= +b ? a + '-' + b : b + '-' + a), a: String(+a <= +b ? a : b), b: String(+a <= +b ? b : a), f: -1, m, sim: true }); continue }
+      out.push({ key: 'V:' + x.n + '-' + y.n, a: String(x.n), b: String(y.n), f: (x.f || 0) === (y.f || 0) ? (x.f || 0) : -1, x1: x.x, y1: x.y, x2: y.x, y2: y.y, m, sim: true });
+    }
+    CACHE_VAOS.set(ck, out); return out;
+  }
+  // sem simulação ainda: estimativa pela planta (árvore mínima)
+  const folhas = [...new Set(P.map(p => p.f || 0))];
+  for (const f of folhas) {
+    const Q = P.filter(p => (p.f || 0) === f), fo = o.folhas[f] || o.folhas[0] || { w: 2000, h: 1400 };
+    if (Q.length < 2) continue;
+    const d = (a, b) => { const w = Math.hypot((a.x - b.x) * fo.w, (a.y - b.y) * fo.h); return Math.abs(+a.n - +b.n) === 1 ? w * .8 : w };
+    const dentro = new Set([0]); const ds = Q.map((q, j) => j ? [d(Q[0], q), 0] : [0, -1]);
+    while (dentro.size < Q.length) {
+      let m = -1; for (let j = 0; j < Q.length; j++) if (!dentro.has(j) && (m < 0 || ds[j][0] < ds[m][0])) m = j;
+      dentro.add(m); const [a, b] = [Q[ds[m][1]], Q[m]];
+      const [x, y] = +a.n <= +b.n || isNaN(+a.n) ? [a, b] : [b, a];
+      out.push({ key: 'V:' + x.n + '-' + y.n, a: String(x.n), b: String(y.n), f, x1: x.x, y1: x.y, x2: y.x, y2: y.y });
+      for (let j = 0; j < Q.length; j++) if (!dentro.has(j)) { const w = d(Q[m], Q[j]); if (w < ds[j][0]) ds[j] = [w, m] }
+    }
+  }
+  CACHE_VAOS.set(ck, out); if (CACHE_VAOS.size > 60) CACHE_VAOS.delete(CACHE_VAOS.keys().next().value);
+  return out;
+}
+function linhasVaos(o, f, sel) {
+  const IV = ((S.idx || {})[o.id] || {}).vaos || {};
+  return vaosObra(o).filter(v => v.f === f && v.x1 != null).map(v => Object.assign({}, v, { cls: (IV[v.key] && IV[v.key].tipo === 'cabo' ? 'ok' : '') + (IV[v.key] && IV[v.key].pendente ? ' pend' : '') + (sel === v.key ? ' sel' : '') }));
+}
+function infoVao(o, k) {
+  const IV = ((S.idx || {})[o.id] || {}).vaos || {}, r = IV[k];
+  toast(`Vão ${k.slice(2).replace('-', '–')} · ${r && r.tipo === 'cabo' ? 'cabo lançado em ' + dBR(r.dataExec) + (r.nome ? ' por ' + r.nome : '') : 'cabo ainda não lançado'}`);
+}
+/** Campo: toca no vão → marca o cabo lançado (ou desfaz). Vai pela fila, como os postes. */
+function abrirVao(o, k) {
+  const I = S.idx[o.id], r = (I.vaos || {})[k], feito = r && r.tipo === 'cabo';
+  openLayer(`<div class="ov"><div class="box" style="max-width:420px"><h2>Vão ${esc(k.slice(2).replace('-', '–'))}</h2>
+    <div class="small muted" style="margin-bottom:10px">${(vaosObra(o).find(v => v.key === k) || {}).m ? `Comprimento no projeto: ${fmt1((vaosObra(o).find(v => v.key === k) || {}).m)} m. ` : ''}${feito ? `Cabo lançado em ${dBR(r.dataExec)}${r.nome ? ' · ' + esc(r.nome) : ''}` : 'Trecho entre os dois postes. Marque quando o cabo estiver lançado.'}</div>
+    ${feito ? '' : `<label class="f">Data do lançamento</label><input class="i" type="date" id="vdt" value="${hoje()}" max="${hoje()}"><label class="f">Observação (opcional)</label><input class="i" id="vobs" placeholder="ex.: cabo 1/0 CAA, 3 fases">`}
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="vx">Fechar</button><button class="btn ${feito ? 'ghost' : 'pri'}" id="vok">${feito ? 'Desmarcar (não lançado)' : '✓ Cabo lançado'}</button></div></div></div>`);
+  $('#vx').onclick = closeLayer;
+  $('#vok').onclick = async () => {
+    const reg = { id: uid(), obra: o.id, poste: k, tipo: feito ? 'cabonao' : 'cabo', alt: [], obs: feito ? '' : ($('#vobs').value || '').trim(), gps: null,
+      dataExec: feito ? hoje() : ($('#vdt').value || hoje()), marcadoEm: new Date().toISOString(), nome: S.nome, empresa: empresaCampo(o) };
+    const item = { pref: o.pref, registro: reg, fotoB64: null, fotoLocal: null };
+    try { await IDB.set('fila:' + reg.id, item) } catch (e) { }
+    S.fila.push(item); reindex(); closeLayer(); VIEWER && VIEWER.refresh(); updFbot();
+    toast(feito ? 'Vão desmarcado' : 'Cabo lançado no vão ' + k.slice(2).replace('-', '–'));
+    enviarFila();
+  };
+}
+
+/* ===================== fotos em massa: o nome do arquivo diz de qual poste é ===================== */
+/** "P12.jpg", "poste 12 (2).jpg", "PS-012_frente.jpg", "12.jpg", "12-1.jpeg", "A1.jpg" → poste do projeto (só aceita poste que existe). */
+function posteDoNome(nome, o) {
+  const base = String(nome || '').replace(/\.[a-z0-9]{2,5}$/i, ''), existe = n => (o.postes || []).find(p => String(p.n).toUpperCase() === String(n).toUpperCase());
+  const tenta = [
+    /(?:^|[^a-z])(?:ps|pt|p|poste|pst)[\s._#º°-]*0*([0-9]{1,4}|a[0-9]{1,3})(?![0-9])/i,
+    /(?:^|[^a-z0-9])(a[0-9]{1,3})(?![0-9])/i,
+    /^0*([0-9]{1,4})(?:$|[^0-9])/
+  ];
+  for (const rx of tenta) { const m = base.match(rx); if (m) { const p = existe(m[1].replace(/^0+(?=\d)/, '')); if (p) return 'P' + p.n } }
+  // um único número no nome (sem cara de data ou contador de câmera): só vale se for poste do projeto
+  const nums = (base.match(/(?<![0-9])[0-9]{1,4}(?![0-9])/g) || []);
+  if (nums.length === 1 && !/^(img|dsc|pxl|wp|vid|photo|foto)[_-]?\d/i.test(base)) { const p = existe(+nums[0]); if (p) return 'P' + p.n }
+  return '';
+}
+let FM = null;
+function fotosEmMassa(o) {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.multiple = true;
+  i.onchange = async () => {
+    const fs = [...i.files]; if (!fs.length) return;
+    FM = { obra: o.id, itens: [], tipo: 'foto' };
+    openLayer(`<div class="ov"><div class="box" style="max-width:720px"><h2>Fotos em massa · ${esc(o.projeto)}</h2><div class="small muted" id="fmst">Lendo ${fs.length} foto(s)…</div></div></div>`);
+    for (const f of fs) {
+      try { const p = await prepFoto(f); FM.itens.push({ nome: f.name, key: posteDoNome(f.name, o), blob: p.blob, url: URL.createObjectURL(p.blob), gps: p.gps, data: p.data }) }
+      catch (e) { FM.itens.push({ nome: f.name, erro: true }) }
+      const st = $('#fmst'); st && (st.textContent = `Lendo ${FM.itens.length} de ${fs.length}…`);
+    }
+    telaFotosMassa(o);
+  };
+  i.click();
+}
+function telaFotosMassa(o) {
+  const F = FM, ok = F.itens.filter(x => !x.erro), achou = ok.filter(x => x.key).length;
+  const opts = sel => `<option value="">— não identificado (não envia)</option>` + o.postes.map(p => `<option value="P${esc(p.n)}" ${sel === 'P' + p.n ? 'selected' : ''}>Poste ${esc(p.n)}</option>`).join('');
+  openLayer(`<div class="ov"><div class="box" style="max-width:720px"><h2>Fotos em massa · ${esc(o.projeto)}</h2>
+    <div class="small" style="margin-bottom:8px"><b>${achou} de ${ok.length}</b> foto(s) reconhecida(s) pelo nome do arquivo (ex.: <code>P12.jpg</code>, <code>poste 12.jpg</code>, <code>12-1.jpg</code>). Confira e corrija o poste se precisar.</div>
+    <div class="fmtipo"><label><input type="radio" name="fmt" value="foto" ${F.tipo === 'foto' ? 'checked' : ''}> Só guardar a foto no poste (não muda o status)</label><label><input type="radio" name="fmt" value="conforme" ${F.tipo === 'conforme' ? 'checked' : ''}> Registrar o poste como <b>executado conforme projeto</b> (só os ainda não executados)</label></div>
+    <div class="fmg">${F.itens.map((x, i) => x.erro ? `<div class="fmi bad"><div class="small">${esc(x.nome)}<br>não é uma imagem válida</div></div>` : `<div class="fmi ${x.key ? '' : 'sem'}"><img src="${x.url}"><div class="small" title="${esc(x.nome)}">${esc(x.nome)}</div><select class="i" data-fm="${i}">${opts(x.key)}</select>${x.data ? `<div class="small muted">${dBR(x.data)}${x.gps ? ' · GPS' : ''}</div>` : ''}</div>`).join('')}</div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="fmx">Cancelar</button><button class="btn pri" id="fmok">Enviar ${achou} foto(s)</button></div></div></div>`);
+  $$('[data-fm]').forEach(s => s.onchange = () => { F.itens[+s.dataset.fm].key = s.value; telaFotosMassa(o) });
+  $$('[name=fmt]').forEach(r => r.onchange = () => { F.tipo = r.value });
+  $('#fmx').onclick = () => { FM = null; closeLayer() };
+  $('#fmok').onclick = async e => {
+    const L = F.itens.filter(x => !x.erro && x.key); if (!L.length) return toast('Nenhuma foto com poste definido', 1);
+    const b = e.currentTarget; b.disabled = true; b.textContent = 'Preparando…';
+    const I = S.idx[o.id]; let n = 0, viraFoto = 0;
+    for (const x of L) {
+      const st = I.postes.get(x.key), jaExec = st && st.last && EXEC.has(st.last.tipo);
+      let tipo = F.tipo; if (tipo === 'conforme' && jaExec) { tipo = 'foto'; viraFoto++ }
+      const reg = { id: uid(), obra: o.id, poste: x.key, tipo, alt: [], obs: 'Foto em massa: ' + x.nome, gps: x.gps ? Object.assign({ origem: 'foto' }, x.gps) : null,
+        dataExec: x.data && x.data <= hoje() ? x.data : hoje(), marcadoEm: new Date(Date.now() + n).toISOString(), nome: S.nome, empresa: empresaCampo(o) };
+      const fotoB64 = await blobB64(x.blob);
+      const item = { pref: o.pref, registro: reg, fotoB64, fotoLocal: 'data:image/jpeg;base64,' + fotoB64 };
+      try { await IDB.set('fila:' + reg.id, item) } catch (er) { }
+      S.fila.push(item); n++;
+    }
+    FM = null; closeLayer(); reindex(); render(true);
+    toast(`${n} foto(s) guardada(s) e enviando${viraFoto ? ` · ${viraFoto} de poste já executado entraram só como foto` : ''}`);
+    enviarFila();
+  };
+}
+
+/* ===================== anexos da obra (licença, autorização, ART, croqui...) ===================== */
+const TIPOS_ANX = ['Licença ambiental', 'Autorização de passagem', 'Autorização da prefeitura / DER', 'ART', 'Croqui', 'Foto', 'Outro'];
+const anexosObra = o => o ? S.sess.filter(s => s.pref === o.pref).flatMap(s => (S.raw[s.pref] || {}).anexos || []).filter(a => a.obra === o.id).sort((a, b) => String(b.enviadoEm).localeCompare(String(a.enviadoEm))) : [];
+const tamTx = n => n > 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const iconeAnx = m => /pdf/.test(m) ? '📄' : /^image/.test(m) ? '🖼️' : /sheet|excel|csv/.test(m) ? '📊' : /word|document/.test(m) ? '📝' : '📎';
+function anexosHtml(o) {
+  const L = anexosObra(o), s = sessObra(o) || {};
+  const pode = a => s.papel === 'gestor' || (s.papel === 'empreiteira' ? norm(a.empresa) === norm(s.empresa) : a.empresa === 'Copel');
+  if (!L.length) return '<div class="small muted" style="margin-top:6px">Nenhum anexo. Guarde aqui licença, autorização de passagem, ART, croqui e o que mais a obra precisar: a Copel e a empreiteira veem.</div>';
+  return `<div class="anxl">${L.map(a => `<div class="anx"><button class="anxa" data-ab="${esc(a.id)}" title="Abrir"><span class="ic">${iconeAnx(a.mime)}</span><span style="min-width:0"><b>${esc(a.nome)}</b><span class="small muted">${esc(a.tipo)} · ${tamTx(a.tamanho)} · ${dBR(a.enviadoEm)} · ${esc(a.enviadoPor || a.empresa)}${a.empresa && a.enviadoPor ? ' (' + esc(a.empresa) + ')' : ''}</span>${a.obs ? `<span class="small">${esc(a.obs)}</span>` : ''}</span></button>${pode(a) ? `<button class="btn sm ghost" data-ar="${esc(a.id)}" title="Remover">×</button>` : ''}</div>`).join('')}</div>`;
+}
+function formAnexoHtml() {
+  return `<div class="anxf"><select class="i" id="anxtp">${TIPOS_ANX.map(t => `<option>${esc(t)}</option>`).join('')}</select><input class="i" id="anxobs" placeholder="observação (opcional): nº da licença, validade…"><label class="btn sm pri" style="text-align:center;cursor:pointer">+ Escolher arquivo(s)<input type="file" id="anxfile" multiple hidden></label><div class="small muted" id="anxst"></div></div>`;
+}
+function ligarAnexos(o, root, depois) {
+  const st = $('#anxst', root);
+  $('#anxfile', root) && ($('#anxfile', root).onchange = async e => {
+    const fs = [...e.target.files]; if (!fs.length) return;
+    const tipo = $('#anxtp', root).value, obs = $('#anxobs', root).value;
+    let ok = 0;
+    for (const f of fs) {
+      if (f.size > 15 * 1048576) { toast(`${f.name}: maior que 15 MB`, 1); continue }
+      st.textContent = `Enviando ${f.name}…`;
+      try { await api(sessObra(o), 'enviarAnexo', { obra: o.id, tipo, obs, nome: f.name, mime: f.type || 'application/octet-stream', b64: await blobB64(f), nomePessoa: S.nome }); ok++ }
+      catch (er) { toast(`${f.name}: ${er.rede ? 'sem sinal, tente de novo com internet' : msgServidor(er)}`, 1) }
+    }
+    st.textContent = ''; if (ok) { toast(ok + ' anexo(s) guardado(s)'); await sincronizar(); depois() }
+  });
+  $$('[data-ab]', root).forEach(b => b.onclick = async () => {
+    const a = anexosObra(o).find(x => x.id === b.dataset.ab); if (!a) return; b.disabled = true;
+    try {
+      const j = await api(sessObra(o), 'anexoArq', { id: a.id });
+      const blob = new Blob([b64Bytes(j.b64)], { type: j.mime || a.mime }), url = URL.createObjectURL(blob);
+      if (/^image/.test(blob.type)) lightbox(url);
+      else { const w = window.open(url, '_blank'); if (!w) { const el = document.createElement('a'); el.href = url; el.download = a.nome; document.body.appendChild(el); el.click(); el.remove() } }
+      setTimeout(() => URL.revokeObjectURL(url), 120000);
+    } catch (er) { toast('Não abriu: ' + msgServidor(er), 1) }
+    b.disabled = false;
+  });
+  $$('[data-ar]', root).forEach(b => b.onclick = async () => {
+    if (!b.dataset.conf) { b.dataset.conf = 1; b.textContent = 'Remover?'; return }
+    b.disabled = true;
+    try { await api(sessObra(o), 'removerAnexo', { id: b.dataset.ar }); toast('Anexo removido'); await sincronizar(); depois() } catch (er) { b.disabled = false; toast(msgServidor(er), 1) }
+  });
+}
+function cardAnexos(o, el) {
+  const n = anexosObra(o).length;
+  el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">Anexos da obra${n ? ' · ' + n : ''}</h3><button class="btn sm ghost" id="anxadd">+ Anexar</button></div>
+    <div id="anxfw" hidden>${formAnexoHtml()}</div>${anexosHtml(o)}`;
+  $('#anxadd', el).onclick = () => { $('#anxfw', el).hidden = !$('#anxfw', el).hidden };
+  ligarAnexos(o, el, () => { const c = $('#anxobra'); c && cardAnexos(getObra(o.id), c) });
+}
+function painelAnexos(o) {
+  openLayer(`<div class="ov"><div class="box" style="max-width:560px"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">Anexos · ${esc(o.projeto)}</h2><button class="btn sm ghost" id="ax">×</button></div>
+    ${formAnexoHtml()}${anexosHtml(o)}</div></div>`);
+  $('#ax').onclick = () => { closeLayer(); render() };
+  ligarAnexos(o, $('#layer'), () => painelAnexos(getObra(o.id)));
+}
+
+/* ===================== modificações de projeto (empreiteira propõe em campo, Copel aprova) ===================== */
+let PLACE_CB = null, MODF = null;
+const todasMods = () => S.sess.flatMap(s => ((S.raw[s.pref] || {}).mods || []).map(m => Object.assign({ pref: s.pref }, m, { itens: Array.isArray(m.itens) ? m.itens : [], fotos: Array.isArray(m.fotos) ? m.fotos : [] })));
+const modsObra = o => o ? todasMods().filter(m => m.obra === o.id && m.pref === o.pref).sort((a, b) => String(b.propostoEm).localeCompare(String(a.propostoEm))) : [];
+const modsPendentes = () => todasMods().filter(m => m.status === 'proposta' && getObra(m.obra) && ['gestor', 'fiscal'].includes((sessDe(m.pref) || {}).papel));
+const MOD_TIPO = { suprimir: 'Suprimir poste', deslocar: 'Deslocar poste', acrescentar: 'Acrescentar poste', alterar: 'Alterar estrutura / material' };
+const MOD_ST = { proposta: ['aguardando a Copel', '#7e22ce', '#f3e8ff'], aprovada: ['aprovada', '#15803d', '#dcfce7'], reprovada: ['reprovada', '#b91c1c', '#fee2e2'] };
+function modItemTx(it) {
+  const onde = it.x != null ? ' · marcado na planta' + (it.folha ? ' (folha ' + (it.folha + 1) + ')' : '') : '';
+  const gps = it.gps ? ' · GPS ±' + (it.gps.precisao || '?') + ' m' : '';
+  return `<b>${esc(MOD_TIPO[it.tipo] || it.tipo)}</b>${it.poste ? ' ' + esc(it.poste) : ''}${it.desc ? ' — ' + esc(it.desc) : ''}<span class="muted">${onde}${gps}</span>`;
+}
+function modHtml(o, m) {
+  const st = MOD_ST[m.status] || [m.status, '#334155', '#f1f5f9'];
+  const sess = sessObra(o) || {}, analisa = m.status === 'proposta' && ['gestor', 'fiscal'].includes(sess.papel);
+  const cancela = m.status === 'proposta' && sess.papel === 'empreiteira';
+  return `<div class="modc" data-mod="${esc(m.id)}"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><span class="small muted">${dBR(m.propostoEm)} · ${esc(m.propostoPor || '')}${m.empresa ? ' · ' + esc(m.empresa) : ''}</span><span class="chip" style="background:${st[2]};color:${st[1]}">${st[0]}</span></div>
+   <ul class="modl">${m.itens.map(it => `<li>${modItemTx(it)}</li>`).join('')}</ul>
+   <div class="small"><b>Justificativa:</b> ${esc(m.justificativa || '')}</div>
+   ${m.fotos.length ? `<div class="modf">${m.fotos.map(id => `<img loading="lazy" data-id="${esc(id)}" data-full="${esc(driveImg(id, 1600))}" src="${esc(driveImg(id, 240))}">`).join('')}</div>` : ''}
+   ${m.status === 'reprovada' && m.motivo ? `<div class="small" style="color:#b91c1c;margin-top:4px"><b>Motivo:</b> ${esc(m.motivo)}</div>` : ''}
+   ${m.status === 'aprovada' && m.analisadoPor ? `<div class="small muted" style="margin-top:4px">Aprovada por ${esc(m.analisadoPor)} em ${dBR(m.analisadoEm)}</div>` : ''}
+   ${analisa ? `<div class="modact"><button class="btn sm" data-ap="${esc(m.id)}" style="background:var(--ok);color:#fff">Aprovar e aplicar no projeto</button><button class="btn sm ghost" data-rp="${esc(m.id)}">Reprovar</button></div>` : ''}
+   ${cancela ? `<div class="modact"><button class="btn sm ghost" data-cx="${esc(m.id)}">Cancelar proposta</button></div>` : ''}</div>`;
+}
+function ligarMods(o, root, depois) {
+  $$('.modf img', root).forEach(im => { imgFallback(im); im.onclick = () => lightbox(im.dataset.full, im.dataset.id) });
+  const enviar = async (b, acao, dados, okTx) => { b.disabled = true; try { await api(sessObra(o), acao, dados); toast(okTx); await sincronizar(); depois && depois() } catch (e) { b.disabled = false; toast(msgServidor(e), 1) } };
+  $$('[data-ap]', root).forEach(b => b.onclick = () => {
+    if (!b.dataset.conf) { b.dataset.conf = 1; b.textContent = 'Confirmar: o projeto será alterado'; return }
+    enviar(b, 'analisarModificacao', { id: b.dataset.ap, decisao: 'aprovar', nome: S.nome }, 'Modificação aprovada e aplicada no projeto');
+  });
+  $$('[data-rp]', root).forEach(b => b.onclick = () => {
+    const box = b.closest('.modc'); if ($('.modmot', box)) return;
+    const d = document.createElement('div'); d.className = 'modmot';
+    d.innerHTML = `<textarea class="i" rows="2" placeholder="Motivo da reprovação (a empreiteira vai ver)"></textarea><button class="btn sm" style="background:var(--bad);color:#fff;margin-top:6px">Reprovar</button>`;
+    box.appendChild(d); $('textarea', d).focus();
+    $('button', d).onclick = e => enviar(e.currentTarget, 'analisarModificacao', { id: b.dataset.rp, decisao: 'reprovar', motivo: $('textarea', d).value, nome: S.nome }, 'Modificação reprovada');
+  });
+  $$('[data-cx]', root).forEach(b => b.onclick = () => enviar(b, 'cancelarModificacao', { id: b.dataset.cx }, 'Proposta cancelada'));
+}
+/** Cartão na página da obra (gestão). */
+function cardMods(o, el) {
+  const L = modsObra(o), pend = L.filter(m => m.status === 'proposta').length, copel = papelObra(o) !== 'empreiteira';
+  const pode = copel ? ['gestor', 'fiscal'].includes(papelObra(o)) : true;
+  el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0">Modificações de projeto${pend ? ` <span class="chip" style="background:#f3e8ff;color:#7e22ce">${pend} aguardando</span>` : ''}</h3>
+    ${pode ? `<button class="btn sm ghost" id="modnova">${copel ? '+ Lançar modificação' : '+ Propor modificação'}</button>` : ''}</div>
+   ${L.length ? L.slice(0, 6).map(m => modHtml(o, m)).join('') : `<div class="small muted" style="margin-top:6px">${copel ? 'Nenhuma. Quando a empreiteira propuser uma mudança (suprimir, deslocar ou acrescentar poste, trocar estrutura), ela aparece aqui para aprovar.' : 'Nenhuma. Se em campo o projeto precisar mudar, proponha aqui; a Copel aprova antes de valer.'}</div>`}
+   ${L.length > 6 ? `<div class="small muted">+ ${L.length - 6} anterior(es)</div>` : ''}`;
+  ligarMods(o, el, () => { const c = $('#modsobra'); c && cardMods(getObra(o.id), c) });
+  $('#modnova') && ($('#modnova').onclick = () => formMod(o));
+}
+/** Campo (celular): lista + botão de propor, numa tela por cima da planta. */
+function painelMods(o) {
+  const L = modsObra(o);
+  openLayer(`<div class="ov"><div class="box" style="max-width:560px"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">Modificações · ${esc(o.projeto)}</h2><button class="btn sm ghost" id="mx">×</button></div>
+    <button class="btn pri" id="modnova" style="width:100%;margin:12px 0">${souCopel() ? '+ Lançar modificação' : '+ Propor modificação de projeto'}</button>
+    <div id="modlist">${L.length ? L.map(m => modHtml(o, m)).join('') : '<div class="small muted">Nenhuma modificação nesta obra.</div>'}</div></div></div>`);
+  $('#mx').onclick = closeLayer;
+  $('#modnova').onclick = () => formMod(o);
+  ligarMods(o, $('#layer'), () => painelMods(getObra(o.id)));
+}
+function formMod(o, manter) {
+  if (!manter || !MODF || MODF.obra !== o.id) MODF = { obra: o.id, itens: [], just: '', fotos: [] };
+  const F = MODF, copel = souCopel() && papelObra(o) !== 'empreiteira';
+  const opts = sel => `<option value="">poste…</option>` + o.postes.map(p => `<option ${String(sel) === String(p.n) ? 'selected' : ''}>${esc(p.n)}</option>`).join('');
+  const itemHtml = (it, i) => `<div class="modi"><div style="display:flex;justify-content:space-between;align-items:center"><b>${i + 1}. ${esc(MOD_TIPO[it.tipo])}</b><button class="btn sm ghost" data-del="${i}">remover</button></div>
+    ${it.tipo !== 'acrescentar' ? `<select class="i" data-pn="${i}">${opts(it.poste)}</select>` : ''}
+    ${it.tipo === 'suprimir' ? '' : `<input class="i" data-ds="${i}" value="${esc(it.desc || '')}" placeholder="${it.tipo === 'alterar' ? 'o que muda (ex.: estrutura N3 por N4, poste 11/300 por 12/400)' : it.tipo === 'acrescentar' ? 'estrutura / tipo do poste novo' : 'detalhe (opcional): ex. 8 m para frente por causa da entrada da garagem'}">`}
+    ${it.tipo === 'deslocar' || it.tipo === 'acrescentar' ? `<div class="modloc"><button class="btn sm ghost" data-pl="${i}">📍 ${it.x != null ? 'Marcado na planta ✓ (trocar)' : 'Marcar na planta'}</button><button class="btn sm ghost" data-gp="${i}">🛰️ ${it.gps ? 'GPS ✓ ±' + (it.gps.precisao || '?') + ' m' : 'Usar meu GPS aqui'}</button></div>` : ''}</div>`;
+  openLayer(`<div class="ov"><div class="box" style="max-width:560px"><h2>${copel ? 'Lançar' : 'Propor'} modificação · ${esc(o.projeto)}</h2>
+    <div class="small muted" style="margin-bottom:8px">${copel ? 'Lançada pela Copel, a modificação já vale ao salvar.' : 'A Copel (fiscal ou gestor) analisa. Enquanto isso o projeto continua como está.'}</div>
+    <div id="mitens">${F.itens.map(itemHtml).join('')}</div>
+    <div class="modtipos">${Object.entries(MOD_TIPO).map(([k, t]) => `<button class="btn sm ghost" data-tp="${k}">+ ${esc(t)}</button>`).join('')}</div>
+    <label class="f">Justificativa</label><textarea class="i" id="mjust" rows="3" placeholder="Por que precisa mudar? (ex.: proprietário não autorizou, interferência com rede de água, terreno não permite)">${esc(F.just)}</textarea>
+    <label class="f">Fotos (até 4)</label><input type="file" accept="image/*" multiple id="mfotos"><div class="modf" id="mprev">${F.fotos.map(f => `<img src="${f.url}">`).join('')}</div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn ghost" id="mcx">Cancelar</button><button class="btn pri" id="mok">${copel ? 'Salvar e aplicar' : 'Enviar para a Copel'}</button></div></div></div>`);
+  const ler = () => { F.just = $('#mjust').value; $$('[data-pn]').forEach(e => F.itens[+e.dataset.pn].poste = e.value); $$('[data-ds]').forEach(e => F.itens[+e.dataset.ds].desc = e.value) };
+  $$('[data-tp]').forEach(b => b.onclick = () => { ler(); F.itens.push({ tipo: b.dataset.tp }); formMod(o, true) });
+  $$('[data-del]').forEach(b => b.onclick = () => { ler(); F.itens.splice(+b.dataset.del, 1); formMod(o, true) });
+  $$('[data-pl]').forEach(b => b.onclick = () => {
+    ler(); const i = +b.dataset.pl; closeLayer();
+    if (!VIEWER || VIEWER.obraId !== o.id) { toast('Abra a planta da obra para marcar', 1); return formMod(o, true) }
+    PLACE_CB = p => { Object.assign(F.itens[i], { x: +p.x.toFixed(5), y: +p.y.toFixed(5), folha: FOLHA }); formMod(o, true) };
+    VIEWER.setPlacing(true, F.itens[i].tipo === 'acrescentar' ? 'Toque na planta onde vai o poste novo' : 'Toque na planta na posição nova do poste');
+  });
+  $$('[data-gp]').forEach(b => b.onclick = async () => { ler(); b.disabled = true; b.textContent = 'Pegando o GPS…'; const g = await pegarGps(); if (!g) { toast('Não consegui o GPS. Confira a permissão de localização.', 1); b.disabled = false; return } F.itens[+b.dataset.gp].gps = g; formMod(o, true) });
+  $('#mfotos').onchange = async e => {
+    ler(); for (const f of [...e.target.files].slice(0, 4 - F.fotos.length)) { try { const p = await prepFoto(f); F.fotos.push({ blob: p.blob, url: URL.createObjectURL(p.blob) }) } catch (er) { toast('Foto inválida: ' + f.name, 1) } }
+    formMod(o, true);
+  };
+  $('#mcx').onclick = () => { MODF = null; closeLayer() };
+  $('#mok').onclick = async e => {
+    ler(); const b = e.currentTarget;
+    if (!F.itens.length) return toast('Inclua pelo menos uma alteração', 1);
+    const falta = F.itens.findIndex(it => (it.tipo !== 'acrescentar' && !it.poste) || ((it.tipo === 'deslocar' || it.tipo === 'acrescentar') && it.x == null && !it.gps) || ((it.tipo === 'alterar' || it.tipo === 'acrescentar') && !String(it.desc || '').trim()));
+    if (falta >= 0) return toast(`Complete o item ${falta + 1}: ${F.itens[falta].tipo !== 'acrescentar' && !F.itens[falta].poste ? 'escolha o poste' : (F.itens[falta].x == null && !F.itens[falta].gps && F.itens[falta].tipo !== 'alterar') ? 'marque na planta ou pelo GPS' : 'descreva o que muda'}`, 1);
+    if (F.just.trim().length < 5) return toast('Escreva a justificativa', 1);
+    b.disabled = true; b.textContent = 'Enviando…';
+    try {
+      const fotos = []; for (const f of F.fotos) fotos.push({ b64: await blobB64(f.blob) });
+      const j = await api(sessObra(o), 'proporModificacao', { obra: o.id, itens: F.itens, justificativa: F.just, fotos, nome: S.nome });
+      MODF = null; closeLayer(); toast(j.status === 'aprovada' ? 'Modificação aplicada no projeto' : 'Proposta enviada para a Copel');
+      await sincronizar(); render();
+    } catch (er) { b.disabled = false; b.textContent = copel ? 'Salvar e aplicar' : 'Enviar para a Copel'; toast(er.rede ? 'Sem sinal: a proposta precisa de internet para enviar. Tente de novo quando tiver sinal.' : msgServidor(er), 1) }
+  };
+}
+/** Toque num poste suprimido ou numa marcação proposta: explica, não abre registro. */
+function infoMarcaMod(k) {
+  if (!k || !/^(S|M):/.test(k)) return false;
+  if (k.startsWith('S:')) toast('Poste ' + k.slice(2) + ' suprimido por modificação de projeto aprovada');
+  else { const [, id, i] = k.split(':'); const m = todasMods().find(x => x.id === id); const it = m && m.itens[+i]; toast(it ? (MOD_TIPO[it.tipo] + (it.poste ? ' ' + it.poste : '') + ' · aguardando a Copel') : 'Modificação aguardando a Copel') }
+  return true;
+}
+
 function cardRede(o, el) {
   const r = chaveResumo(o);
   el.innerHTML = `<h3>Rede · chave que desliga o trecho</h3>${r.ok ? chaveHtml(r.c) : `<div class="small muted">${esc(r.tx)}</div>`}
@@ -1503,18 +2055,21 @@ function vFobra(app) {
   if (!o) { app.innerHTML = `<div class="fcard empty" style="margin:16px">Obra não encontrada. <a href="#campo">Voltar</a></div>`; return }
   if (!S.nome) { pedirNome(() => render()); return }
   const foco = S.focoPde && S.focoPde.obra === o.id ? S.focoPde : null;
-  app.innerHTML = `<div class="fobra"><div class="fbar"><a href="#campo" class="btn sm ghost" style="text-decoration:none">←</a><div style="flex:1;min-width:0"><b>${esc(o.projeto)}</b><div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(o.descricao || '')} · ${esc(o.empreiteira || '')}</div></div>${o.pdf ? `<a class="btn sm ghost" href="${esc(driveVer(o.pdf.id))}" target="_blank" rel="noopener" style="text-decoration:none">PDF</a>` : ''}</div>
+  app.innerHTML = `<div class="fobra"><div class="fbar"><a href="#campo" class="btn sm ghost" style="text-decoration:none">←</a><div style="flex:1;min-width:0"><b>${esc(o.projeto)}</b><div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(o.descricao || '')} · ${esc(o.empreiteira || '')}</div></div>${o.pdf ? `<a class="btn sm ghost" href="${esc(driveVer(o.pdf.id))}" target="_blank" rel="noopener" style="text-decoration:none">PDF</a>` : ''}<button class="btn sm ghost" id="fmbt" title="Fotos em massa">📷</button><button class="btn sm ghost" id="anxbt">Anexos${anexosObra(o).length ? ' · ' + anexosObra(o).length : ''}</button></div>
    ${foco ? `<div class="pdefoco"><b>${esc(foco.rot)}</b> · ${foco.postes.length} poste(s) destacado(s) na planta<button class="btn sm ghost" id="fcx">×</button></div>` : ''}
-   <div id="vw"></div><div class="fbot"><div style="flex:1" id="fsum"></div>${minhaFuncao() === 'encarregado' ? '' : souCopel() ? '<button class="btn sm ghost" id="pdebt">DEC voluntário</button>' : '<button class="btn sm ghost" id="pdebt">PDE/PLV</button>'}<button class="btn sm dk" id="novo">+ Poste não previsto</button></div></div>`;
+   <div id="vw"></div><div class="fbot"><div style="flex:1" id="fsum"></div>${minhaFuncao() === 'encarregado' ? '' : souCopel() ? '<button class="btn sm ghost" id="pdebt">DEC voluntário</button>' : '<button class="btn sm ghost" id="pdebt">PDE/PLV</button>'}<button class="btn sm ghost" id="modbt" title="Modificação de projeto">✎ Modificar${modsObra(o).filter(m => m.status === 'proposta').length ? ' · ' + modsObra(o).filter(m => m.status === 'proposta').length : ''}</button><button class="btn sm dk" id="novo">+ Poste não previsto</button></div></div>`;
   FOLHA = 0;
   if (foco) { const f0 = folhaDe(o, foco.postes[0]); if (f0 > 0) FOLHA = f0 }
   const marcar = foco ? new Set(foco.postes) : null;
-  VIEWER = montarPlanta(o, { onMarker: k => abrirPoste(o, k), onPlace: p => { VIEWER.setPlacing(false); abrirPoste(o, null, p) },
+  VIEWER = montarPlanta(o, { onLine: k => abrirVao(o, k), onMarker: k => { if (!infoMarcaMod(k)) abrirPoste(o, k) }, onPlace: p => { VIEWER.setPlacing(false); if (PLACE_CB) { const cb = PLACE_CB; PLACE_CB = null; cb(p) } else abrirPoste(o, null, p) },
     decorar: marcar ? (L => L.map(m => marcar.has(m.key) ? Object.assign({}, m, { cls: (m.cls || '') + ' pdesel' }) : m)) : null });
   $('#fcx') && ($('#fcx').onclick = () => { S.focoPde = null; render() });
   if (S.abrirPde === o.id) { S.abrirPde = null; setTimeout(() => iniciarPde(o), 50) }
   $('#novo').onclick = () => { VIEWER.setPlacing(!VIEWER.placing, 'Toque na planta onde ficou o poste novo') };
   $('#pdebt') && ($('#pdebt').onclick = () => iniciarPde(o));
+  $('#modbt').onclick = () => painelMods(o);
+  $('#anxbt').onclick = () => painelAnexos(o);
+  $('#fmbt').onclick = () => fotosEmMassa(o);
   updFbot();
   if (PDE_CORRIGIR && PDE_CORRIGIR.obra === o.id) { const b = PDE_CORRIGIR; PDE_CORRIGIR = null; iniciarPde(o, b); return }
   const rasc = lsGet('fisc.rascunho', null);
@@ -1522,7 +2077,7 @@ function vFobra(app) {
 }
 function updFbot() {
   const o = S.obras.find(x => x.id === S.obraId); const el = $('#fsum'); if (!o || !el) return; const I = S.idx[o.id];
-  el.innerHTML = `<b>${I.exec}/${I.tot}</b> exec. · <b style="color:var(--ok)">${I.fis}</b> fisc. · <b style="color:var(--or)">${fmt1(I.pct * 100)}%</b>${I.pend ? ` · <span class="small muted">${I.pend} a enviar</span>` : ''}<div class="bar" style="margin-top:4px"><i class="b-ok" style="width:${I.ok / (I.tot || 1) * 100}%"></i><i class="b-alt" style="width:${I.alt / (I.tot || 1) * 100}%"></i><i class="b-bad" style="width:${I.bad / (I.tot || 1) * 100}%"></i></div>`
+  el.innerHTML = `<b>${I.exec}/${I.tot}</b> exec. · <b style="color:var(--ok)">${I.fis}</b> fisc.${I.vaosTot ? ` · <b>${I.vaosOk}/${I.vaosTot}</b> vãos` : ''} · <b style="color:var(--or)">${fmt1(I.pct * 100)}%</b>${I.pend ? ` · <span class="small muted">${I.pend} a enviar</span>` : ''}<div class="bar" style="margin-top:4px"><i class="b-ok" style="width:${I.ok / (I.tot || 1) * 100}%"></i><i class="b-alt" style="width:${I.alt / (I.tot || 1) * 100}%"></i><i class="b-bad" style="width:${I.bad / (I.tot || 1) * 100}%"></i></div>`
 }
 
 /* ---------- câmera dentro do app ---------- */
@@ -1986,7 +2541,9 @@ function iniSupEmp() {
   const rep = ativasIni().filter(o => S.idx[o.id].rep);
   const dp = docsPend();
   const strip = stripIni([[dev.length, 'devolvidos', 'bad', 'h-dev'], [hj.length, 'hoje', '', 'h-hoje'], [am.length, 'amanhã', '', 'h-am'], [sol.length + am.filter(d => d.status === 'solicitado').length, 'com o fiscal', '', 'h-sol'], [prog.length, 'obras sem PDE', 'or', 'h-prog'], [dp, 'para assinar', dp ? 'or' : '', 'h-doc']]);
+  const semEnc = equipeMinha().some(e => e.ativo) ? ativasIni().filter(o => !o.encarregado) : [];
   const html = strip + `<div class="hcol">
+    ${semEnc.length ? secIni('h-desp', `Obras sem encarregado (${semEnc.length})`, `<a class="fcard" href="#equipe" style="display:block;text-decoration:none;color:inherit;background:#fff7ed;border:1px solid #fed7aa"><b>👷 Despachar ${semEnc.length} obra(s) para os encarregados</b><div class="small muted">Enquanto não despachar, toda a equipe vê a obra.</div></a>`) : ''}
     ${secIni('h-dev', 'Devolvidos pelo fiscal: corrigir', dev.map(d => pdeCardHtml(d, 'sup')).join(''), 'alerta')}
     ${secIni('h-hoje', `Hoje · ${dBR(hoje())} · equipes em campo`, hj.length ? hj.map(d => pdeCardHtml(d, 'sup')).join('') : vazioIni('Nenhum PDE aprovado para hoje.'))}
     ${secIni('h-am', `Amanhã · ${dBR(amanha())} · preparar`, am.length ? am.map(d => pdeCardHtml(d, 'sup')).join('') : vazioIni('Nada programado para amanhã.'))}
@@ -2037,7 +2594,9 @@ function iniFiscal() {
   const campo = P.filter(d => d.status === 'aprovado' && d.data === hoje()).sort((a, b) => String(a.horaIni).localeCompare(String(b.horaIni)));
   const npost = afis.reduce((n, x) => n + x.n, 0);
   const strip = stripIni([[npost, 'postes a fiscalizar', npost ? 'or' : '', 'h-fis'], [anal.length, 'PDE para analisar', anal.length ? 'or' : '', 'h-an'], [enc.length, 'prontas para a final', enc.length ? 'ok' : '', 'h-enc'], [campo.length, 'equipes em campo hoje', '', 'h-cam']]);
+  const modP = modsPendentes();
   const html = strip + `<div class="hgrid"><div class="hcol">
+    ${modP.length ? secIni('h-mod', `Modificações de projeto para analisar (${modP.length})`, modP.map(m => obraLinhaIni(getObra(m.obra), `<span class="chip" style="background:#f3e8ff;color:#7e22ce">${m.itens.length} alteração(ões)</span>`)).join(''), 'alerta') : ''}
     ${secIni('h-an', 'PDE/PLV para analisar', anal.length ? anal.map(d => pdeCardHtml(d, 'cop')).join('') : vazioIni('Nenhum pedido aguardando análise ✓'))}
     ${secIni('h-fis', 'Postes executados aguardando fiscalização', afis.length ? afis.map(x => obraLinhaIni(x.o, `<span class="chip or">${x.n} a fiscalizar</span>`)).join('') : vazioIni('Nada aguardando fiscalização ✓'))}
    </div><div class="hcol">
@@ -2125,6 +2684,7 @@ function iniGestor() {
   const semIni = A.filter(o => !S.idx[o.id].ultimo && diasAte(o.empenhoEm) != null && -diasAte(o.empenhoEm) >= 7);
   const breve = A.filter(o => { const d = diasAte(o.prazo); return d != null && d >= 0 && d <= 10 && S.idx[o.id].pct < 1 });
   const aes = S.sess.filter(s => s.papel === 'gestor').flatMap(s => aesPendentes(s.pref));
+  const modP = modsPendentes();
   const lin = (L, f) => L.slice(0, 6).map(f).join('') + (L.length > 6 ? `<a class="small" href="#obras" style="display:block;margin:4px 2px">+ ${L.length - 6} outra(s)</a>` : '');
   const html = `<div class="hmes"><div class="hsec-t">Este mês · ${nomeMes}</div><div class="grid k4 hk">
     <div class="kpi"><b id="kpmes">${fmt(pMes)}</b><span>postes executados no mês</span><small>${prog.size ? `+ ${prog.size} programado(s) em PDE até o fim do mês` : 'data de execução informada em campo'}</small></div>
@@ -2134,6 +2694,7 @@ function iniGestor() {
     <div class="hcols">
     ${secIni('g-aes', `AES para empenhar (${aes.length})`, aes.length ? `<a class="fcard" href="#nova" style="display:block;text-decoration:none;color:inherit"><b>${aes.length} item(ns) de AES sem obra</b><div class="small muted">suba o PDF do projeto para empenhar</div></a>` : '')}
     ${secIni('g-pde', `PDE/PLV aguardando o fiscal (${pdeSol.length})`, pdeSol.slice(0, 5).map(d => pdeCardHtml(d, 'cop')).join(''), pdeSol.some(d => Date.now() - new Date(d.solicitadoEm) > 864e5) ? 'alerta' : '')}
+    ${secIni('g-mod', `Modificações de projeto aguardando análise (${modP.length})`, lin(modP, m => obraLinhaIni(getObra(m.obra), `<span class="chip" style="background:#f3e8ff;color:#7e22ce">${m.itens.length} alteração(ões) · ${esc(m.empresa || '')}</span>`)), modP.length ? 'alerta' : '')}
     ${secIni('g-venc', `Prazo vencido (${venc.length})`, lin(venc, o => obraLinhaIni(o, `<span class="chip bad">vencido há ${-diasAte(o.prazo)} d · ${fmt1(S.idx[o.id].pct * 100)}%</span>`)), 'alerta')}
     ${secIni('g-breve', `Prazo nos próximos 10 dias (${breve.length})`, lin(breve, o => obraLinhaIni(o, `<span class="chip alt">${diasAte(o.prazo)} d · ${fmt1(S.idx[o.id].pct * 100)}%</span>`)))}
     ${secIni('g-fisc', `Executadas, aguardando o fiscal (${aFisc.length})`, lin(aFisc, o => obraLinhaIni(o, `<span class="chip alt">falta fiscalizar ${S.idx[o.id].tot - S.idx[o.id].fis}</span>`)))}
@@ -2141,7 +2702,7 @@ function iniGestor() {
     ${secIni('g-par', `Paradas há 5 dias ou mais (${parad.length})`, lin(parad, o => obraLinhaIni(o, `<span class="chip">sem registro há ${Math.floor((Date.now() - new Date(S.idx[o.id].ultimo)) / 864e5)} d</span>`)))}
     ${secIni('g-sem', `Empenhadas há 7 dias ou mais sem início (${semIni.length})`, lin(semIni, o => obraLinhaIni(o, `<span class="chip">empenho ${dBR(o.empenhoEm)}</span>`)))}
     </div>
-    ${!(aes.length + pdeSol.length + venc.length + breve.length + aFisc.length + aFF.length + parad.length + semIni.length) ? vazioIni('Nada pendente agora. 👍') : ''}
+    ${!(modP.length + aes.length + pdeSol.length + venc.length + breve.length + aFisc.length + aFF.length + parad.length + semIni.length) ? vazioIni('Nada pendente agora. 👍') : ''}
     <a class="fcard" href="#painel" style="display:block;text-decoration:none;color:inherit;text-align:center;margin-top:12px"><b>📊 Painel completo · mapa das obras e da rede, avanço e empreiteiras</b></a>`;
   return {
     html, depois: app => {
@@ -2168,6 +2729,7 @@ function atualizarAbas() {
   const it = [['inicio', '🏠', 'Início'], ['campo', '📍', 'Obras']];
   if (f !== 'encarregado') it.push(['pdes', '📋', 'PDE/PLV']);
   if (emp && f !== 'encarregado') it.push(['assinar', '✍️', 'Assinar']);
+  if (emp && (f === 'dono' || f === 'supervisor_emp')) it.push(['equipe', '👷', 'Equipe']);
   const ativo = S.view === 'flist' ? 'campo' : S.view;
   tb.innerHTML = it.map(([h, ic, l]) => `<a href="#${h}" class="${ativo === h ? 'on' : ''}"><span>${ic}</span>${l}</a>`).join('');
 }
@@ -2197,7 +2759,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 })();
 
 /* ================= documentos para assinatura (BMD, FF, vistoria) ================= */
-const TIPOS_DOC = ['BMD parcial', 'BMD final', 'FF', 'Vistoria', 'Outro'];
+const TIPOS_DOC = ['BMD parcial', 'BMD final', 'FF', 'Vistoria', 'TCO', 'Outro'];
 const nomeDoc = d => d.tipo + (d.parcial ? ' nº ' + d.parcial : '') + (d.tipo === 'AES' && d.aes ? ' ' + d.aes : '');
 const medTx = d => d.medicao ? ` · ${d.medicao.qtd} poste(s) · ${fmtUs(d.medicao.us)} US${d.medicao.novos != null ? ` (+${d.medicao.novos} desde a anterior)` : ''}` : '';
 const docsPend = () => S.sess.reduce((n, s) => n + (((S.raw[s.pref] || {}).docs || {}).pendentes || 0), 0);
@@ -2280,7 +2842,7 @@ async function cardDocsObra(o) {
      <div class="row2">${arqBox('feb', 'BMD final')}${arqBox('fef', 'FF')}</div><div style="margin-top:8px">${arqBox('fev', 'Vistoria')}</div>
      <button class="btn sm pri" id="eenv" style="width:100%;margin-top:10px" disabled>Enviar os 3 e encerrar a obra</button>
      ${medida ? `<div style="text-align:center;margin-top:8px"><a href="#" class="small" id="vaiparc">Emitir um BMD parcial</a></div>` : ''}</div>`;
-  const boxHist = `<div style="background:#f4f6f9;border-radius:10px;padding:10px;margin-top:10px"><div class="row2"><div><label class="f" style="margin-top:0">Tipo</label><select class="i" id="dtipo">${['BMD final', 'FF', 'Vistoria', 'Outro'].map(t => `<option>${t}</option>`).join('')}</select></div>${arqBox('fhd', 'PDF')}</div>
+  const boxHist = `<div style="background:#f4f6f9;border-radius:10px;padding:10px;margin-top:10px"><div class="row2"><div><label class="f" style="margin-top:0">Tipo</label><select class="i" id="dtipo">${['BMD final', 'FF', 'Vistoria', 'TCO', 'Outro'].map(t => `<option>${t}</option>`).join('')}</select></div>${arqBox('fhd', 'PDF')}</div>
      <button class="btn sm pri" id="henv" style="width:100%;margin-top:10px" disabled>Enviar para ${esc(o.empreiteira)} assinar</button></div>`;
   // obra toda executada mas com pendência de campo: avisa antes de o fiscal fazer a medição final no GEO
   const avisoFinal = !hist && pode && !pf.naoExec.length && !pf.pronta ? `<div class="note" style="margin-bottom:8px"><b>Pendências para a medição final:</b> ${pendFinalTxt(o)}.</div>` : '';
@@ -2314,6 +2876,12 @@ async function cardDocsObra(o) {
   dl.classList.toggle('muted', !L.length);
   ligarDocBtns(el, L);
   if (!pode) return;
+  // TCO automático: obra com todos os postes aprovados e ainda sem termo → gera e manda para a empreiteira assinar
+  if (!hist && !L.some(d => d.tipo === 'TCO')) {
+    if (pf.pronta && !TCO_FEITO.has(o.id)) { TCO_FEITO.add(o.id); gerarEnviarTco(o, true).then(d => d && fim('Termo de Conclusão de Obra (TCO) gerado e enviado para ' + o.empreiteira + ' assinar', [d])).then(() => cardDocsObra(o)) }
+    else if (I && I.exec >= I.tot && I.tot) dl.insertAdjacentHTML('afterend', `<button class="btn sm ghost" id="tcob" style="margin-top:8px;width:100%">Gerar o TCO agora (todos os postes executados)</button>`);
+    $('#tcob') && ($('#tcob').onclick = async e => { e.currentTarget.disabled = true; const d = await gerarEnviarTco(o, false); if (d) { fim('TCO gerado e enviado para assinatura', [d]); cardDocsObra(o) } });
+  }
   const arqs = {};
   const ligarArq = (id, cb) => { const i = $('#' + id); if (!i) return; i.onchange = e => { arqs[id] = e.target.files[0] || null; $('#' + id + 'n').textContent = arqs[id] ? arqs[id].name : 'Escolher PDF'; cb() } };
   const grande = f => f && f.size > 20e6;
