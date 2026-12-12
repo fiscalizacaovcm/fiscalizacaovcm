@@ -1,14 +1,12 @@
 {
- "versao": "1.44.0",
+ "versao": "1.44.1",
  "mudancas": [
+  "Aba Dados da obra: nova linha “Localização” (de onde veio o ponto e link para abrir no Google Maps).",
   "Página da obra mais simples: o painel da direita virou abas — Resumo, Campo, Projeto, Docs, BDO e Dados — sem precisar rolar a tela toda. A planta fica sempre à esquerda.",
   "Resumo: avanço, fiscalização, empreiteira, prazo, local, chave e uma lista do que pede ação (modificações aguardando, postes para fiscalizar, não executados, prazo vencido, falta o ponto do projeto). Clicar leva direto à aba certa.",
   "Clicar num poste da planta abre a aba Campo com os registros dele; os números nas abas mostram quantos itens há em cada uma.",
   "Rede “perdida”: quando o PDF não teve o QR lido no empenho, a obra ficava só com o município e a ponte usava o GPS dos registros de campo — que podiam ter sido feitos longe da obra (teste no escritório). A rede e a chave saíam no lugar errado.",
   "Agora o GPS dos registros só vale se estiver a menos de 30 km do município da obra.",
-  "Cartão Rede (página da obra): mostra de onde vem a localização e, se não for o ponto do projeto, o botão “Ler a localização do QR code do PDF”. Gravou, a ponte refaz a rede e a chave na próxima rodada.",
-  "Satélite: sem o quadro “Map data not yet available” no zoom alto.",
-  "Satélite: com muito zoom não aparece mais o quadro “Map data not yet available”. No interior a Esri só tem foto até um certo nível; acima dele o app amplia a melhor foto disponível.",
-  "Mapa e Painel: limites dos municípios do Paraná (IBGE), em linha tracejada, com o nome do município a partir de uma aproximação média. Fica por baixo da rede e das obras."
+  "Cartão Rede (página da obra): mostra de onde vem a localização e, se não for o ponto do projeto, o botão “Ler a localização do QR code do PDF”. Gravou, a ponte refaz a rede e a chave na próxima rodada."
  ]
 }
