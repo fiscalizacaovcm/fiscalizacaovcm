@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.33';
+const VERSAO_SERVIDOR = '1.34';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -1338,6 +1338,12 @@ function localizacao(p, req) {
   return c ? { ok: true, lat: +c.lat.toFixed(7), lon: +c.lon.toFixed(7) } : { ok: false, erro: 'não achei coordenada nesse link/texto' };
 }
 /** Obras ativas com o ponto usado para a rede: localização precisa da obra ou, sem ela, a mediana do GPS dos registros. */
+/** O ponto do município (centro da cidade) fica a mais de 30 km do GPS dos registros? Então o GPS não é da obra. */
+function gpsLongeDoMunicipio(o, la, lo) {
+  const mla = Number(o.lat), mlo = Number(o.lon);
+  if (o.locOrigem !== 'municipio' || !mla || !mlo) return false;
+  return Math.hypot((la - mla) * 111320, (lo - mlo) * 101000) > 30000;
+}
 function obrasComPonto() {
   const regs = ler('registros');
   const gpsPorObra = {};
@@ -1350,7 +1356,9 @@ function obrasComPonto() {
     if (LOC_PRECISA.indexOf(origem) < 0 || !lat || !lon) {
       const g = gpsPorObra[o.id];
       if (!g || !g.length) return;
-      lat = med(g.map(function (x) { return x[0]; })); lon = med(g.map(function (x) { return x[1]; })); origem = 'gps';
+      const la = med(g.map(function (x) { return x[0]; })), lo = med(g.map(function (x) { return x[1]; }));
+      if (gpsLongeDoMunicipio(o, la, lo)) return;   // registro feito longe da obra (ex.: teste no escritório): não serve de ponto
+      lat = la; lon = lo; origem = 'gps';
     }
     L.push({ o: o, lat: lat, lon: lon, origem: origem });
   });
@@ -1441,6 +1449,7 @@ function chavesPendentes(p, req) {
     if (LOC_PRECISA.indexOf(origem) < 0 || !lat || !lon) {
       const g = gpsPorObra[o.id];
       if (!g || !g.length) return;   // sem localização boa: espera o gestor informar ou o primeiro registro com GPS
+      if (gpsLongeDoMunicipio(o, med(g.map(function (x) { return x[0]; })), med(g.map(function (x) { return x[1]; })))) return;
       lat = med(g.map(function (x) { return x[0]; })); lon = med(g.map(function (x) { return x[1]; })); origem = 'gps';
     }
     L.push({ id: o.id, projeto: o.projeto, municipio: o.municipio, lat: lat, lon: lon, origem: origem });

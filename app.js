@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.42.1';
+const VERSAO_APP = '1.43.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -1909,6 +1909,7 @@ function infoMarcaMod(k) {
   return true;
 }
 
+const LOC_TX = { qr: 'QR code do projeto', link: 'link do Google Maps', utm: 'UTM do carimbo', coordenada: 'coordenada do desenho', desenho: 'encaixe do desenho na rede', gps: 'GPS dos registros de campo', municipio: 'só o município (centro da cidade)' };
 function cardRede(o, el) {
   const r = chaveResumo(o);
   el.innerHTML = `<h3>Rede · chave que desliga o trecho</h3>${r.ok ? chaveHtml(r.c) : `<div class="small muted">${esc(r.tx)}</div>`}
@@ -1916,7 +1917,28 @@ function cardRede(o, el) {
     ${o.chave ? '<button class="btn sm ghost" id="rcalc">Recalcular</button>' : ''}</div>
     <div class="small muted" style="margin-top:6px">Sugestão pela topologia do GEO: confira antes de usar no PDE.</div>
     <div style="border-top:1px solid var(--line,#e5e7eb);margin-top:10px;padding-top:8px" class="small">${o.projGeo && o.projGeo.postes ? `<b>Projeto no mapa</b> · ${o.projGeo.postes.length} postes encaixados (${esc((o.projGeo.metodo || []).map(m => ({ 'utm-sad69': 'coordenadas do desenho', 'utm-sirgas': 'coordenadas do desenho', equip: 'equipamentos do GEO', gps: 'GPS de campo', geo: 'postes do GEO' }[m] || m)).filter((x, i, a) => a.indexOf(x) === i).join(' + '))}${o.projGeo.residuo != null ? `, ±${o.projGeo.residuo} m` : ''})` : o.projGeo && o.projGeo.erro ? `Projeto no mapa: ${esc(o.projGeo.erro)}` : o.temDesenho ? 'Projeto no mapa: aguardando a ponte encaixar o desenho.' : 'O desenho do projeto ainda não foi lido para o mapa.'}
-    ${!o.temDesenho && o.pdf && papelObra(o) === 'gestor' ? '<button class="btn sm ghost" id="rdes" style="margin-left:6px">Ler o desenho do PDF</button>' : ''}</div>`;
+    ${!o.temDesenho && o.pdf && papelObra(o) === 'gestor' ? '<button class="btn sm ghost" id="rdes" style="margin-left:6px">Ler o desenho do PDF</button>' : ''}</div>
+    <div class="small" style="margin-top:8px"><b>Localização:</b> ${esc(LOC_TX[o.locOrigem] || o.locOrigem || 'sem localização')}${o.locLink ? ' · link do QR guardado: a ponte abre na próxima rodada' : ''}
+    ${!['qr', 'link', 'utm', 'coordenada'].includes(o.locOrigem) && o.pdf && papelObra(o) === 'gestor' ? `<div style="margin-top:6px;padding:8px 10px;border-radius:8px;background:#fff7ed;border:1px solid #fed7aa">Sem o ponto do projeto, a rede e a chave podem estar no lugar errado (centro da cidade ou GPS de registros feitos fora da obra).<br><button class="btn sm" id="rqr" style="margin-top:6px">Ler a localização do QR code do PDF</button></div>` : ''}</div>`;
+  $('#rqr', el) && ($('#rqr', el).onclick = async e => {
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      b.textContent = 'Baixando o PDF…'; const j = await api(sessObra(o), 'pdfObra', { id: o.id });
+      const R = await lerPaginas(new File([b64Bytes(j.b64)], o.projeto + '.pdf', { type: 'application/pdf' }), t => b.textContent = t.slice(0, 40));
+      R.pags.forEach(p => { try { URL.revokeObjectURL(p.url) } catch (x) { } });
+      const qr = (R.pags.find(p => p.qr) || {}).qr;
+      if (!qr) throw new Error('não achei QR code no PDF');
+      let c = coordsDeTexto(qr), campos = {};
+      if (!c && /^https?:\/\//i.test(qr)) { b.textContent = 'Abrindo o link do QR…'; try { const k = await api(sessObra(o), 'localizacao', { texto: qr }); c = { lat: k.lat, lon: k.lon } } catch (x) { } }
+      if (c) campos = { lat: +(+c.lat).toFixed(7), lon: +(+c.lon).toFixed(7), locOrigem: 'qr', locLink: '' };
+      else if (/^https?:\/\//i.test(qr)) campos = { locLink: qr };
+      else throw new Error('o QR code não tem uma localização');
+      const des = R.pags.map(p => p.des || null);
+      if (!o.temDesenho && des.some(Boolean)) campos.desenho = JSON.stringify({ folhas: des });
+      b.textContent = 'Salvando…'; await api(sessObra(o), 'atualizarObra', { id: o.id, campos, limparChave: !!campos.lat });
+      toast(campos.lat ? 'Localização do QR gravada: a ponte refaz a rede e a chave na próxima rodada' : 'Link do QR guardado: a ponte abre e refaz a rede e a chave na próxima rodada'); await sincronizar();
+    } catch (err) { b.disabled = false; b.textContent = 'Ler a localização do QR code do PDF'; toast(msgServidor(err), 1) }
+  });
   $('#rdes', el) && ($('#rdes', el).onclick = async e => {
     const b = e.currentTarget; b.disabled = true;
     try {
