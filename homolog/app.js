@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.41.0';
+const VERSAO_APP = '1.42.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -13,6 +13,7 @@ const LIB = {
   pdflib: './pdf-lib.min.js',
   jsqr: './jsqr.min.js',
   leaflet: './vendor/leaflet/leaflet.js',
+  municipios: './vendor/municipios-pr.js',
   leafletCss: './vendor/leaflet/leaflet.css'
 };
 /* fontes-padrão e cmaps: sem eles o texto em fontes não embutidas (Arial etc.) some da imagem */
@@ -522,6 +523,7 @@ function vMapa(app) {
 }
 /* ===== mapa do Painel: obras (postes executados) + rede Copel até 1 km de cada obra ===== */
 function loadCss(href) { if ([...document.styleSheets].some(x => x.href && x.href.includes(href.replace('./', '')))) return; const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; document.head.appendChild(l) }
+async function carregarMunicipios() { if (window.MUN_PR) return window.MUN_PR; try { await loadScript(LIB.municipios); return window.MUN_PR } catch (e) { console.warn('municipios', e); return null } }
 async function carregarLeaflet() {   // (não chamar de "leaflet": a biblioteca cria window.leaflet e apagaria a função)
  if (window.L && window.L.map) return window.L; loadCss(LIB.leafletCss); await loadScript(LIB.leaflet); return window.L }
 const REDE_CACHE = {};
@@ -554,9 +556,9 @@ const SIMB = {
   chNA: (z = 16) => `<svg width="${z}" height="${z}" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#fff" stroke="#dc2626" stroke-width="1.6"/><line x1="3.5" y1="10.5" x2="11.5" y2="4.5" stroke="#dc2626" stroke-width="2" stroke-linecap="round"/></svg>`,
   trafo: (z = 18) => `<svg width="${z}" height="${z}" viewBox="0 0 18 18"><circle cx="6.5" cy="9" r="5" fill="#fff" stroke="#7c3aed" stroke-width="1.6"/><circle cx="11.5" cy="9" r="5" fill="none" stroke="#7c3aed" stroke-width="1.6"/></svg>`
 };
-const CAMADAS = [['proj', 'Projeto'], ['desl', 'Área desligada'], ['mt', 'Rede MT'], ['pst', 'Postes da rede'], ['ch', 'Chaves'], ['tr', 'Trafos'], ['gps', 'GPS de campo']];
+const CAMADAS = [['mun', 'Municípios'], ['proj', 'Projeto'], ['desl', 'Área desligada'], ['mt', 'Rede MT'], ['pst', 'Postes da rede'], ['ch', 'Chaves'], ['tr', 'Trafos'], ['gps', 'GPS de campo']];
 const FUNDOS = [['ruas', 'Mapa'], ['sat', 'Satélite'], ['nada', 'Sem fundo']];
-function prefMapa() { const p = lsGet('fisc.mapa', {}) || {}; return { fundo: p.fundo || (CFG.dev ? 'nada' : 'ruas'), on: Object.assign({ proj: 1, desl: 1, mt: 1, pst: 1, ch: 1, tr: 1, gps: 0 }, p.on || {}) } }
+function prefMapa() { const p = lsGet('fisc.mapa', {}) || {}; return { fundo: p.fundo || (CFG.dev ? 'nada' : 'ruas'), on: Object.assign({ mun: 1, proj: 1, desl: 1, mt: 1, pst: 1, ch: 1, tr: 1, gps: 0 }, p.on || {}) } }
 /* situação de cada poste do projeto (cor no mapa) */
 function sitPosteMapa(o, n) {
   const sp = statusPoste(o, 'P' + n), meta = (o.postes || []).find(p => String(p.n) === String(n)) || {};
@@ -569,7 +571,7 @@ async function mapaPainel(el, obras, op = {}) {
   const resumo = !!op.resumo;
   const Lf = await carregarLeaflet();
   if (MAPA) { try { MAPA.stop(); MAPA.off(); MAPA.remove() } catch (e) { } MAPA = null }
-  const P = prefMapa(); if (resumo) P.on = { proj: 1, desl: 1, mt: 1, pst: 1, ch: 1, tr: 1, gps: 0 };   // o Painel mostra sempre tudo (as camadas desligadas na página Mapa valem só lá)
+  const P = prefMapa(); if (resumo) P.on = { mun: 1, proj: 1, desl: 1, mt: 1, pst: 1, ch: 1, tr: 1, gps: 0 };   // o Painel mostra sempre tudo (as camadas desligadas na página Mapa valem só lá)
   const salvar = () => { if (!resumo) lsSet('fisc.mapa', P) }; const copel = souCopel();
   if (!resumo) el.style.height = Math.max(460, innerHeight - 190) + 'px';
   const m = MAPA = Lf.map(el, { preferCanvas: true, zoomControl: false, attributionControl: true, zoomSnap: .5, minZoom: 6, maxZoom: 19 });   // sem limite o zoom ia a 30 e a rede sumia
@@ -582,18 +584,31 @@ async function mapaPainel(el, obras, op = {}) {
     sat: Lf.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Esri World Imagery' })
   };
   let falhas = 0; Object.values(tiles).forEach(t => t.on('tileerror', () => { if (++falhas === 6) { $('#mapinfo') && ($('#mapinfo').textContent = 'Fundo do mapa bloqueado nesta rede: usando o papel quadriculado.'); P.fundo = 'nada'; aplicarFundo() } }));
-  const aplicarFundo = () => { Object.entries(tiles).forEach(([k, t]) => k === P.fundo ? t.addTo(m) : m.removeLayer(t)); el.classList.toggle('papel', P.fundo === 'nada'); el.classList.toggle('escuro', P.fundo === 'sat'); $$('#mfundo button').forEach(b => b.classList.toggle('on', b.dataset.f === P.fundo)) };
+  const aplicarFundo = () => { Object.entries(tiles).forEach(([k, t]) => k === P.fundo ? t.addTo(m) : m.removeLayer(t)); el.classList.toggle('papel', P.fundo === 'nada'); el.classList.toggle('escuro', P.fundo === 'sat'); if (munLinhas && munLinhas.length) { const [ci, co] = corMun(); munLinhas.forEach(l => l.setStyle({ color: l.options.sai ? co : ci })) } $$('#mfundo button').forEach(b => b.classList.toggle('on', b.dataset.f === P.fundo)) };
   // camadas (uma por tipo; a rede de cada obra entra nelas quando carrega)
-  const G = {}; ['obras', 'proj', 'desl', 'mt', 'pst', 'ch', 'tr', 'gps'].forEach(k => G[k] = Lf.layerGroup());
+  const G = {}; ['obras', 'mun', 'munlbl', 'proj', 'desl', 'mt', 'pst', 'ch', 'tr', 'gps'].forEach(k => G[k] = Lf.layerGroup());
+  // limites dos municípios (IBGE): por baixo de tudo, sem clique; nomes a partir do zoom 9
+  m.createPane('munPane').style.zIndex = 350; m.getPane('munPane').style.pointerEvents = 'none';
+  const cvMun = Lf.canvas({ pane: 'munPane', padding: .5 }), munLinhas = [];
+  const corMun = () => P.fundo === 'sat' ? ['#f1f5f9', '#ffffff'] : ['#8b95a3', '#475569'];
+  carregarMunicipios().then(M => {
+    if (!M || MAPA !== m) return;
+    const [ci, co] = corMun();
+    M.l.forEach(l => munLinhas.push(Lf.polyline(l, { renderer: cvMun, pane: 'munPane', interactive: false, color: ci, weight: 1.2, opacity: .85, dashArray: '5 4' }).addTo(G.mun)));
+    M.o.forEach(l => munLinhas.push(Lf.polyline(l, { renderer: cvMun, pane: 'munPane', interactive: false, color: co, weight: 2.4, opacity: .9, sai: 1 }).addTo(G.mun)));
+    M.p.forEach(([la, lo, n]) => Lf.marker([la, lo], { pane: 'munPane', interactive: false, keyboard: false, icon: Lf.divIcon({ className: 'munlbl', html: `<span>${esc(n)}</span>`, iconSize: null, iconAnchor: [0, 0] }) }).addTo(G.munlbl));
+    aplicarCamadas();
+  });
   G.obras.addTo(m);
   const visivel = k => P.on[k] && (k !== 'pst' || m.getZoom() >= 16);
-  const aplicarCamadas = () => { CAMADAS.forEach(([k]) => visivel(k) ? G[k].addTo(m) : m.removeLayer(G[k])); el.classList.toggle('semrot', m.getZoom() < 16); el.classList.toggle('rua', m.getZoom() >= 16); el.classList.toggle('longe', m.getZoom() < 14.5); $$('#mchips button').forEach(b => b.classList.toggle('on', !!P.on[b.dataset.k])) };
+  const munOn = () => { P.on.mun ? G.mun.addTo(m) : m.removeLayer(G.mun); P.on.mun && m.getZoom() >= 9 ? G.munlbl.addTo(m) : m.removeLayer(G.munlbl) };
+  const aplicarCamadas = () => { CAMADAS.forEach(([k]) => k === 'mun' ? munOn() : visivel(k) ? G[k].addTo(m) : m.removeLayer(G[k])); el.classList.toggle('semrot', m.getZoom() < 16); el.classList.toggle('rua', m.getZoom() >= 16); el.classList.toggle('longe', m.getZoom() < 14.5); $$('#mchips button').forEach(b => b.classList.toggle('on', !!P.on[b.dataset.k])) };
   // controles por cima do mapa
   const ctl = Lf.control({ position: 'topright' });
   ctl.onAdd = () => { const d = Lf.DomUtil.create('div', 'mctl'); d.innerHTML = `<div id="mfundo" class="seg">${FUNDOS.map(([k, t]) => `<button type="button" data-f="${k}">${t}</button>`).join('')}</div>`; Lf.DomEvent.disableClickPropagation(d); return d };
   if (!resumo && !$('#mfundo')) ctl.addTo(m);
   if ($('#mfundo')) $('#mfundo').innerHTML = FUNDOS.map(([k, t]) => `<button type="button" data-f="${k}">${t}</button>`).join('');
-  if ($('#mchips')) $('#mchips').innerHTML = CAMADAS.filter(([k]) => copel || ['proj', 'gps'].includes(k)).map(([k, t]) => `<button type="button" class="mchip ${k}" data-k="${k}"><i></i>${t}</button>`).join('');
+  if ($('#mchips')) $('#mchips').innerHTML = CAMADAS.filter(([k]) => copel || ['mun', 'proj', 'gps'].includes(k)).map(([k, t]) => `<button type="button" class="mchip ${k}" data-k="${k}"><i></i>${t}</button>`).join('');
   $$('#mchips button').forEach(b => b.onclick = () => { P.on[b.dataset.k] = P.on[b.dataset.k] ? 0 : 1; salvar(); aplicarCamadas() });
   $$('#mfundo button').forEach(b => b.onclick = () => { P.fundo = b.dataset.f; falhas = 0; salvar(); aplicarFundo() });
   aplicarFundo();
@@ -699,7 +714,7 @@ async function mapaPainel(el, obras, op = {}) {
   // ---------- legenda ----------
   $('#mapleg').innerHTML = `<span class="lg"><i class="pi ini"></i>obra sem início</span><span class="lg"><i class="pi and"></i>em execução</span><span class="lg"><i class="pi ok"></i>executada</span>
     <span class="sep"></span><span class="lg"><i style="background:#fff;border:2.5px solid #f97316"></i>poste a implantar</span><span class="lg"><i style="background:#16a34a"></i>implantado</span><span class="lg"><i style="background:#2563eb"></i>aprovado</span><span class="lg"><i style="background:#dc2626"></i>não executado</span>
-    ${copel ? `<span class="sep"></span><span class="lg"><i class="ln"></i>rede MT</span><span class="lg"><i class="ln dl"></i>desliga com a chave</span><span class="lg">${SIMB.chNF(14)} chave NF</span><span class="lg">${SIMB.chNA(14)} chave NA</span><span class="lg">${SIMB.trafo(16)} trafo</span>` : ''}`;
+    <span class="lg"><i class="mun"></i>limite de município</span>${copel ? `<span class="sep"></span><span class="lg"><i class="ln"></i>rede MT</span><span class="lg"><i class="ln dl"></i>desliga com a chave</span><span class="lg">${SIMB.chNF(14)} chave NF</span><span class="lg">${SIMB.chNA(14)} chave NA</span><span class="lg">${SIMB.trafo(16)} trafo</span>` : ''}`;
 }
 function desenharMapa(el,obras){
   const M=PRMAP;const [x0,x1,y0,y1]=M.b;
