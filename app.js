@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.35.0';
+const VERSAO_APP = '1.36.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -247,6 +247,7 @@ function acumular(I, r) {
   const key = r.tipo === 'novo' ? 'N:' + r.id : r.poste;
   const st = I.postes.get(key) || { hist: [], first: null };
   st.hist.push(r);
+  if (r.tipo === 'foto') { I.postes.set(key, st); return }   // só foto: entra no histórico, não muda o status
   if (FISC.has(r.tipo)) st.fisc = r;
   else { st.last = r; if (EXEC.has(r.tipo) && !st.first) st.first = r.dataExec || (r.em || '').slice(0, 10) }
   I.postes.set(key, st);
@@ -314,7 +315,7 @@ function statusPoste(o, key) {
   const f = fiscPoste(S.idx[o.id], key);
   return c + (f === 'aprovado' ? ' fis' : f === 'reprovado' ? ' rep' : '') + (st.last.pendente || (st.fisc && st.fisc.pendente) ? ' pend' : '');
 }
-const TIPO_TX = { conforme: 'Executado conforme projeto', alterado: 'Executado com alteração', nao: 'Não executado', novo: 'Poste não previsto', aprovado: 'Aprovado pelo fiscal (medido)', reprovado: 'Reprovado pelo fiscal' };
+const TIPO_TX = { foto: 'Foto do poste', conforme: 'Executado conforme projeto', alterado: 'Executado com alteração', nao: 'Não executado', novo: 'Poste não previsto', aprovado: 'Aprovado pelo fiscal (medido)', reprovado: 'Reprovado pelo fiscal' };
 const TIPO_CH = { conforme: 'ok', alterado: 'alt', nao: 'bad', novo: 'novo', aprovado: 'ok', reprovado: 'bad' };
 const TIPO_RET = { conforme: 'Retirado conforme projeto', alterado: 'Retirado com alteração', nao: 'Não retirado' };
 function tipoTx(o, r) {
@@ -898,11 +899,12 @@ function renderObraSide() {
    </div>
    <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">${o.pdf ? `<a class="btn sm ghost" href="${esc(driveVer(o.pdf.id))}" target="_blank" rel="noopener" style="text-decoration:none">Abrir PDF do projeto</a>` : ''}
     ${podeEditarObra(o) ? (hist ? `<button class="btn sm dk" id="reab">Reabrir obra</button>` : `<button class="btn sm ghost" id="edob">Editar dados</button><button class="btn sm ghost" id="addf">+ Adicionar folha</button>${o.pdf ? '<button class="btn sm ghost" id="regp" title="Refaz a imagem da planta a partir do PDF guardado">Refazer imagem da planta</button>' : ''}<button class="btn sm dk" id="conc">Encerrar obra (manual)</button>`) : ''}</div></div>
-   <div class="card" ${SEL ? 'style="order:-1"' : ''}><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">${SEL ? esc(rotuloPoste(o, SEL)) : 'Registros de campo'}</h3>${SEL ? `<button class="btn sm ghost" id="clr">Ver todos</button>` : ''}</div>
+   <div class="card" ${SEL ? 'style="order:-1"' : ''}><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">${SEL ? esc(rotuloPoste(o, SEL)) : 'Registros de campo'}</h3>${SEL ? `<button class="btn sm ghost" id="clr">Ver todos</button>` : hist ? '' : `<button class="btn sm ghost" id="fmassa">📷 Fotos em massa</button>`}</div>
    ${SEL && SEL.startsWith('P') ? (() => { const p = o.postes.find(p => 'P' + p.n === SEL); return p && (p.estruturas || []).length ? `<div style="margin:8px 0">${estHtml(p)}</div>` : p && p.nota ? `<div class="small muted" style="margin:6px 0">Previsto: ${esc(p.nota)}</div>` : '' })() : ''}
    ${fiscalWebHtml(o)}
    <div class="feed" style="margin-top:8px">${regs.length ? regs.map(r => regHtml(o, r)).join('') : `<div class="muted small">${SEL ? 'Nenhum registro para este poste.' : 'Nenhum registro em campo ainda.'}</div>`}</div></div>`;
   $('#clr') && ($('#clr').onclick = () => { SEL = null; VIEWER.refresh(); renderObraSide() });
+  $('#fmassa') && ($('#fmassa').onclick = () => fotosEmMassa(o));
   $('#edob') && ($('#edob').onclick = () => editarObra(o));
   $('#conc') && ($('#conc').onclick = async e => {
     const b = e.currentTarget;
@@ -1471,6 +1473,68 @@ function cardBdo(o, el) {
   });
 }
 
+/* ===================== fotos em massa: o nome do arquivo diz de qual poste é ===================== */
+/** "P12.jpg", "poste 12 (2).jpg", "PS-012_frente.jpg", "12.jpg", "12-1.jpeg", "A1.jpg" → poste do projeto (só aceita poste que existe). */
+function posteDoNome(nome, o) {
+  const base = String(nome || '').replace(/\.[a-z0-9]{2,5}$/i, ''), existe = n => (o.postes || []).find(p => String(p.n).toUpperCase() === String(n).toUpperCase());
+  const tenta = [
+    /(?:^|[^a-z])(?:ps|pt|p|poste|pst)[\s._#º°-]*0*([0-9]{1,4}|a[0-9]{1,3})(?![0-9])/i,
+    /(?:^|[^a-z0-9])(a[0-9]{1,3})(?![0-9])/i,
+    /^0*([0-9]{1,4})(?:$|[^0-9])/
+  ];
+  for (const rx of tenta) { const m = base.match(rx); if (m) { const p = existe(m[1].replace(/^0+(?=\d)/, '')); if (p) return 'P' + p.n } }
+  // um único número no nome (sem cara de data ou contador de câmera): só vale se for poste do projeto
+  const nums = (base.match(/(?<![0-9])[0-9]{1,4}(?![0-9])/g) || []);
+  if (nums.length === 1 && !/^(img|dsc|pxl|wp|vid|photo|foto)[_-]?\d/i.test(base)) { const p = existe(+nums[0]); if (p) return 'P' + p.n }
+  return '';
+}
+let FM = null;
+function fotosEmMassa(o) {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.multiple = true;
+  i.onchange = async () => {
+    const fs = [...i.files]; if (!fs.length) return;
+    FM = { obra: o.id, itens: [], tipo: 'foto' };
+    openLayer(`<div class="ov"><div class="box" style="max-width:720px"><h2>Fotos em massa · ${esc(o.projeto)}</h2><div class="small muted" id="fmst">Lendo ${fs.length} foto(s)…</div></div></div>`);
+    for (const f of fs) {
+      try { const p = await prepFoto(f); FM.itens.push({ nome: f.name, key: posteDoNome(f.name, o), blob: p.blob, url: URL.createObjectURL(p.blob), gps: p.gps, data: p.data }) }
+      catch (e) { FM.itens.push({ nome: f.name, erro: true }) }
+      const st = $('#fmst'); st && (st.textContent = `Lendo ${FM.itens.length} de ${fs.length}…`);
+    }
+    telaFotosMassa(o);
+  };
+  i.click();
+}
+function telaFotosMassa(o) {
+  const F = FM, ok = F.itens.filter(x => !x.erro), achou = ok.filter(x => x.key).length;
+  const opts = sel => `<option value="">— não identificado (não envia)</option>` + o.postes.map(p => `<option value="P${esc(p.n)}" ${sel === 'P' + p.n ? 'selected' : ''}>Poste ${esc(p.n)}</option>`).join('');
+  openLayer(`<div class="ov"><div class="box" style="max-width:720px"><h2>Fotos em massa · ${esc(o.projeto)}</h2>
+    <div class="small" style="margin-bottom:8px"><b>${achou} de ${ok.length}</b> foto(s) reconhecida(s) pelo nome do arquivo (ex.: <code>P12.jpg</code>, <code>poste 12.jpg</code>, <code>12-1.jpg</code>). Confira e corrija o poste se precisar.</div>
+    <div class="fmtipo"><label><input type="radio" name="fmt" value="foto" ${F.tipo === 'foto' ? 'checked' : ''}> Só guardar a foto no poste (não muda o status)</label><label><input type="radio" name="fmt" value="conforme" ${F.tipo === 'conforme' ? 'checked' : ''}> Registrar o poste como <b>executado conforme projeto</b> (só os ainda não executados)</label></div>
+    <div class="fmg">${F.itens.map((x, i) => x.erro ? `<div class="fmi bad"><div class="small">${esc(x.nome)}<br>não é uma imagem válida</div></div>` : `<div class="fmi ${x.key ? '' : 'sem'}"><img src="${x.url}"><div class="small" title="${esc(x.nome)}">${esc(x.nome)}</div><select class="i" data-fm="${i}">${opts(x.key)}</select>${x.data ? `<div class="small muted">${dBR(x.data)}${x.gps ? ' · GPS' : ''}</div>` : ''}</div>`).join('')}</div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="fmx">Cancelar</button><button class="btn pri" id="fmok">Enviar ${achou} foto(s)</button></div></div></div>`);
+  $$('[data-fm]').forEach(s => s.onchange = () => { F.itens[+s.dataset.fm].key = s.value; telaFotosMassa(o) });
+  $$('[name=fmt]').forEach(r => r.onchange = () => { F.tipo = r.value });
+  $('#fmx').onclick = () => { FM = null; closeLayer() };
+  $('#fmok').onclick = async e => {
+    const L = F.itens.filter(x => !x.erro && x.key); if (!L.length) return toast('Nenhuma foto com poste definido', 1);
+    const b = e.currentTarget; b.disabled = true; b.textContent = 'Preparando…';
+    const I = S.idx[o.id]; let n = 0, viraFoto = 0;
+    for (const x of L) {
+      const st = I.postes.get(x.key), jaExec = st && st.last && EXEC.has(st.last.tipo);
+      let tipo = F.tipo; if (tipo === 'conforme' && jaExec) { tipo = 'foto'; viraFoto++ }
+      const reg = { id: uid(), obra: o.id, poste: x.key, tipo, alt: [], obs: 'Foto em massa: ' + x.nome, gps: x.gps ? Object.assign({ origem: 'foto' }, x.gps) : null,
+        dataExec: x.data && x.data <= hoje() ? x.data : hoje(), marcadoEm: new Date(Date.now() + n).toISOString(), nome: S.nome, empresa: empresaCampo(o) };
+      const fotoB64 = await blobB64(x.blob);
+      const item = { pref: o.pref, registro: reg, fotoB64, fotoLocal: 'data:image/jpeg;base64,' + fotoB64 };
+      try { await IDB.set('fila:' + reg.id, item) } catch (er) { }
+      S.fila.push(item); n++;
+    }
+    FM = null; closeLayer(); reindex(); render(true);
+    toast(`${n} foto(s) guardada(s) e enviando${viraFoto ? ` · ${viraFoto} de poste já executado entraram só como foto` : ''}`);
+    enviarFila();
+  };
+}
+
 /* ===================== anexos da obra (licença, autorização, ART, croqui...) ===================== */
 const TIPOS_ANX = ['Licença ambiental', 'Autorização de passagem', 'Autorização da prefeitura / DER', 'ART', 'Croqui', 'Foto', 'Outro'];
 const anexosObra = o => o ? S.sess.filter(s => s.pref === o.pref).flatMap(s => (S.raw[s.pref] || {}).anexos || []).filter(a => a.obra === o.id).sort((a, b) => String(b.enviadoEm).localeCompare(String(a.enviadoEm))) : [];
@@ -1806,7 +1870,7 @@ function vFobra(app) {
   if (!o) { app.innerHTML = `<div class="fcard empty" style="margin:16px">Obra não encontrada. <a href="#campo">Voltar</a></div>`; return }
   if (!S.nome) { pedirNome(() => render()); return }
   const foco = S.focoPde && S.focoPde.obra === o.id ? S.focoPde : null;
-  app.innerHTML = `<div class="fobra"><div class="fbar"><a href="#campo" class="btn sm ghost" style="text-decoration:none">←</a><div style="flex:1;min-width:0"><b>${esc(o.projeto)}</b><div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(o.descricao || '')} · ${esc(o.empreiteira || '')}</div></div>${o.pdf ? `<a class="btn sm ghost" href="${esc(driveVer(o.pdf.id))}" target="_blank" rel="noopener" style="text-decoration:none">PDF</a>` : ''}<button class="btn sm ghost" id="anxbt">Anexos${anexosObra(o).length ? ' · ' + anexosObra(o).length : ''}</button></div>
+  app.innerHTML = `<div class="fobra"><div class="fbar"><a href="#campo" class="btn sm ghost" style="text-decoration:none">←</a><div style="flex:1;min-width:0"><b>${esc(o.projeto)}</b><div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(o.descricao || '')} · ${esc(o.empreiteira || '')}</div></div>${o.pdf ? `<a class="btn sm ghost" href="${esc(driveVer(o.pdf.id))}" target="_blank" rel="noopener" style="text-decoration:none">PDF</a>` : ''}<button class="btn sm ghost" id="fmbt" title="Fotos em massa">📷</button><button class="btn sm ghost" id="anxbt">Anexos${anexosObra(o).length ? ' · ' + anexosObra(o).length : ''}</button></div>
    ${foco ? `<div class="pdefoco"><b>${esc(foco.rot)}</b> · ${foco.postes.length} poste(s) destacado(s) na planta<button class="btn sm ghost" id="fcx">×</button></div>` : ''}
    <div id="vw"></div><div class="fbot"><div style="flex:1" id="fsum"></div>${minhaFuncao() === 'encarregado' ? '' : souCopel() ? '<button class="btn sm ghost" id="pdebt">DEC voluntário</button>' : '<button class="btn sm ghost" id="pdebt">PDE/PLV</button>'}<button class="btn sm ghost" id="modbt" title="Modificação de projeto">✎ Modificar${modsObra(o).filter(m => m.status === 'proposta').length ? ' · ' + modsObra(o).filter(m => m.status === 'proposta').length : ''}</button><button class="btn sm dk" id="novo">+ Poste não previsto</button></div></div>`;
   FOLHA = 0;
@@ -1820,6 +1884,7 @@ function vFobra(app) {
   $('#pdebt') && ($('#pdebt').onclick = () => iniciarPde(o));
   $('#modbt').onclick = () => painelMods(o);
   $('#anxbt').onclick = () => painelAnexos(o);
+  $('#fmbt').onclick = () => fotosEmMassa(o);
   updFbot();
   if (PDE_CORRIGIR && PDE_CORRIGIR.obra === o.id) { const b = PDE_CORRIGIR; PDE_CORRIGIR = null; iniciarPde(o, b); return }
   const rasc = lsGet('fisc.rascunho', null);

@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.28';
+const VERSAO_SERVIDOR = '1.29';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -124,6 +124,7 @@ const EDITAVEIS_OBRA = ['ose', 'descricao', 'cliente', 'local', 'municipio', 'pr
   'prazo', 'lat', 'lon', 'locOrigem', 'postes', 'pep', 'desenho', 'locLink'];
 const TIPOS_EXEC = ['conforme', 'alterado', 'nao', 'novo'];
 const TIPOS_FISC = ['aprovado', 'reprovado'];
+const TIPOS_FOTO = ['foto'];   // só foto do poste (fotos em massa): não muda o status
 
 /* ============================ menu e configuração ============================ */
 function onOpen() {
@@ -611,7 +612,7 @@ function situacaoPostes(o, regs) {
   postes = postes.filter(function (pp) { return pp && !pp.sup; });   // suprimido por modificação aprovada não conta
   const quando = function (r) { return String(r.marcadoEm || r.recebidoEm); };
   const ex = {}, fi = {};
-  regs.filter(function (r) { return r.invalido !== 'SIM' && r.invalido !== true; })
+  regs.filter(function (r) { return r.invalido !== 'SIM' && r.invalido !== true && TIPOS_FOTO.indexOf(r.tipo) < 0; })
     .sort(function (a, b) { return quando(a).localeCompare(quando(b)); })
     .forEach(function (r) {
       const k = r.tipo === 'novo' ? 'N:' + r.id : r.poste;
@@ -648,7 +649,7 @@ function registrar(p, req) {
   // codigo 'recusado' = recusa definitiva: o celular descarta. Qualquer outro erro (servidor ocupado, cota, falha do Google) ele guarda e reenvia.
   const recusa = function (msg) { return { ok: false, erro: msg, codigo: 'recusado' }; };
   if (!r.id || !r.obra || !r.tipo) return recusa('registro incompleto');
-  if (TIPOS_EXEC.indexOf(r.tipo) < 0 && TIPOS_FISC.indexOf(r.tipo) < 0) return recusa('tipo inválido');
+  if (TIPOS_EXEC.indexOf(r.tipo) < 0 && TIPOS_FISC.indexOf(r.tipo) < 0 && TIPOS_FOTO.indexOf(r.tipo) < 0) return recusa('tipo inválido');
   if (TIPOS_FISC.indexOf(r.tipo) >= 0 && p.papel === 'empreiteira') return recusa('só a fiscalização pode aprovar ou reprovar postes');
   const obra = ler('obras').filter(function (o) { return o.id === r.obra; })[0];
   if (!obra) return recusa('obra não encontrada ou já concluída');
@@ -693,7 +694,7 @@ function registrar(p, req) {
 function aprovacaoPoste(regsPoste) {
   const quando = function (r) { return String(r.marcadoEm || r.recebidoEm); };
   let e = null, f = null;
-  regsPoste.filter(function (r) { return r.invalido !== 'SIM' && r.invalido !== true; })
+  regsPoste.filter(function (r) { return r.invalido !== 'SIM' && r.invalido !== true && TIPOS_FOTO.indexOf(r.tipo) < 0; })
     .sort(function (a, b) { return quando(a).localeCompare(quando(b)); })
     .forEach(function (r) { if (TIPOS_FISC.indexOf(r.tipo) >= 0) f = r; else e = r; });
   return f && e && f.tipo === 'aprovado' && quando(f) >= quando(e) ? quando(f) : '';
