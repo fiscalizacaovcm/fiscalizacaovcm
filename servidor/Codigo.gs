@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.24';
+const VERSAO_SERVIDOR = '1.25';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -23,6 +23,10 @@ const COLS_PDE = ['id', 'obra', 'projeto', 'pep', 'municipio', 'empreiteira', 't
   'pessoas', 'servicos', 'encarregado', 'telefone', 'obs', 'status', 'numeroPde', 'motivo', 'solicitadoEm', 'solicitadoPor', 'analisadoEm', 'analisadoPor', 'alteradoEm', 'itens',
   'local', 'tensao', 'complexo'];
 const TIPOS_PDE = ['PDE', 'PLV', 'DEC Voluntário'];
+/* modificação de projeto em campo: a empreiteira propõe, a Copel (fiscal/gestor) aprova */
+const COLS_MOD = ['id', 'obra', 'projeto', 'empreiteira', 'itens', 'justificativa', 'fotos', 'status', 'motivo',
+  'propostoEm', 'propostoPor', 'empresa', 'analisadoEm', 'analisadoPor', 'alteradoEm'];
+const TIPOS_MOD = ['suprimir', 'deslocar', 'acrescentar', 'alterar'];
 /* ---------- prazos de PDE/PLV (MIT 160806) em dias úteis: sem sábado, domingo e feriados nacionais + PR ---------- */
 const PRAZOS_PDE_PADRAO = { prazoPde: 10, prazoPlv: 5, prazoComplexo: 15, confirmarAntes: 3 };
 function prazosPde() {
@@ -79,7 +83,8 @@ const ABAS = {
   assinantes: COLS_ASS,
   aes: COLS_AES,
   pde: COLS_PDE,
-  simulacao: COLS_SIM
+  simulacao: COLS_SIM,
+  modificacoes: COLS_MOD
 };
 const COL_DATA = ['empenhoEm', 'prazo', 'dataExec'];
 const COL_NUM = ['us', 'lat', 'lon', 'plantaW', 'plantaH', 'precisao', 'x', 'y', 'folha', 'custo'];
@@ -276,6 +281,9 @@ function doPost(e) {
       case 'redePendentes': return json(redePendentes(p, req));
       case 'gravarRede': return json(gravarRede(p, req));
       case 'redeObra': return json(redeObra(p, req));
+      case 'proporModificacao': return json(proporModificacao(p, req));
+      case 'analisarModificacao': return json(analisarModificacao(p, req));
+      case 'cancelarModificacao': return json(cancelarModificacao(p, req));
       case 'importarSimulacao': return json(importarSimulacao(p, req));
       case 'cadastrarAssinante': return json(cadastrarAssinante(p, req));
       case 'imgAssinante': return json(imgAssinante(p, req));
@@ -316,6 +324,7 @@ function dados(p, req) {
   out.docs = resumoDocs(p);
   out.pde = resumoPde(p);
   out.pdes = pdesRecentes(p);
+  out.mods = modsVisiveis(p, idsObras);
   out.perfil = publico(p);
   if (p.papel === 'empreiteira') out.encarregados = listaEncarregados(p.empresa);
   out.sim = lerSimMap();
@@ -326,6 +335,9 @@ function dados(p, req) {
 }
 function normObra(o) {
   try { o.postes = JSON.parse(o.postes || '[]'); } catch (err) { o.postes = []; }
+  // postes suprimidos por modificação aprovada saem da contagem (ficam à parte, para a planta mostrar riscado)
+  o.suprimidos = o.postes.filter(function (pp) { return pp && pp.sup; });
+  o.postes = o.postes.filter(function (pp) { return pp && !pp.sup; });
   try { o.resumo = o.resumo ? JSON.parse(o.resumo) : null; } catch (err) { o.resumo = null; }
   try { o.folhas = o.folhas ? JSON.parse(o.folhas) : []; } catch (err) { o.folhas = []; }
   try { o.chave = o.chave ? JSON.parse(o.chave) : null; } catch (err) { o.chave = null; }
@@ -579,6 +591,7 @@ function obraHistorico(p, req) {
 function situacaoPostes(o, regs) {
   let postes = [];
   try { postes = typeof o.postes === 'string' ? JSON.parse(o.postes || '[]') : (o.postes || []); } catch (err) { }
+  postes = postes.filter(function (pp) { return pp && !pp.sup; });   // suprimido por modificação aprovada não conta
   const quando = function (r) { return String(r.marcadoEm || r.recebidoEm); };
   const ex = {}, fi = {};
   regs.filter(function (r) { return r.invalido !== 'SIM' && r.invalido !== true; })
@@ -1457,9 +1470,127 @@ function atualizarPlantas(p, req) {
  *  abas e manda os arquivos das pastas do Drive para a LIXEIRA (reversível ~30 dias).
  *  opts.assinantes=true também zera a aba de assinaturas.
  *  opts.manterAssinaturaImg=true preserva, na pastaDocs, os arquivos "assinatura_*". */
+/* ===================== modificações de projeto (empreiteira propõe, Copel aprova) ===================== */
+function modPublico(m) {
+  let itens = [], fotos = [];
+  try { itens = JSON.parse(m.itens || '[]'); } catch (err) { }
+  try { fotos = JSON.parse(m.fotos || '[]'); } catch (err) { }
+  return { id: m.id, obra: m.obra, projeto: m.projeto, empreiteira: m.empreiteira, itens: itens, justificativa: m.justificativa, fotos: fotos,
+    status: m.status, motivo: m.motivo, propostoEm: m.propostoEm, propostoPor: m.propostoPor, empresa: m.empresa,
+    analisadoEm: m.analisadoEm, analisadoPor: m.analisadoPor };
+}
+function modsVisiveis(p, idsObras) {
+  if (!aba('modificacoes')) return [];
+  const ids = {}; (idsObras || []).forEach(function (i) { ids[i] = 1; });
+  return ler('modificacoes').filter(function (m) {
+    if (!ids[m.obra] || m.status === 'cancelada') return false;
+    return p.papel !== 'empreiteira' || norm(m.empreiteira) === norm(p.empresa);
+  }).map(modPublico);
+}
+function proporModificacao(p, req) {
+  const obra = ler('obras').filter(function (o) { return o.id === req.obra; })[0];
+  if (!obra) return { ok: false, erro: 'obra não encontrada ou já concluída' };
+  if (p.papel === 'empreiteira' && norm(obra.empreiteira) !== norm(p.empresa)) return { ok: false, erro: 'esta obra não é da sua empresa' };
+  let postes = []; try { postes = JSON.parse(obra.postes || '[]'); } catch (err) { }
+  const existe = function (n) { return postes.some(function (pp) { return pp && !pp.sup && String(pp.n) === String(n); }); };
+  const itens = (req.itens || []).filter(function (it) { return it && TIPOS_MOD.indexOf(it.tipo) >= 0; }).map(function (it) {
+    const x = { tipo: it.tipo, desc: String(it.desc || '').slice(0, 500) };
+    if (it.poste != null && it.poste !== '') x.poste = String(it.poste);
+    if (it.x != null && it.y != null && it.x !== '' && it.y !== '') { x.x = Number(it.x); x.y = Number(it.y); x.folha = Number(it.folha) || 0; }
+    if (it.gps && it.gps.lat != null && it.gps.lat !== '') x.gps = { lat: Number(it.gps.lat), lon: Number(it.gps.lon), precisao: it.gps.precisao || '' };
+    return x;
+  });
+  if (!itens.length) return { ok: false, erro: 'inclua pelo menos uma alteração' };
+  for (let i = 0; i < itens.length; i++) {
+    const it = itens[i];
+    if (it.tipo !== 'acrescentar' && !existe(it.poste)) return { ok: false, erro: 'poste ' + (it.poste || '?') + ' não existe no projeto' };
+    if ((it.tipo === 'acrescentar' || it.tipo === 'deslocar') && it.x == null && !it.gps) return { ok: false, erro: 'marque na planta (ou pelo GPS) onde fica o poste ' + (it.tipo === 'acrescentar' ? 'novo' : it.poste) };
+    if ((it.tipo === 'alterar' || it.tipo === 'acrescentar') && !it.desc) return { ok: false, erro: 'descreva o que muda (estrutura, poste, material)' };
+  }
+  const just = String(req.justificativa || '').trim();
+  if (just.length < 5) return { ok: false, erro: 'escreva a justificativa da modificação' };
+  const id = 'MOD-' + aleatorio(8), agora = agoraIso();
+  const fotos = [];
+  (req.fotos || []).slice(0, 4).forEach(function (f, i) {
+    if (!f || !f.b64) return;
+    fotos.push(DriveApp.getFolderById(lerConfig().pastaFotos).createFile(
+      Utilities.newBlob(Utilities.base64Decode(f.b64), 'image/jpeg', obra.projeto + '_modificacao_' + id + '_' + (i + 1) + '.jpg')).getId());
+  });
+  const copel = p.papel !== 'empreiteira';
+  const linha = { id: id, obra: obra.id, projeto: obra.projeto, empreiteira: obra.empreiteira, itens: JSON.stringify(itens), justificativa: just.slice(0, 2000),
+    fotos: JSON.stringify(fotos), status: 'proposta', motivo: '', propostoEm: agora, propostoPor: req.nome || p.responsavel || '',
+    empresa: copel ? (p.empresa || 'Copel') : p.empresa, analisadoEm: '', analisadoPor: '', alteradoEm: agora };
+  let erro = '';
+  comTrava(function () {
+    if (!aba('modificacoes')) garantirEstrutura();
+    anexar('modificacoes', linha);
+    // lançada pela própria Copel (fiscal/gestor) já vale: aprova na hora
+    if (copel) { erro = aplicarModificacao(obra.id, itens, id); if (!erro) atualizarLinha('modificacoes', id, { status: 'aprovada', analisadoEm: agora, analisadoPor: linha.propostoPor, alteradoEm: agora }); }
+    marcarAlteracao();
+  });
+  if (erro) return { ok: false, erro: erro };
+  return { ok: true, id: id, status: copel ? 'aprovada' : 'proposta' };
+}
+function analisarModificacao(p, req) {
+  if (p.papel !== 'gestor' && p.papel !== 'fiscal') return { ok: false, erro: 'só o fiscal ou o gestor da Copel pode analisar a modificação' };
+  const m = ler('modificacoes').filter(function (x) { return x.id === req.id; })[0];
+  if (!m) return { ok: false, erro: 'modificação não encontrada' };
+  if (m.status !== 'proposta') return { ok: false, erro: 'esta modificação já foi ' + m.status };
+  const aprovar = req.decisao === 'aprovar', motivo = String(req.motivo || '').trim();
+  if (!aprovar && motivo.length < 3) return { ok: false, erro: 'escreva o motivo da reprovação' };
+  const agora = agoraIso(); let erro = '';
+  comTrava(function () {
+    if (aprovar) { let itens = []; try { itens = JSON.parse(m.itens || '[]'); } catch (err) { } erro = aplicarModificacao(m.obra, itens, m.id); }
+    if (!erro) atualizarLinha('modificacoes', m.id, { status: aprovar ? 'aprovada' : 'reprovada', motivo: motivo, analisadoEm: agora, analisadoPor: req.nome || p.responsavel || '', alteradoEm: agora });
+    marcarAlteracao();
+  });
+  return erro ? { ok: false, erro: erro } : { ok: true };
+}
+function cancelarModificacao(p, req) {
+  const m = ler('modificacoes').filter(function (x) { return x.id === req.id; })[0];
+  if (!m) return { ok: false, erro: 'modificação não encontrada' };
+  if (m.status !== 'proposta') return { ok: false, erro: 'só dá para cancelar enquanto aguarda análise' };
+  if (p.papel === 'empreiteira' && norm(m.empreiteira) !== norm(p.empresa)) return { ok: false, erro: 'esta modificação não é da sua empresa' };
+  comTrava(function () { atualizarLinha('modificacoes', m.id, { status: 'cancelada', alteradoEm: agoraIso() }); marcarAlteracao(); });
+  return { ok: true };
+}
+/** Aplica no projeto da obra: suprime, desloca, acrescenta postes ou anota a alteração. Chamar dentro de comTrava. */
+function aplicarModificacao(obraId, itens, modId) {
+  const o = ler('obras').filter(function (x) { return x.id === obraId; })[0];
+  if (!o) return 'obra não encontrada ou já concluída';
+  let postes = [], pg = null;
+  try { postes = JSON.parse(o.postes || '[]'); } catch (err) { }
+  try { pg = o.projGeo ? JSON.parse(o.projGeo) : null; } catch (err) { pg = null; }
+  const achar = function (n) { return postes.filter(function (pp) { return pp && !pp.sup && String(pp.n) === String(n); })[0]; };
+  const geoIdx = function (n) { return pg && pg.postes ? pg.postes.findIndex(function (q) { return String(q[0]) === String(n); }) : -1; };
+  for (let i = 0; i < itens.length; i++) {
+    const it = itens[i], pp = it.tipo === 'acrescentar' ? null : achar(it.poste);
+    if (it.tipo !== 'acrescentar' && !pp) return 'o poste ' + it.poste + ' não está mais no projeto (outra modificação já mexeu nele)';
+    if (it.tipo === 'suprimir') {
+      pp.sup = modId;
+      const g = geoIdx(pp.n); if (g >= 0) { pg.sup = (pg.sup || []).concat([pg.postes[g].slice(0, 3)]); pg.postes.splice(g, 1); }
+    } else if (it.tipo === 'deslocar') {
+      if (!pp.orig) pp.orig = { x: pp.x, y: pp.y, f: pp.f || 0 };
+      if (it.x != null) { pp.x = it.x; pp.y = it.y; pp.f = it.folha || 0; }
+      pp.mod = (pp.mod ? pp.mod + ' | ' : '') + 'deslocado' + (it.desc ? ': ' + it.desc : '');
+      const g = geoIdx(pp.n); if (g >= 0 && it.gps) { pg.postes[g][1] = it.gps.lat; pg.postes[g][2] = it.gps.lon; }
+    } else if (it.tipo === 'alterar') {
+      pp.mod = (pp.mod ? pp.mod + ' | ' : '') + it.desc;
+    } else if (it.tipo === 'acrescentar') {
+      const qtd = postes.filter(function (q) { return q && /^A\d+$/.test(String(q.n)); }).length;
+      const n = 'A' + (qtd + 1);
+      postes.push({ n: n, x: it.x != null ? it.x : 0.02, y: it.y != null ? it.y : 0.02, f: it.folha || 0, nota: it.desc, mod: 'acrescentado', add: modId });
+      if (pg && pg.postes && it.gps) pg.postes.push([n, it.gps.lat, it.gps.lon, 'mod']);
+    }
+    if (pp) pp.modId = modId;
+  }
+  atualizarLinha('obras', obraId, { postes: JSON.stringify(postes), projGeo: pg ? JSON.stringify(pg) : (o.projGeo || ''), atualizadoEm: agoraIso() });
+  return '';
+}
+
 function _zerarBase(opts) {
   opts = opts || {};
-  var LIMPAR = ['obras', 'registros', 'obras_historico', 'registros_historico', 'documentos', 'aes', 'pde'];
+  var LIMPAR = ['obras', 'registros', 'obras_historico', 'registros_historico', 'documentos', 'aes', 'pde', 'modificacoes'];
   if (opts.assinantes) LIMPAR.push('assinantes');
   var ss = SpreadsheetApp.getActive();
   var relato = [];

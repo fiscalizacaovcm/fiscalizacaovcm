@@ -1,7 +1,7 @@
 /* Barra do ambiente de desenvolvimento: versão, o que mudou, entrar como cada papel e reiniciar os dados de teste. */
 (function () {
   'use strict';
-  const css = `#devbar{position:fixed;left:10px;bottom:10px;z-index:99999;font:13px/1.4 Inter,system-ui,sans-serif}
+  const css = `#devbar{position:fixed;left:10px;bottom:10px;z-index:99999;font:13px/1.4 Inter,system-ui,sans-serif}@media(max-width:640px){#devbar{bottom:84px;left:8px;opacity:.92}#devbar #devbt{padding:4px 9px!important;font-size:11px!important}}
 #devbar>button{background:#111827;color:#fff;border:0;border-radius:999px;padding:8px 14px;font-weight:700;box-shadow:0 4px 14px #0004;cursor:pointer}
 #devbar>button i{font-style:normal;color:#fbbf24}
 #devpn{display:none;position:absolute;left:0;bottom:44px;width:min(380px,92vw);max-height:72vh;overflow:auto;background:#fff;color:#111827;border-radius:14px;box-shadow:0 12px 40px #0005;padding:14px}

@@ -1,12 +1,10 @@
 {
- "versao": "1.31.0",
+ "versao": "1.32.0",
  "mudancas": [
-  "Mapa: os vãos do projeto agora seguem o traçado mais curto entre os postes (árvore), sem o zigue-zague de ligar só pela numeração.",
-  "Mapa: a etiqueta da obra fica acima do projeto, com uma setinha, sem cobrir os postes.",
-  "Mapa: postes existentes da Copel ficaram mais claros, para o projeto e a rede MT se destacarem.",
-  "Dados de teste salvos no navegador: se faltar algum arquivo (rede, planta), ele é reposto da semente ao abrir; imagens antigas não ficam mais quebradas.",
-  "“Situação de cada obra” agora testa se a rede abre de verdade e mostra o erro, se houver.",
-  "Painel: o mapa agora mostra sempre todas as camadas (rede MT, postes, chaves, trafos, área desligada). Antes, se alguma camada fosse desligada na página Mapa, ela sumia também do Painel.",
-  "Painel: se a rede de alguma obra não carregar, aparece um aviso no canto do mapa com o motivo (antes falhava em silêncio)."
+  "Modificação de projeto em campo: a empreiteira propõe (suprimir, deslocar ou acrescentar poste, alterar estrutura/material), com justificativa, fotos, marcação na planta e GPS.",
+  "A Copel (fiscal ou gestor) aprova ou reprova com motivo. Aprovada, já vale no projeto: poste suprimido sai da contagem e fica riscado na planta, poste acrescentado entra como A1, A2…, deslocado vai para a posição nova.",
+  "Lançada pela própria Copel, a modificação vale na hora.",
+  "Início do gestor e do fiscal: nova seção “Modificações de projeto aguardando análise”. Página da obra: cartão “Modificações de projeto”. Campo: botão “Modificar projeto” na barra de baixo.",
+  "Planta: proposta aguardando aparece tracejada em roxo; poste modificado ganha contorno roxo. Mapa: suprimido aparece tracejado em cinza."
  ]
 }

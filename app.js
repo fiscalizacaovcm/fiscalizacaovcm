@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.31.0';
+const VERSAO_APP = '1.32.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -101,7 +101,7 @@ function blobB64(b) { return new Promise((ok, ko) => { const fr = new FileReader
 
 function normalizar(pref, d) {
   const obras = (d.obras || []).map(o => Object.assign({}, o, {
-    pref, postes: Array.isArray(o.postes) ? o.postes : [], us: Number(o.us) || 0,
+    pref, postes: Array.isArray(o.postes) ? o.postes : [], suprimidos: Array.isArray(o.suprimidos) ? o.suprimidos : [], us: Number(o.us) || 0,
     lat: o.lat === '' || o.lat == null ? null : Number(o.lat), lon: o.lon === '' || o.lon == null ? null : Number(o.lon),
     planta: { id: o.plantaId, w: Number(o.plantaW) || 2000, h: Number(o.plantaH) || 1400 }, pdf: o.pdfId ? { id: o.pdfId, nome: o.pdfNome } : null
   }));
@@ -166,6 +166,7 @@ async function sincronizar(op) {
       if (d.pde && JSON.stringify(d.pde) !== JSON.stringify(raw.pde)) { raw.pde = d.pde; mudou = true }
       if (d.sim && JSON.stringify(d.sim) !== JSON.stringify(raw.sim)) { raw.sim = d.sim; mudou = true }
       if (Array.isArray(d.pdes) && JSON.stringify(d.pdes) !== JSON.stringify(raw.pdes)) { raw.pdes = d.pdes; mudou = true }
+      if (Array.isArray(d.mods) && JSON.stringify(d.mods) !== JSON.stringify(raw.mods)) { raw.mods = d.mods; mudou = true }
       if (Array.isArray(d.encarregados)) raw.encarregados = d.encarregados;
       if (d.perfil && (d.perfil.funcao !== s.funcao || d.perfil.papel !== s.papel || d.perfil.responsavel !== s.responsavel)) { s.funcao = d.perfil.funcao; s.papel = d.perfil.papel; s.responsavel = d.perfil.responsavel; salvarSess(); garantirNome(); mudou = true }
       if (Array.isArray(d.fiscais)) raw.fiscais = d.fiscais;
@@ -546,7 +547,7 @@ const FUNDOS = [['ruas', 'Mapa'], ['sat', 'Satélite'], ['nada', 'Sem fundo']];
 function prefMapa() { const p = lsGet('fisc.mapa', {}) || {}; return { fundo: p.fundo || (CFG.dev ? 'nada' : 'ruas'), on: Object.assign({ proj: 1, desl: 1, mt: 1, pst: 1, ch: 1, tr: 1, gps: 0 }, p.on || {}) } }
 /* situação de cada poste do projeto (cor no mapa) */
 function sitPosteMapa(o, n) {
-  const sp = statusPoste(o, 'P' + n), meta = (o.postes || []).find(p => p.n === +n) || {};
+  const sp = statusPoste(o, 'P' + n), meta = (o.postes || []).find(p => String(p.n) === String(n)) || {};
   const impl = /\b(ok|alt|novo)\b/.test(sp) && !sp.includes('rep'), fis = sp.includes('fis'), nao = sp.startsWith('bad') || sp.includes('rep'), ret = meta.acao === 'retirar';
   const cor = ret ? '#64748b' : nao ? '#dc2626' : fis ? '#2563eb' : impl ? '#16a34a' : '#f97316';
   const tx = ret ? 'retirar' : fis ? 'implantado e aprovado pelo fiscal' : impl ? 'implantado' : nao ? 'não executado / reprovado' : 'a implantar';
@@ -609,8 +610,10 @@ async function mapaPainel(el, obras, op = {}) {
         const s = sitPosteMapa(o, n), cheio = s.impl || s.nao || s.ret;
         const mk = Lf.circleMarker([la, lo], { renderer: cv, radius: 7.5, color: cheio ? '#fff' : s.cor, weight: 2.6, fillColor: cheio ? s.cor : '#fff', fillOpacity: 1 }).addTo(G.proj);
         mk.bindTooltip(String(n), { permanent: true, direction: 'right', offset: [8, 0], className: 'ptlbl', opacity: 1 });
-        mk.bindPopup(`<b>Poste ${n}</b> · obra ${esc(o.projeto)}<br>${s.tx}${s.meta.nota ? '<br><span class="muted">' + esc(s.meta.nota) + '</span>' : ''}`);
+        mk.bindPopup(`<b>Poste ${n}</b> · obra ${esc(o.projeto)}<br>${s.tx}${s.meta.nota ? '<br><span class="muted">' + esc(s.meta.nota) + '</span>' : ''}${s.meta.mod ? '<br><span style="color:#7e22ce">Modificado: ' + esc(s.meta.mod) + '</span>' : ''}`);
       });
+      (PG.sup || []).forEach(([n, la, lo]) => Lf.circleMarker([la, lo], { renderer: cv, radius: 6, color: '#94a3b8', weight: 2, dashArray: '3 3', fillColor: '#fff', fillOpacity: .6 }).addTo(G.proj)
+        .bindTooltip(`Poste ${esc(n)} suprimido (modificação aprovada)`));
     }
     // GPS dos registros de campo
     I.postes.forEach((st, key) => {
@@ -807,7 +810,15 @@ function estHtml(p) {
 }
 function markersObra(o, sel, f) {
   const L = (o.postes || []).filter(p => f == null || (p.f || 0) === f).map(p => ({ key: 'P' + p.n, label: String(p.n), x: p.x, y: p.y, cls: statusPoste(o, 'P' + p.n) + (p.acao === 'retirar' ? ' ret' : '') + (sel === 'P' + p.n ? ' sel' : '') }));
+  const alvo = new Set(); modsObra(o).filter(m => m.status === 'proposta').forEach(m => m.itens.forEach(it => it.poste && alvo.add('P' + it.poste)));
+  L.forEach(m => { const p = o.postes.find(p => 'P' + p.n === m.key); if (p && p.mod) m.cls += ' pmod'; if (alvo.has(m.key)) m.cls += ' modalvo' });
   const I = S.idx[o.id]; (I ? I.novos : []).forEach((n, i) => (f == null || (n.f || 0) === f) && L.push({ key: n.key, label: '+' + (i + 1), x: n.x, y: n.y, cls: statusPoste(o, n.key) + (sel === n.key ? ' sel' : '') }));
+  // modificação de projeto: poste suprimido (riscado) e o que está proposto, aguardando a Copel (tracejado roxo)
+  (o.suprimidos || []).filter(p => f == null || (p.f || 0) === f).forEach(p => L.push({ key: 'S:' + p.n, label: String(p.n), x: p.x, y: p.y, cls: 'sup' }));
+  modsObra(o).filter(m => m.status === 'proposta').forEach(m => (m.itens || []).forEach((it, i) => {
+    if (it.x == null || (f != null && (it.folha || 0) !== f)) return;
+    L.push({ key: 'M:' + m.id + ':' + i, label: it.tipo === 'acrescentar' ? '+?' : String(it.poste) + '?', x: it.x, y: it.y, cls: 'modp' });
+  }));
   return L;
 }
 function rotuloPoste(o, key) { if (key && key.startsWith('P')) return 'Poste ' + key.slice(1); const I = S.idx[o.id]; const i = I.novos.findIndex(n => n.key === key); return 'Poste não previsto +' + (i + 1) }
@@ -835,7 +846,7 @@ function montarPlanta(o, opts) {
   if (FOLHA >= o.folhas.length) FOLHA = 0;
   const fo = o.folhas[FOLHA], W = Math.max(fo.w, fo.h);
   const host = hostLimpo('#vw');
-  const v = Viewer(host, { img: driveImg(fo.id, W), imgAlt: driveImg2(fo.id, W), iw: fo.w, ih: fo.h, fitMarkers: true, getMarkers: () => { const L = markersObra(o, opts.getSel ? opts.getSel() : null, FOLHA); return opts.decorar ? opts.decorar(L) : L }, onMarker: opts.onMarker, onPlace: opts.onPlace });
+  const v = Viewer(host, { img: driveImg(fo.id, W), imgAlt: driveImg2(fo.id, W), iw: fo.w, ih: fo.h, fitMarkers: true, getMarkers: () => { const L = markersObra(getObra(o.id) || o, opts.getSel ? opts.getSel() : null, FOLHA); return opts.decorar ? opts.decorar(L) : L }, onMarker: opts.onMarker, onPlace: opts.onPlace });
   v.obraId = o.id;
   abasFolhas(host, o.folhas.length, FOLHA, opts.rotulo || (i => `Folha ${i + 1} · ${markersObra(o, null, i).length}`), i => { FOLHA = i; VIEWER = montarPlanta(o, opts) });
   return v;
@@ -849,7 +860,7 @@ function irParaPoste(o, key, opts) {
 
 /* ---------- detalhe da obra (gestão) ---------- */
 let SEL = null;
-const OPTS_OBRA = { getSel: () => SEL, onMarker: k => { SEL = k; VIEWER.refresh(); renderObraSide() } };
+const OPTS_OBRA = { getSel: () => SEL, onMarker: k => { if (infoMarcaMod(k)) return; SEL = k; VIEWER.refresh(); renderObraSide() }, onPlace: p => { VIEWER.setPlacing(false); if (PLACE_CB) { const cb = PLACE_CB; PLACE_CB = null; cb(p) } } };
 function vObra(app) {
   const o = getObra(S.obraId); const hist = S.view === 'hobra';
   if (!o) { app.innerHTML = `<div class="card empty">Obra não encontrada. <a href="#obras">Voltar</a></div>`; return }
@@ -909,6 +920,7 @@ function renderObraSide() {
   $$('[data-pk]', side).forEach(el => el.onclick = () => { SEL = el.dataset.pk; irParaPoste(o, SEL, OPTS_OBRA); renderObraSide() });
   ligarFiscalWeb(o, side);
   { const c = document.createElement('div'); c.className = 'card'; c.id = 'docsobra'; side.insertBefore(c, side.children[1] || null); cardDocsObra(o) }
+  if (!hist) { const c = document.createElement('div'); c.className = 'card'; c.id = 'modsobra'; side.insertBefore(c, side.children[1] || null); cardMods(o, c) }
   if (souCopel() && !o.historico) { const c = document.createElement('div'); c.className = 'card'; c.id = 'redeobra'; side.insertBefore(c, side.children[2] || null); cardRede(o, c) }
   $('#addf') && ($('#addf').onclick = () => escolherPdf(f => processarPdf(f, o)));
   $('#regp') && ($('#regp').onclick = e => refazerPlanta(o, e.currentTarget));
@@ -1432,6 +1444,121 @@ function chaveHtml(c, curto) {
     ${!curto && c.alternativas && c.alternativas.length ? `<div class="small" style="margin-top:4px;color:#92400e">Atenção: outro trecho a ${c.alternativas[0].dist} m${c.alternativas[0].chave ? ` (chave ${esc(c.alternativas[0].chave)})` : ''}. Confira no projeto qual é o certo.</div>` : ''}
     ${!curto && c.cadeia && c.cadeia.length > 1 ? `<div class="small muted" style="margin-top:4px">Até a subestação: ${c.cadeia.map(esc).join(' ← ')}</div>` : ''}`;
 }
+/* ===================== modificações de projeto (empreiteira propõe em campo, Copel aprova) ===================== */
+let PLACE_CB = null, MODF = null;
+const todasMods = () => S.sess.flatMap(s => ((S.raw[s.pref] || {}).mods || []).map(m => Object.assign({ pref: s.pref }, m, { itens: Array.isArray(m.itens) ? m.itens : [], fotos: Array.isArray(m.fotos) ? m.fotos : [] })));
+const modsObra = o => o ? todasMods().filter(m => m.obra === o.id && m.pref === o.pref).sort((a, b) => String(b.propostoEm).localeCompare(String(a.propostoEm))) : [];
+const modsPendentes = () => todasMods().filter(m => m.status === 'proposta' && getObra(m.obra) && ['gestor', 'fiscal'].includes((sessDe(m.pref) || {}).papel));
+const MOD_TIPO = { suprimir: 'Suprimir poste', deslocar: 'Deslocar poste', acrescentar: 'Acrescentar poste', alterar: 'Alterar estrutura / material' };
+const MOD_ST = { proposta: ['aguardando a Copel', '#7e22ce', '#f3e8ff'], aprovada: ['aprovada', '#15803d', '#dcfce7'], reprovada: ['reprovada', '#b91c1c', '#fee2e2'] };
+function modItemTx(it) {
+  const onde = it.x != null ? ' · marcado na planta' + (it.folha ? ' (folha ' + (it.folha + 1) + ')' : '') : '';
+  const gps = it.gps ? ' · GPS ±' + (it.gps.precisao || '?') + ' m' : '';
+  return `<b>${esc(MOD_TIPO[it.tipo] || it.tipo)}</b>${it.poste ? ' ' + esc(it.poste) : ''}${it.desc ? ' — ' + esc(it.desc) : ''}<span class="muted">${onde}${gps}</span>`;
+}
+function modHtml(o, m) {
+  const st = MOD_ST[m.status] || [m.status, '#334155', '#f1f5f9'];
+  const sess = sessObra(o) || {}, analisa = m.status === 'proposta' && ['gestor', 'fiscal'].includes(sess.papel);
+  const cancela = m.status === 'proposta' && sess.papel === 'empreiteira';
+  return `<div class="modc" data-mod="${esc(m.id)}"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><span class="small muted">${dBR(m.propostoEm)} · ${esc(m.propostoPor || '')}${m.empresa ? ' · ' + esc(m.empresa) : ''}</span><span class="chip" style="background:${st[2]};color:${st[1]}">${st[0]}</span></div>
+   <ul class="modl">${m.itens.map(it => `<li>${modItemTx(it)}</li>`).join('')}</ul>
+   <div class="small"><b>Justificativa:</b> ${esc(m.justificativa || '')}</div>
+   ${m.fotos.length ? `<div class="modf">${m.fotos.map(id => `<img loading="lazy" data-id="${esc(id)}" data-full="${esc(driveImg(id, 1600))}" src="${esc(driveImg(id, 240))}">`).join('')}</div>` : ''}
+   ${m.status === 'reprovada' && m.motivo ? `<div class="small" style="color:#b91c1c;margin-top:4px"><b>Motivo:</b> ${esc(m.motivo)}</div>` : ''}
+   ${m.status === 'aprovada' && m.analisadoPor ? `<div class="small muted" style="margin-top:4px">Aprovada por ${esc(m.analisadoPor)} em ${dBR(m.analisadoEm)}</div>` : ''}
+   ${analisa ? `<div class="modact"><button class="btn sm" data-ap="${esc(m.id)}" style="background:var(--ok);color:#fff">Aprovar e aplicar no projeto</button><button class="btn sm ghost" data-rp="${esc(m.id)}">Reprovar</button></div>` : ''}
+   ${cancela ? `<div class="modact"><button class="btn sm ghost" data-cx="${esc(m.id)}">Cancelar proposta</button></div>` : ''}</div>`;
+}
+function ligarMods(o, root, depois) {
+  $$('.modf img', root).forEach(im => { imgFallback(im); im.onclick = () => lightbox(im.dataset.full, im.dataset.id) });
+  const enviar = async (b, acao, dados, okTx) => { b.disabled = true; try { await api(sessObra(o), acao, dados); toast(okTx); await sincronizar(); depois && depois() } catch (e) { b.disabled = false; toast(msgServidor(e), 1) } };
+  $$('[data-ap]', root).forEach(b => b.onclick = () => {
+    if (!b.dataset.conf) { b.dataset.conf = 1; b.textContent = 'Confirmar: o projeto será alterado'; return }
+    enviar(b, 'analisarModificacao', { id: b.dataset.ap, decisao: 'aprovar', nome: S.nome }, 'Modificação aprovada e aplicada no projeto');
+  });
+  $$('[data-rp]', root).forEach(b => b.onclick = () => {
+    const box = b.closest('.modc'); if ($('.modmot', box)) return;
+    const d = document.createElement('div'); d.className = 'modmot';
+    d.innerHTML = `<textarea class="i" rows="2" placeholder="Motivo da reprovação (a empreiteira vai ver)"></textarea><button class="btn sm" style="background:var(--bad);color:#fff;margin-top:6px">Reprovar</button>`;
+    box.appendChild(d); $('textarea', d).focus();
+    $('button', d).onclick = e => enviar(e.currentTarget, 'analisarModificacao', { id: b.dataset.rp, decisao: 'reprovar', motivo: $('textarea', d).value, nome: S.nome }, 'Modificação reprovada');
+  });
+  $$('[data-cx]', root).forEach(b => b.onclick = () => enviar(b, 'cancelarModificacao', { id: b.dataset.cx }, 'Proposta cancelada'));
+}
+/** Cartão na página da obra (gestão). */
+function cardMods(o, el) {
+  const L = modsObra(o), pend = L.filter(m => m.status === 'proposta').length, copel = papelObra(o) !== 'empreiteira';
+  const pode = copel ? ['gestor', 'fiscal'].includes(papelObra(o)) : true;
+  el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0">Modificações de projeto${pend ? ` <span class="chip" style="background:#f3e8ff;color:#7e22ce">${pend} aguardando</span>` : ''}</h3>
+    ${pode ? `<button class="btn sm ghost" id="modnova">${copel ? '+ Lançar modificação' : '+ Propor modificação'}</button>` : ''}</div>
+   ${L.length ? L.slice(0, 6).map(m => modHtml(o, m)).join('') : `<div class="small muted" style="margin-top:6px">${copel ? 'Nenhuma. Quando a empreiteira propuser uma mudança (suprimir, deslocar ou acrescentar poste, trocar estrutura), ela aparece aqui para aprovar.' : 'Nenhuma. Se em campo o projeto precisar mudar, proponha aqui; a Copel aprova antes de valer.'}</div>`}
+   ${L.length > 6 ? `<div class="small muted">+ ${L.length - 6} anterior(es)</div>` : ''}`;
+  ligarMods(o, el, () => { const c = $('#modsobra'); c && cardMods(getObra(o.id), c) });
+  $('#modnova') && ($('#modnova').onclick = () => formMod(o));
+}
+/** Campo (celular): lista + botão de propor, numa tela por cima da planta. */
+function painelMods(o) {
+  const L = modsObra(o);
+  openLayer(`<div class="ov"><div class="box" style="max-width:560px"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">Modificações · ${esc(o.projeto)}</h2><button class="btn sm ghost" id="mx">×</button></div>
+    <button class="btn pri" id="modnova" style="width:100%;margin:12px 0">${souCopel() ? '+ Lançar modificação' : '+ Propor modificação de projeto'}</button>
+    <div id="modlist">${L.length ? L.map(m => modHtml(o, m)).join('') : '<div class="small muted">Nenhuma modificação nesta obra.</div>'}</div></div></div>`);
+  $('#mx').onclick = closeLayer;
+  $('#modnova').onclick = () => formMod(o);
+  ligarMods(o, $('#layer'), () => painelMods(getObra(o.id)));
+}
+function formMod(o, manter) {
+  if (!manter || !MODF || MODF.obra !== o.id) MODF = { obra: o.id, itens: [], just: '', fotos: [] };
+  const F = MODF, copel = souCopel() && papelObra(o) !== 'empreiteira';
+  const opts = sel => `<option value="">poste…</option>` + o.postes.map(p => `<option ${String(sel) === String(p.n) ? 'selected' : ''}>${esc(p.n)}</option>`).join('');
+  const itemHtml = (it, i) => `<div class="modi"><div style="display:flex;justify-content:space-between;align-items:center"><b>${i + 1}. ${esc(MOD_TIPO[it.tipo])}</b><button class="btn sm ghost" data-del="${i}">remover</button></div>
+    ${it.tipo !== 'acrescentar' ? `<select class="i" data-pn="${i}">${opts(it.poste)}</select>` : ''}
+    ${it.tipo === 'suprimir' ? '' : `<input class="i" data-ds="${i}" value="${esc(it.desc || '')}" placeholder="${it.tipo === 'alterar' ? 'o que muda (ex.: estrutura N3 por N4, poste 11/300 por 12/400)' : it.tipo === 'acrescentar' ? 'estrutura / tipo do poste novo' : 'detalhe (opcional): ex. 8 m para frente por causa da entrada da garagem'}">`}
+    ${it.tipo === 'deslocar' || it.tipo === 'acrescentar' ? `<div class="modloc"><button class="btn sm ghost" data-pl="${i}">📍 ${it.x != null ? 'Marcado na planta ✓ (trocar)' : 'Marcar na planta'}</button><button class="btn sm ghost" data-gp="${i}">🛰️ ${it.gps ? 'GPS ✓ ±' + (it.gps.precisao || '?') + ' m' : 'Usar meu GPS aqui'}</button></div>` : ''}</div>`;
+  openLayer(`<div class="ov"><div class="box" style="max-width:560px"><h2>${copel ? 'Lançar' : 'Propor'} modificação · ${esc(o.projeto)}</h2>
+    <div class="small muted" style="margin-bottom:8px">${copel ? 'Lançada pela Copel, a modificação já vale ao salvar.' : 'A Copel (fiscal ou gestor) analisa. Enquanto isso o projeto continua como está.'}</div>
+    <div id="mitens">${F.itens.map(itemHtml).join('')}</div>
+    <div class="modtipos">${Object.entries(MOD_TIPO).map(([k, t]) => `<button class="btn sm ghost" data-tp="${k}">+ ${esc(t)}</button>`).join('')}</div>
+    <label class="f">Justificativa</label><textarea class="i" id="mjust" rows="3" placeholder="Por que precisa mudar? (ex.: proprietário não autorizou, interferência com rede de água, terreno não permite)">${esc(F.just)}</textarea>
+    <label class="f">Fotos (até 4)</label><input type="file" accept="image/*" multiple id="mfotos"><div class="modf" id="mprev">${F.fotos.map(f => `<img src="${f.url}">`).join('')}</div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn ghost" id="mcx">Cancelar</button><button class="btn pri" id="mok">${copel ? 'Salvar e aplicar' : 'Enviar para a Copel'}</button></div></div></div>`);
+  const ler = () => { F.just = $('#mjust').value; $$('[data-pn]').forEach(e => F.itens[+e.dataset.pn].poste = e.value); $$('[data-ds]').forEach(e => F.itens[+e.dataset.ds].desc = e.value) };
+  $$('[data-tp]').forEach(b => b.onclick = () => { ler(); F.itens.push({ tipo: b.dataset.tp }); formMod(o, true) });
+  $$('[data-del]').forEach(b => b.onclick = () => { ler(); F.itens.splice(+b.dataset.del, 1); formMod(o, true) });
+  $$('[data-pl]').forEach(b => b.onclick = () => {
+    ler(); const i = +b.dataset.pl; closeLayer();
+    if (!VIEWER || VIEWER.obraId !== o.id) { toast('Abra a planta da obra para marcar', 1); return formMod(o, true) }
+    PLACE_CB = p => { Object.assign(F.itens[i], { x: +p.x.toFixed(5), y: +p.y.toFixed(5), folha: FOLHA }); formMod(o, true) };
+    VIEWER.setPlacing(true, F.itens[i].tipo === 'acrescentar' ? 'Toque na planta onde vai o poste novo' : 'Toque na planta na posição nova do poste');
+  });
+  $$('[data-gp]').forEach(b => b.onclick = async () => { ler(); b.disabled = true; b.textContent = 'Pegando o GPS…'; const g = await pegarGps(); if (!g) { toast('Não consegui o GPS. Confira a permissão de localização.', 1); b.disabled = false; return } F.itens[+b.dataset.gp].gps = g; formMod(o, true) });
+  $('#mfotos').onchange = async e => {
+    ler(); for (const f of [...e.target.files].slice(0, 4 - F.fotos.length)) { try { const p = await prepFoto(f); F.fotos.push({ blob: p.blob, url: URL.createObjectURL(p.blob) }) } catch (er) { toast('Foto inválida: ' + f.name, 1) } }
+    formMod(o, true);
+  };
+  $('#mcx').onclick = () => { MODF = null; closeLayer() };
+  $('#mok').onclick = async e => {
+    ler(); const b = e.currentTarget;
+    if (!F.itens.length) return toast('Inclua pelo menos uma alteração', 1);
+    const falta = F.itens.findIndex(it => (it.tipo !== 'acrescentar' && !it.poste) || ((it.tipo === 'deslocar' || it.tipo === 'acrescentar') && it.x == null && !it.gps) || ((it.tipo === 'alterar' || it.tipo === 'acrescentar') && !String(it.desc || '').trim()));
+    if (falta >= 0) return toast(`Complete o item ${falta + 1}: ${F.itens[falta].tipo !== 'acrescentar' && !F.itens[falta].poste ? 'escolha o poste' : (F.itens[falta].x == null && !F.itens[falta].gps && F.itens[falta].tipo !== 'alterar') ? 'marque na planta ou pelo GPS' : 'descreva o que muda'}`, 1);
+    if (F.just.trim().length < 5) return toast('Escreva a justificativa', 1);
+    b.disabled = true; b.textContent = 'Enviando…';
+    try {
+      const fotos = []; for (const f of F.fotos) fotos.push({ b64: await blobB64(f.blob) });
+      const j = await api(sessObra(o), 'proporModificacao', { obra: o.id, itens: F.itens, justificativa: F.just, fotos, nome: S.nome });
+      MODF = null; closeLayer(); toast(j.status === 'aprovada' ? 'Modificação aplicada no projeto' : 'Proposta enviada para a Copel');
+      await sincronizar(); render();
+    } catch (er) { b.disabled = false; b.textContent = copel ? 'Salvar e aplicar' : 'Enviar para a Copel'; toast(er.rede ? 'Sem sinal: a proposta precisa de internet para enviar. Tente de novo quando tiver sinal.' : msgServidor(er), 1) }
+  };
+}
+/** Toque num poste suprimido ou numa marcação proposta: explica, não abre registro. */
+function infoMarcaMod(k) {
+  if (!k || !/^(S|M):/.test(k)) return false;
+  if (k.startsWith('S:')) toast('Poste ' + k.slice(2) + ' suprimido por modificação de projeto aprovada');
+  else { const [, id, i] = k.split(':'); const m = todasMods().find(x => x.id === id); const it = m && m.itens[+i]; toast(it ? (MOD_TIPO[it.tipo] + (it.poste ? ' ' + it.poste : '') + ' · aguardando a Copel') : 'Modificação aguardando a Copel') }
+  return true;
+}
+
 function cardRede(o, el) {
   const r = chaveResumo(o);
   el.innerHTML = `<h3>Rede · chave que desliga o trecho</h3>${r.ok ? chaveHtml(r.c) : `<div class="small muted">${esc(r.tx)}</div>`}
@@ -1595,16 +1722,17 @@ function vFobra(app) {
   const foco = S.focoPde && S.focoPde.obra === o.id ? S.focoPde : null;
   app.innerHTML = `<div class="fobra"><div class="fbar"><a href="#campo" class="btn sm ghost" style="text-decoration:none">←</a><div style="flex:1;min-width:0"><b>${esc(o.projeto)}</b><div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(o.descricao || '')} · ${esc(o.empreiteira || '')}</div></div>${o.pdf ? `<a class="btn sm ghost" href="${esc(driveVer(o.pdf.id))}" target="_blank" rel="noopener" style="text-decoration:none">PDF</a>` : ''}</div>
    ${foco ? `<div class="pdefoco"><b>${esc(foco.rot)}</b> · ${foco.postes.length} poste(s) destacado(s) na planta<button class="btn sm ghost" id="fcx">×</button></div>` : ''}
-   <div id="vw"></div><div class="fbot"><div style="flex:1" id="fsum"></div>${minhaFuncao() === 'encarregado' ? '' : souCopel() ? '<button class="btn sm ghost" id="pdebt">DEC voluntário</button>' : '<button class="btn sm ghost" id="pdebt">PDE/PLV</button>'}<button class="btn sm dk" id="novo">+ Poste não previsto</button></div></div>`;
+   <div id="vw"></div><div class="fbot"><div style="flex:1" id="fsum"></div>${minhaFuncao() === 'encarregado' ? '' : souCopel() ? '<button class="btn sm ghost" id="pdebt">DEC voluntário</button>' : '<button class="btn sm ghost" id="pdebt">PDE/PLV</button>'}<button class="btn sm ghost" id="modbt" title="Modificação de projeto">✎ Modificar${modsObra(o).filter(m => m.status === 'proposta').length ? ' · ' + modsObra(o).filter(m => m.status === 'proposta').length : ''}</button><button class="btn sm dk" id="novo">+ Poste não previsto</button></div></div>`;
   FOLHA = 0;
   if (foco) { const f0 = folhaDe(o, foco.postes[0]); if (f0 > 0) FOLHA = f0 }
   const marcar = foco ? new Set(foco.postes) : null;
-  VIEWER = montarPlanta(o, { onMarker: k => abrirPoste(o, k), onPlace: p => { VIEWER.setPlacing(false); abrirPoste(o, null, p) },
+  VIEWER = montarPlanta(o, { onMarker: k => { if (!infoMarcaMod(k)) abrirPoste(o, k) }, onPlace: p => { VIEWER.setPlacing(false); if (PLACE_CB) { const cb = PLACE_CB; PLACE_CB = null; cb(p) } else abrirPoste(o, null, p) },
     decorar: marcar ? (L => L.map(m => marcar.has(m.key) ? Object.assign({}, m, { cls: (m.cls || '') + ' pdesel' }) : m)) : null });
   $('#fcx') && ($('#fcx').onclick = () => { S.focoPde = null; render() });
   if (S.abrirPde === o.id) { S.abrirPde = null; setTimeout(() => iniciarPde(o), 50) }
   $('#novo').onclick = () => { VIEWER.setPlacing(!VIEWER.placing, 'Toque na planta onde ficou o poste novo') };
   $('#pdebt') && ($('#pdebt').onclick = () => iniciarPde(o));
+  $('#modbt').onclick = () => painelMods(o);
   updFbot();
   if (PDE_CORRIGIR && PDE_CORRIGIR.obra === o.id) { const b = PDE_CORRIGIR; PDE_CORRIGIR = null; iniciarPde(o, b); return }
   const rasc = lsGet('fisc.rascunho', null);
@@ -2127,7 +2255,9 @@ function iniFiscal() {
   const campo = P.filter(d => d.status === 'aprovado' && d.data === hoje()).sort((a, b) => String(a.horaIni).localeCompare(String(b.horaIni)));
   const npost = afis.reduce((n, x) => n + x.n, 0);
   const strip = stripIni([[npost, 'postes a fiscalizar', npost ? 'or' : '', 'h-fis'], [anal.length, 'PDE para analisar', anal.length ? 'or' : '', 'h-an'], [enc.length, 'prontas para a final', enc.length ? 'ok' : '', 'h-enc'], [campo.length, 'equipes em campo hoje', '', 'h-cam']]);
+  const modP = modsPendentes();
   const html = strip + `<div class="hgrid"><div class="hcol">
+    ${modP.length ? secIni('h-mod', `Modificações de projeto para analisar (${modP.length})`, modP.map(m => obraLinhaIni(getObra(m.obra), `<span class="chip" style="background:#f3e8ff;color:#7e22ce">${m.itens.length} alteração(ões)</span>`)).join(''), 'alerta') : ''}
     ${secIni('h-an', 'PDE/PLV para analisar', anal.length ? anal.map(d => pdeCardHtml(d, 'cop')).join('') : vazioIni('Nenhum pedido aguardando análise ✓'))}
     ${secIni('h-fis', 'Postes executados aguardando fiscalização', afis.length ? afis.map(x => obraLinhaIni(x.o, `<span class="chip or">${x.n} a fiscalizar</span>`)).join('') : vazioIni('Nada aguardando fiscalização ✓'))}
    </div><div class="hcol">
@@ -2215,6 +2345,7 @@ function iniGestor() {
   const semIni = A.filter(o => !S.idx[o.id].ultimo && diasAte(o.empenhoEm) != null && -diasAte(o.empenhoEm) >= 7);
   const breve = A.filter(o => { const d = diasAte(o.prazo); return d != null && d >= 0 && d <= 10 && S.idx[o.id].pct < 1 });
   const aes = S.sess.filter(s => s.papel === 'gestor').flatMap(s => aesPendentes(s.pref));
+  const modP = modsPendentes();
   const lin = (L, f) => L.slice(0, 6).map(f).join('') + (L.length > 6 ? `<a class="small" href="#obras" style="display:block;margin:4px 2px">+ ${L.length - 6} outra(s)</a>` : '');
   const html = `<div class="hmes"><div class="hsec-t">Este mês · ${nomeMes}</div><div class="grid k4 hk">
     <div class="kpi"><b id="kpmes">${fmt(pMes)}</b><span>postes executados no mês</span><small>${prog.size ? `+ ${prog.size} programado(s) em PDE até o fim do mês` : 'data de execução informada em campo'}</small></div>
@@ -2224,6 +2355,7 @@ function iniGestor() {
     <div class="hcols">
     ${secIni('g-aes', `AES para empenhar (${aes.length})`, aes.length ? `<a class="fcard" href="#nova" style="display:block;text-decoration:none;color:inherit"><b>${aes.length} item(ns) de AES sem obra</b><div class="small muted">suba o PDF do projeto para empenhar</div></a>` : '')}
     ${secIni('g-pde', `PDE/PLV aguardando o fiscal (${pdeSol.length})`, pdeSol.slice(0, 5).map(d => pdeCardHtml(d, 'cop')).join(''), pdeSol.some(d => Date.now() - new Date(d.solicitadoEm) > 864e5) ? 'alerta' : '')}
+    ${secIni('g-mod', `Modificações de projeto aguardando análise (${modP.length})`, lin(modP, m => obraLinhaIni(getObra(m.obra), `<span class="chip" style="background:#f3e8ff;color:#7e22ce">${m.itens.length} alteração(ões) · ${esc(m.empresa || '')}</span>`)), modP.length ? 'alerta' : '')}
     ${secIni('g-venc', `Prazo vencido (${venc.length})`, lin(venc, o => obraLinhaIni(o, `<span class="chip bad">vencido há ${-diasAte(o.prazo)} d · ${fmt1(S.idx[o.id].pct * 100)}%</span>`)), 'alerta')}
     ${secIni('g-breve', `Prazo nos próximos 10 dias (${breve.length})`, lin(breve, o => obraLinhaIni(o, `<span class="chip alt">${diasAte(o.prazo)} d · ${fmt1(S.idx[o.id].pct * 100)}%</span>`)))}
     ${secIni('g-fisc', `Executadas, aguardando o fiscal (${aFisc.length})`, lin(aFisc, o => obraLinhaIni(o, `<span class="chip alt">falta fiscalizar ${S.idx[o.id].tot - S.idx[o.id].fis}</span>`)))}
@@ -2231,7 +2363,7 @@ function iniGestor() {
     ${secIni('g-par', `Paradas há 5 dias ou mais (${parad.length})`, lin(parad, o => obraLinhaIni(o, `<span class="chip">sem registro há ${Math.floor((Date.now() - new Date(S.idx[o.id].ultimo)) / 864e5)} d</span>`)))}
     ${secIni('g-sem', `Empenhadas há 7 dias ou mais sem início (${semIni.length})`, lin(semIni, o => obraLinhaIni(o, `<span class="chip">empenho ${dBR(o.empenhoEm)}</span>`)))}
     </div>
-    ${!(aes.length + pdeSol.length + venc.length + breve.length + aFisc.length + aFF.length + parad.length + semIni.length) ? vazioIni('Nada pendente agora. 👍') : ''}
+    ${!(modP.length + aes.length + pdeSol.length + venc.length + breve.length + aFisc.length + aFF.length + parad.length + semIni.length) ? vazioIni('Nada pendente agora. 👍') : ''}
     <a class="fcard" href="#painel" style="display:block;text-decoration:none;color:inherit;text-align:center;margin-top:12px"><b>📊 Painel completo · mapa das obras e da rede, avanço e empreiteiras</b></a>`;
   return {
     html, depois: app => {
