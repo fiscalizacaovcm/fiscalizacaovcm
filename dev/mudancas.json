@@ -1,14 +1,13 @@
 {
- "versao": "1.40.0",
+ "versao": "1.41.0",
  "mudancas": [
+  "Vãos: agora vêm da simulacao_ps (poste inicial → poste final, com o comprimento do cabo), puxados pela ponte. São os trechos reais do projeto, inclusive com derivações. Enquanto a ponte não trouxer a simulação, o app estima pela planta.",
+  "Ponte: nova versão manda os vãos junto com a US.",
   "TCO automático: quando o fiscal aprova o último poste, o app gera o Termo de Conclusão de Obra em PDF (dados da obra, datas de execução, postes, vãos, US, modificações aprovadas, anexos, BDO e pendências) e manda para a empreiteira assinar, como BMD e FF.",
   "Obra com todos os postes executados (antes de aprovar tudo): botão “Gerar o TCO agora” no cartão Medições e documentos.",
   "O TCO também aparece como tipo de documento para envio manual.",
   "Vãos na planta: o app desenha os trechos entre os postes (tracejado laranja). No campo, toque no vão e marque “Cabo lançado” com a data; ele fica verde. Dá para desmarcar.",
   "Contagem de vãos lançados no rodapé do campo e no Avanço da obra. No mapa, o vão fica verde quando o cabo foi lançado.",
-  "Vai pela fila: sem sinal, guarda no celular e envia depois.",
-  "Menu lateral organizado em grupos: Acompanhar (Início, Painel, Mapa), Obras (Ativas, Histórico), Processos (PDE / PLV, Assinaturas) e, embaixo, Como funciona.",
-  "Números no menu: obras em andamento, PDE/PLV aguardando o fiscal, documentos para assinar e, no Início, o que espera ação (modificações para analisar, obras com postes a fiscalizar).",
-  "Na tela média (só ícones), os grupos viram uma linha e os números ficam no canto do ícone."
+  "Vai pela fila: sem sinal, guarda no celular e envia depois."
  ]
 }

@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.32';
+const VERSAO_SERVIDOR = '1.33';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -75,7 +75,7 @@ function dataMinimaPde(tipo, base, P) {
   return somarUteis(base, tipo === 'PLV' ? P.prazoPlv : P.prazoPde, P.feriadosExtras);
 }
 const dBRs = function (iso) { const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[3] + '/' + m[2] + '/' + m[1] : iso; };
-const COLS_SIM = ['projeto', 'versao', 'pep_status', 'us_prevista', 'us_mobilizacao', 'us_campo', 'postes', 'atualizadoEm'];
+const COLS_SIM = ['projeto', 'versao', 'pep_status', 'us_prevista', 'us_mobilizacao', 'us_campo', 'postes', 'atualizadoEm', 'vaos'];
 const PEP_FINAIS = ['CONC', 'ENCE']; // status PEP que tiram o projeto da fila do simulacao_ps
 const COLS_AES = ['id', 'aes', 'emitidaEm', 'orgao', 'empreiteiraAes', 'cnpj', 'empreiteira', 'contrato', 'item', 'progOrc', 'pep', 'pepOdd',
   'tipoObra', 'prazo', 'us', 'custo', 'projeto', 'obra', 'pdfId', 'criadoPor', 'criadoEm', 'alteradoEm'];
@@ -397,7 +397,8 @@ function lerSimMap() {
   ler('simulacao').forEach(function (s) {
     let postes = {};
     try { postes = s.postes ? JSON.parse(s.postes) : {}; } catch (e) { postes = {}; }
-    map[String(s.projeto)] = {
+    let vaos = []; try { vaos = s.vaos ? JSON.parse(s.vaos) : []; } catch (e) { vaos = []; }
+    map[String(s.projeto)] = { vaos: vaos,
       versao: s.versao, pep_status: s.pep_status,
       us_prevista: Number(s.us_prevista) || 0, us_mobilizacao: Number(s.us_mobilizacao) || 0,
       us_campo: Number(s.us_campo) || 0, postes: postes, atualizadoEm: s.atualizadoEm
@@ -432,7 +433,8 @@ function importarSimulacao(p, req) {
   const linha = {
     projeto: proj, versao: d.versao || '', pep_status: String(d.pep_status || '').toUpperCase(),
     us_prevista: d.us_prevista != null ? d.us_prevista : '', us_mobilizacao: d.us_mobilizacao != null ? d.us_mobilizacao : '',
-    us_campo: d.us_campo != null ? d.us_campo : '', postes: JSON.stringify(d.postes || {}), atualizadoEm: agoraIso()
+    us_campo: d.us_campo != null ? d.us_campo : '', postes: JSON.stringify(d.postes || {}), atualizadoEm: agoraIso(),
+    vaos: JSON.stringify(Array.isArray(d.vaos) ? d.vaos : [])   // [[poste_ini, poste_fin, metros]] da simulacao_ps
   };
   comTrava(function () {
     const row = buscarLinha('simulacao', proj);
@@ -1325,7 +1327,8 @@ function expandirLink(url) {
   return u;
 }
 /** Rode uma vez no editor depois de colar este código: autoriza o servidor a abrir links curtos do Google Maps. */
-function autorizar() { UrlFetchApp.fetch('https://www.google.com', { muteHttpExceptions: true }); }
+/** Rode uma vez depois de colar uma versão nova: o Google pede as permissões que o script usa (internet, gatilhos, Drive). */
+function autorizar() { UrlFetchApp.fetch('https://www.google.com', { muteHttpExceptions: true }); ScriptApp.getProjectTriggers(); DriveApp.getRootFolder(); garantirEstrutura(); }
 /** Link do Google Maps (curto ou longo) ou "lat, lon" → coordenada. */
 function localizacao(p, req) {
   if (p.papel === 'empreiteira') return { ok: false, erro: 'sem permissão' };

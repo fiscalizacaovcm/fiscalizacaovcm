@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.40.0';
+const VERSAO_APP = '1.41.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -1599,9 +1599,21 @@ async function gerarEnviarTco(o, auto) {
 const CACHE_VAOS = new Map();
 /** Vãos do projeto na planta: árvore mínima entre os postes de cada folha (projeto de rede é radial), preferindo números seguidos. */
 function vaosObra(o) {
-  const P = (o.postes || []).filter(p => p.x != null && p.y != null), ck = o.id + ':' + P.map(p => p.n + '@' + p.x + ',' + p.y + ',' + (p.f || 0)).join('|');
+  const P = (o.postes || []).filter(p => p.x != null && p.y != null), sim = simObra(o), SV = sim && Array.isArray(sim.vaos) ? sim.vaos : [];
+  const ck = o.id + ':' + P.map(p => p.n + '@' + p.x + ',' + p.y + ',' + (p.f || 0)).join('|') + '#' + JSON.stringify(SV);
   if (CACHE_VAOS.has(ck)) return CACHE_VAOS.get(ck);
   const out = [];
+  // 1º: os vãos reais do projeto, que vêm da simulacao_ps (poste inicial → final) pela ponte
+  if (SV.length) {
+    const pp = n => P.find(p => String(p.n) === String(n));
+    for (const [a, b, m] of SV) {
+      const A = pp(a), B = pp(b), [x, y] = +a <= +b ? [A, B] : [B, A];
+      if (!A || !B) { out.push({ key: 'V:' + (+a <= +b ? a + '-' + b : b + '-' + a), a: String(+a <= +b ? a : b), b: String(+a <= +b ? b : a), f: -1, m, sim: true }); continue }
+      out.push({ key: 'V:' + x.n + '-' + y.n, a: String(x.n), b: String(y.n), f: (x.f || 0) === (y.f || 0) ? (x.f || 0) : -1, x1: x.x, y1: x.y, x2: y.x, y2: y.y, m, sim: true });
+    }
+    CACHE_VAOS.set(ck, out); return out;
+  }
+  // sem simulação ainda: estimativa pela planta (árvore mínima)
   const folhas = [...new Set(P.map(p => p.f || 0))];
   for (const f of folhas) {
     const Q = P.filter(p => (p.f || 0) === f), fo = o.folhas[f] || o.folhas[0] || { w: 2000, h: 1400 };
@@ -1621,7 +1633,7 @@ function vaosObra(o) {
 }
 function linhasVaos(o, f, sel) {
   const IV = ((S.idx || {})[o.id] || {}).vaos || {};
-  return vaosObra(o).filter(v => v.f === f).map(v => Object.assign({}, v, { cls: (IV[v.key] && IV[v.key].tipo === 'cabo' ? 'ok' : '') + (IV[v.key] && IV[v.key].pendente ? ' pend' : '') + (sel === v.key ? ' sel' : '') }));
+  return vaosObra(o).filter(v => v.f === f && v.x1 != null).map(v => Object.assign({}, v, { cls: (IV[v.key] && IV[v.key].tipo === 'cabo' ? 'ok' : '') + (IV[v.key] && IV[v.key].pendente ? ' pend' : '') + (sel === v.key ? ' sel' : '') }));
 }
 function infoVao(o, k) {
   const IV = ((S.idx || {})[o.id] || {}).vaos || {}, r = IV[k];
@@ -1631,7 +1643,7 @@ function infoVao(o, k) {
 function abrirVao(o, k) {
   const I = S.idx[o.id], r = (I.vaos || {})[k], feito = r && r.tipo === 'cabo';
   openLayer(`<div class="ov"><div class="box" style="max-width:420px"><h2>Vão ${esc(k.slice(2).replace('-', '–'))}</h2>
-    <div class="small muted" style="margin-bottom:10px">${feito ? `Cabo lançado em ${dBR(r.dataExec)}${r.nome ? ' · ' + esc(r.nome) : ''}` : 'Trecho entre os dois postes. Marque quando o cabo estiver lançado.'}</div>
+    <div class="small muted" style="margin-bottom:10px">${(vaosObra(o).find(v => v.key === k) || {}).m ? `Comprimento no projeto: ${fmt1((vaosObra(o).find(v => v.key === k) || {}).m)} m. ` : ''}${feito ? `Cabo lançado em ${dBR(r.dataExec)}${r.nome ? ' · ' + esc(r.nome) : ''}` : 'Trecho entre os dois postes. Marque quando o cabo estiver lançado.'}</div>
     ${feito ? '' : `<label class="f">Data do lançamento</label><input class="i" type="date" id="vdt" value="${hoje()}" max="${hoje()}"><label class="f">Observação (opcional)</label><input class="i" id="vobs" placeholder="ex.: cabo 1/0 CAA, 3 fases">`}
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="vx">Fechar</button><button class="btn ${feito ? 'ghost' : 'pri'}" id="vok">${feito ? 'Desmarcar (não lançado)' : '✓ Cabo lançado'}</button></div></div></div>`);
   $('#vx').onclick = closeLayer;
