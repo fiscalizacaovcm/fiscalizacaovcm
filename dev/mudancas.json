@@ -1,14 +1,14 @@
 {
- "versao": "1.38.0",
+ "versao": "1.39.0",
  "mudancas": [
+  "Vãos na planta: o app desenha os trechos entre os postes (tracejado laranja). No campo, toque no vão e marque “Cabo lançado” com a data; ele fica verde. Dá para desmarcar.",
+  "Contagem de vãos lançados no rodapé do campo e no Avanço da obra. No mapa, o vão fica verde quando o cabo foi lançado.",
+  "Vai pela fila: sem sinal, guarda no celular e envia depois.",
   "Menu lateral organizado em grupos: Acompanhar (Início, Painel, Mapa), Obras (Ativas, Histórico), Processos (PDE / PLV, Assinaturas) e, embaixo, Como funciona.",
   "Números no menu: obras em andamento, PDE/PLV aguardando o fiscal, documentos para assinar e, no Início, o que espera ação (modificações para analisar, obras com postes a fiscalizar).",
   "Na tela média (só ícones), os grupos viram uma linha e os números ficam no canto do ícone.",
   "Equipe da empreiteira: o dono ou o supervisor da empreiteira cria o acesso do encarregado (o app gera o código) e manda pelo WhatsApp; pode bloquear e reativar.",
   "Despacho: na mesma tela, escolhe o encarregado de cada obra. O encarregado passa a ver só as obras dele (obra ainda sem despacho continua visível para a equipe toda, para não sumir nada na transição).",
-  "Encarregado não consegue registrar em obra despachada para outro.",
-  "Início do supervisor: aviso “Obras sem encarregado”. Página da obra (Copel): mostra o encarregado. Campo: nova aba 👷 Equipe para dono/supervisor.",
-  "Teste: entre como “supervisor empreiteira” (Rita Souza, Serpa) na barra DESENVOLVIMENTO.",
-  "Fotos em massa: escolha várias fotos de uma vez e o app descobre o poste pelo nome do arquivo (P12.jpg, poste 12.jpg, PS-012.jpg, 12-1.jpg, A1.jpg). Confira/corrija numa tela de revisão antes de enviar."
+  "Encarregado não consegue registrar em obra despachada para outro."
  ]
 }

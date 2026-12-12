@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.38.0';
+const VERSAO_APP = '1.39.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -244,7 +244,7 @@ function todosRegs() {
   const ids = new Set(S.regs.map(r => r.id));
   return S.regs.concat(pend.filter(p => !ids.has(p.id)));
 }
-function novoIdx() { return { postes: new Map(), novos: [], regs: [], ultimo: null, porDia: {} } }
+function novoIdx() { return { postes: new Map(), novos: [], regs: [], ultimo: null, porDia: {}, vaos: {} } }
 function acumular(I, r) {
   I.regs.push(r);
   if (r.invalido) return;
@@ -253,6 +253,7 @@ function acumular(I, r) {
   const st = I.postes.get(key) || { hist: [], first: null };
   st.hist.push(r);
   if (r.tipo === 'foto') { I.postes.set(key, st); return }   // só foto: entra no histórico, não muda o status
+  if (r.tipo === 'cabo' || r.tipo === 'cabonao') { I.postes.delete(key); I.vaos = I.vaos || {}; I.vaos[r.poste] = r; return }   // vão: cabo lançado (ou desfeito)
   if (FISC.has(r.tipo)) st.fisc = r;
   else { st.last = r; if (EXEC.has(r.tipo) && !st.first) st.first = r.dataExec || (r.em || '').slice(0, 10) }
   I.postes.set(key, st);
@@ -291,6 +292,7 @@ function fechar(o, I) {
   }
   I.etapa = I.exec === 0 ? 'empenhada' : I.exec < tot ? 'execucao' : (tot && fis >= tot ? 'medida' : 'executada');
   I.pend = I.regs.filter(r => r.pendente).length;
+  { const V = vaosObra(o); I.vaosTot = V.length; I.vaosOk = V.filter(v => I.vaos[v.key] && I.vaos[v.key].tipo === 'cabo').length }
   const gps = I.regs.filter(r => r.gps && !r.invalido && r.gps.lat != null);
   I.gps = gps.length ? { lat: gps.reduce((s, r) => s + Number(r.gps.lat), 0) / gps.length, lon: gps.reduce((s, r) => s + Number(r.gps.lon), 0) / gps.length } : null;
 }
@@ -320,7 +322,7 @@ function statusPoste(o, key) {
   const f = fiscPoste(S.idx[o.id], key);
   return c + (f === 'aprovado' ? ' fis' : f === 'reprovado' ? ' rep' : '') + (st.last.pendente || (st.fisc && st.fisc.pendente) ? ' pend' : '');
 }
-const TIPO_TX = { foto: 'Foto do poste', conforme: 'Executado conforme projeto', alterado: 'Executado com alteração', nao: 'Não executado', novo: 'Poste não previsto', aprovado: 'Aprovado pelo fiscal (medido)', reprovado: 'Reprovado pelo fiscal' };
+const TIPO_TX = { cabo: 'Cabo lançado no vão', cabonao: 'Vão desmarcado (cabo não lançado)', foto: 'Foto do poste', conforme: 'Executado conforme projeto', alterado: 'Executado com alteração', nao: 'Não executado', novo: 'Poste não previsto', aprovado: 'Aprovado pelo fiscal (medido)', reprovado: 'Reprovado pelo fiscal' };
 const TIPO_CH = { conforme: 'ok', alterado: 'alt', nao: 'bad', novo: 'novo', aprovado: 'ok', reprovado: 'bad' };
 const TIPO_RET = { conforme: 'Retirado conforme projeto', alterado: 'Retirado com alteração', nao: 'Não retirado' };
 function tipoTx(o, r) {
@@ -610,11 +612,12 @@ async function mapaPainel(el, obras, op = {}) {
     const PG = o.projGeo;
     if (PG && PG.postes && PG.postes.length) {
       const pos = {}; PG.postes.forEach(([n, la, lo]) => pos[n] = [la, lo]);
-      vaosProjeto(PG.postes).forEach(([a, b]) => {
-        if (!pos[a] || !pos[b]) return; const A = sitPosteMapa(o, a), B = sitPosteMapa(o, b), ok = A.impl && B.impl;
+      const VP = vaosObra(o).map(v => [v.a, v.b]).filter(([a, b]) => pos[a] && pos[b]), IV = (S.idx[o.id] || {}).vaos || {};
+      (VP.length ? VP : vaosProjeto(PG.postes)).forEach(([a, b]) => {
+        if (!pos[a] || !pos[b]) return; const lv = IV['V:' + a + '-' + b], ok = lv ? lv.tipo === 'cabo' : (sitPosteMapa(o, a).impl && sitPosteMapa(o, b).impl && !Object.keys(IV).length);
         Lf.polyline([pos[a], pos[b]], { renderer: cv, color: '#fff', weight: 8, opacity: .9, interactive: false }).addTo(G.proj);
         Lf.polyline([pos[a], pos[b]], { renderer: cv, color: ok ? '#16a34a' : '#f97316', weight: 4, dashArray: ok ? null : '8 7', lineCap: 'round' }).addTo(G.proj)
-          .bindTooltip(`Vão ${a}–${b} · ${ok ? 'implantado' : 'a implantar'}`, { sticky: true });
+          .bindTooltip(`Vão ${a}–${b} · ${ok ? 'cabo lançado' : 'a lançar'}`, { sticky: true });
       });
       PG.postes.forEach(([n, la, lo]) => {
         const s = sitPosteMapa(o, n), cheio = s.impl || s.nao || s.ret;
@@ -770,10 +773,10 @@ function vObras(app) {
 }
 
 /* ================= visualizador da planta ================= */
-function Viewer(host,{img,imgAlt,iw,ih,getMarkers,onMarker,onPlace,editable,onMove,fitMarkers}){
+function Viewer(host,{img,imgAlt,iw,ih,getMarkers,onMarker,onPlace,editable,onMove,fitMarkers,getLines,onLine}){
   host.classList.add('viewer');
-  host.innerHTML=`<div class="stage"><img alt="planta"><div class="mks"></div></div><div class="zbtns"><button data-z="+">+</button><button data-z="-">−</button><button data-z="f">⤢</button></div>`;
-  const stage=$('.stage',host),im=$('img',stage),mks=$('.mks',stage);
+  host.innerHTML=`<div class="stage"><img alt="planta"><svg class="lns" xmlns="http://www.w3.org/2000/svg"></svg><div class="mks"></div></div><div class="zbtns"><button data-z="+">+</button><button data-z="-">−</button><button data-z="f">⤢</button></div>`;
+  const stage=$('.stage',host),im=$('img',stage),mks=$('.mks',stage),lns=$('.lns',stage);lns.setAttribute('width',iw);lns.setAttribute('height',ih);lns.setAttribute('viewBox',`0 0 ${iw} ${ih}`);
   im.onerror=()=>{if(imgAlt&&im.src!==imgAlt)im.src=imgAlt};im.src=img;im.width=iw;im.height=ih;stage.style.width=iw+'px';stage.style.height=ih+'px';
   let z=1,tx=0,ty=0,minZ=.05;const ptrs=new Map();let pinch=null,drag=null,moved=0,placing=false,mdrag=null;
   const apply=()=>{stage.style.transform=`translate(${tx}px,${ty}px) scale(${z})`;stage.style.setProperty('--inv',1/z)};
@@ -787,7 +790,14 @@ function Viewer(host,{img,imgAlt,iw,ih,getMarkers,onMarker,onPlace,editable,onMo
   function focus(x,y,zz){const r=host.getBoundingClientRect();z=Math.max(z,zz||z);tx=r.width/2-x*iw*z;ty=r.height/2-y*ih*z;apply()}
   const toImg=(cx,cy)=>{const r=host.getBoundingClientRect();return {x:((cx-r.left)-tx)/z/iw,y:((cy-r.top)-ty)/z/ih}};
   function draw(){
-    mks.innerHTML='';
+    mks.innerHTML='';lns.innerHTML='';
+    for(const l of (getLines?getLines():[])){
+      const g=document.createElementNS('http://www.w3.org/2000/svg','g');g.setAttribute('class','ln '+(l.cls||''));g.dataset.k=l.key;
+      g.innerHTML=`<line x1="${l.x1*iw}" y1="${l.y1*ih}" x2="${l.x2*iw}" y2="${l.y2*ih}" class="hit"/><line x1="${l.x1*iw}" y1="${l.y1*ih}" x2="${l.x2*iw}" y2="${l.y2*ih}" class="vis"/>`;
+      g.addEventListener('pointerdown',e=>e.stopPropagation());
+      g.addEventListener('click',e=>{e.stopPropagation();onLine&&onLine(l.key)});
+      lns.appendChild(g);
+    }
     for(const m of getMarkers()){
       const d=document.createElement('div');d.className='mk '+(m.cls||'');d.textContent=m.label;d.style.left=(m.x*iw)+'px';d.style.top=(m.y*ih)+'px';d.dataset.k=m.key;
       d.addEventListener('pointerdown',e=>{ e.stopPropagation(); if(editable){mdrag={k:m.key,el:d,sx:e.clientX,sy:e.clientY,mv:0};d.setPointerCapture(e.pointerId)} });
@@ -831,7 +841,7 @@ function markersObra(o, sel, f) {
   }));
   return L;
 }
-function rotuloPoste(o, key) { if (key && key.startsWith('P')) return 'Poste ' + key.slice(1); const I = S.idx[o.id]; const i = I.novos.findIndex(n => n.key === key); return 'Poste não previsto +' + (i + 1) }
+function rotuloPoste(o, key) { if (key && key.startsWith('V:')) return 'Vão ' + key.slice(2).replace('-', '–'); if (key && key.startsWith('P')) return 'Poste ' + key.slice(1); const I = S.idx[o.id]; const i = I.novos.findIndex(n => n.key === key); return 'Poste não previsto +' + (i + 1) }
 function plantaSrc(o) { return { src: driveImg(o.planta.id, Math.max(o.planta.w, o.planta.h)), alt: driveImg2(o.planta.id, Math.max(o.planta.w, o.planta.h)) } }
 
 /* ---------- planta com várias folhas ---------- */
@@ -856,7 +866,7 @@ function montarPlanta(o, opts) {
   if (FOLHA >= o.folhas.length) FOLHA = 0;
   const fo = o.folhas[FOLHA], W = Math.max(fo.w, fo.h);
   const host = hostLimpo('#vw');
-  const v = Viewer(host, { img: driveImg(fo.id, W), imgAlt: driveImg2(fo.id, W), iw: fo.w, ih: fo.h, fitMarkers: true, getMarkers: () => { const L = markersObra(getObra(o.id) || o, opts.getSel ? opts.getSel() : null, FOLHA); return opts.decorar ? opts.decorar(L) : L }, onMarker: opts.onMarker, onPlace: opts.onPlace });
+  const v = Viewer(host, { img: driveImg(fo.id, W), imgAlt: driveImg2(fo.id, W), iw: fo.w, ih: fo.h, fitMarkers: true, getMarkers: () => { const L = markersObra(getObra(o.id) || o, opts.getSel ? opts.getSel() : null, FOLHA); return opts.decorar ? opts.decorar(L) : L }, onMarker: opts.onMarker, onPlace: opts.onPlace, getLines: () => linhasVaos(getObra(o.id) || o, FOLHA, opts.getVaoSel ? opts.getVaoSel() : null), onLine: k => opts.onLine ? opts.onLine(k) : infoVao(getObra(o.id) || o, k) });
   v.obraId = o.id;
   abasFolhas(host, o.folhas.length, FOLHA, opts.rotulo || (i => `Folha ${i + 1} · ${markersObra(o, null, i).length}`), i => { FOLHA = i; VIEWER = montarPlanta(o, opts) });
   return v;
@@ -889,7 +899,7 @@ function renderObraSide() {
   side.innerHTML = `
    <div class="card"><div style="display:flex;justify-content:space-between;align-items:baseline"><h3 style="margin:0">Avanço</h3><b class="pct" style="font-size:22px;color:var(--or)">${fmt1(I.pct * 100)}%</b></div>
     <div class="bar" style="height:12px;margin:8px 0"><i class="b-ok" style="width:${I.ok / (I.tot || 1) * 100}%"></i><i class="b-alt" style="width:${I.alt / (I.tot || 1) * 100}%"></i><i class="b-bad" style="width:${I.bad / (I.tot || 1) * 100}%"></i></div>
-    <div class="small">${I.exec} de ${I.tot} postes · ${I.ok} conforme · ${I.alt} com alteração · ${I.bad} não executado(s)${I.novos.length ? ` · ${I.novos.length} não previsto(s)` : ''}</div>
+    ${I.vaosTot ? `<div class="small" style="margin-bottom:4px"><b>Vãos:</b> ${I.vaosOk} de ${I.vaosTot} com cabo lançado</div>` : ''}<div class="small">${I.exec} de ${I.tot} postes · ${I.ok} conforme · ${I.alt} com alteração · ${I.bad} não executado(s)${I.novos.length ? ` · ${I.novos.length} não previsto(s)` : ''}</div>
     <div class="small muted" style="margin-top:4px">${I.sim ? `US executadas: ${fmt(I.usExec)} de ${fmt(I.usCampoPrev)} em campo${I.usMob ? ` · mobilização ${fmt(I.usMob)} à parte` : ''}` : `US executadas: ${fmt(I.usExec)} de ${fmt(o.us)} (proporção de postes)`}</div>
     ${hist ? '' : `<div style="margin-top:10px">${etapaChip(I)}</div>`}
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:12px"><h3 style="margin:0">Fiscalização</h3><b class="pct" style="font-size:18px;color:var(--ok)">${fmt1(I.pctFis * 100)}%</b></div>
@@ -1534,6 +1544,57 @@ function cardBdo(o, el) {
   });
 }
 
+/* ===================== vãos (trechos entre postes): o campo marca o cabo lançado ===================== */
+const CACHE_VAOS = new Map();
+/** Vãos do projeto na planta: árvore mínima entre os postes de cada folha (projeto de rede é radial), preferindo números seguidos. */
+function vaosObra(o) {
+  const P = (o.postes || []).filter(p => p.x != null && p.y != null), ck = o.id + ':' + P.map(p => p.n + '@' + p.x + ',' + p.y + ',' + (p.f || 0)).join('|');
+  if (CACHE_VAOS.has(ck)) return CACHE_VAOS.get(ck);
+  const out = [];
+  const folhas = [...new Set(P.map(p => p.f || 0))];
+  for (const f of folhas) {
+    const Q = P.filter(p => (p.f || 0) === f), fo = o.folhas[f] || o.folhas[0] || { w: 2000, h: 1400 };
+    if (Q.length < 2) continue;
+    const d = (a, b) => { const w = Math.hypot((a.x - b.x) * fo.w, (a.y - b.y) * fo.h); return Math.abs(+a.n - +b.n) === 1 ? w * .8 : w };
+    const dentro = new Set([0]); const ds = Q.map((q, j) => j ? [d(Q[0], q), 0] : [0, -1]);
+    while (dentro.size < Q.length) {
+      let m = -1; for (let j = 0; j < Q.length; j++) if (!dentro.has(j) && (m < 0 || ds[j][0] < ds[m][0])) m = j;
+      dentro.add(m); const [a, b] = [Q[ds[m][1]], Q[m]];
+      const [x, y] = +a.n <= +b.n || isNaN(+a.n) ? [a, b] : [b, a];
+      out.push({ key: 'V:' + x.n + '-' + y.n, a: String(x.n), b: String(y.n), f, x1: x.x, y1: x.y, x2: y.x, y2: y.y });
+      for (let j = 0; j < Q.length; j++) if (!dentro.has(j)) { const w = d(Q[m], Q[j]); if (w < ds[j][0]) ds[j] = [w, m] }
+    }
+  }
+  CACHE_VAOS.set(ck, out); if (CACHE_VAOS.size > 60) CACHE_VAOS.delete(CACHE_VAOS.keys().next().value);
+  return out;
+}
+function linhasVaos(o, f, sel) {
+  const IV = ((S.idx || {})[o.id] || {}).vaos || {};
+  return vaosObra(o).filter(v => v.f === f).map(v => Object.assign({}, v, { cls: (IV[v.key] && IV[v.key].tipo === 'cabo' ? 'ok' : '') + (IV[v.key] && IV[v.key].pendente ? ' pend' : '') + (sel === v.key ? ' sel' : '') }));
+}
+function infoVao(o, k) {
+  const IV = ((S.idx || {})[o.id] || {}).vaos || {}, r = IV[k];
+  toast(`Vão ${k.slice(2).replace('-', '–')} · ${r && r.tipo === 'cabo' ? 'cabo lançado em ' + dBR(r.dataExec) + (r.nome ? ' por ' + r.nome : '') : 'cabo ainda não lançado'}`);
+}
+/** Campo: toca no vão → marca o cabo lançado (ou desfaz). Vai pela fila, como os postes. */
+function abrirVao(o, k) {
+  const I = S.idx[o.id], r = (I.vaos || {})[k], feito = r && r.tipo === 'cabo';
+  openLayer(`<div class="ov"><div class="box" style="max-width:420px"><h2>Vão ${esc(k.slice(2).replace('-', '–'))}</h2>
+    <div class="small muted" style="margin-bottom:10px">${feito ? `Cabo lançado em ${dBR(r.dataExec)}${r.nome ? ' · ' + esc(r.nome) : ''}` : 'Trecho entre os dois postes. Marque quando o cabo estiver lançado.'}</div>
+    ${feito ? '' : `<label class="f">Data do lançamento</label><input class="i" type="date" id="vdt" value="${hoje()}" max="${hoje()}"><label class="f">Observação (opcional)</label><input class="i" id="vobs" placeholder="ex.: cabo 1/0 CAA, 3 fases">`}
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="vx">Fechar</button><button class="btn ${feito ? 'ghost' : 'pri'}" id="vok">${feito ? 'Desmarcar (não lançado)' : '✓ Cabo lançado'}</button></div></div></div>`);
+  $('#vx').onclick = closeLayer;
+  $('#vok').onclick = async () => {
+    const reg = { id: uid(), obra: o.id, poste: k, tipo: feito ? 'cabonao' : 'cabo', alt: [], obs: feito ? '' : ($('#vobs').value || '').trim(), gps: null,
+      dataExec: feito ? hoje() : ($('#vdt').value || hoje()), marcadoEm: new Date().toISOString(), nome: S.nome, empresa: empresaCampo(o) };
+    const item = { pref: o.pref, registro: reg, fotoB64: null, fotoLocal: null };
+    try { await IDB.set('fila:' + reg.id, item) } catch (e) { }
+    S.fila.push(item); reindex(); closeLayer(); VIEWER && VIEWER.refresh(); updFbot();
+    toast(feito ? 'Vão desmarcado' : 'Cabo lançado no vão ' + k.slice(2).replace('-', '–'));
+    enviarFila();
+  };
+}
+
 /* ===================== fotos em massa: o nome do arquivo diz de qual poste é ===================== */
 /** "P12.jpg", "poste 12 (2).jpg", "PS-012_frente.jpg", "12.jpg", "12-1.jpeg", "A1.jpg" → poste do projeto (só aceita poste que existe). */
 function posteDoNome(nome, o) {
@@ -1937,7 +1998,7 @@ function vFobra(app) {
   FOLHA = 0;
   if (foco) { const f0 = folhaDe(o, foco.postes[0]); if (f0 > 0) FOLHA = f0 }
   const marcar = foco ? new Set(foco.postes) : null;
-  VIEWER = montarPlanta(o, { onMarker: k => { if (!infoMarcaMod(k)) abrirPoste(o, k) }, onPlace: p => { VIEWER.setPlacing(false); if (PLACE_CB) { const cb = PLACE_CB; PLACE_CB = null; cb(p) } else abrirPoste(o, null, p) },
+  VIEWER = montarPlanta(o, { onLine: k => abrirVao(o, k), onMarker: k => { if (!infoMarcaMod(k)) abrirPoste(o, k) }, onPlace: p => { VIEWER.setPlacing(false); if (PLACE_CB) { const cb = PLACE_CB; PLACE_CB = null; cb(p) } else abrirPoste(o, null, p) },
     decorar: marcar ? (L => L.map(m => marcar.has(m.key) ? Object.assign({}, m, { cls: (m.cls || '') + ' pdesel' }) : m)) : null });
   $('#fcx') && ($('#fcx').onclick = () => { S.focoPde = null; render() });
   if (S.abrirPde === o.id) { S.abrirPde = null; setTimeout(() => iniciarPde(o), 50) }
@@ -1953,7 +2014,7 @@ function vFobra(app) {
 }
 function updFbot() {
   const o = S.obras.find(x => x.id === S.obraId); const el = $('#fsum'); if (!o || !el) return; const I = S.idx[o.id];
-  el.innerHTML = `<b>${I.exec}/${I.tot}</b> exec. · <b style="color:var(--ok)">${I.fis}</b> fisc. · <b style="color:var(--or)">${fmt1(I.pct * 100)}%</b>${I.pend ? ` · <span class="small muted">${I.pend} a enviar</span>` : ''}<div class="bar" style="margin-top:4px"><i class="b-ok" style="width:${I.ok / (I.tot || 1) * 100}%"></i><i class="b-alt" style="width:${I.alt / (I.tot || 1) * 100}%"></i><i class="b-bad" style="width:${I.bad / (I.tot || 1) * 100}%"></i></div>`
+  el.innerHTML = `<b>${I.exec}/${I.tot}</b> exec. · <b style="color:var(--ok)">${I.fis}</b> fisc.${I.vaosTot ? ` · <b>${I.vaosOk}/${I.vaosTot}</b> vãos` : ''} · <b style="color:var(--or)">${fmt1(I.pct * 100)}%</b>${I.pend ? ` · <span class="small muted">${I.pend} a enviar</span>` : ''}<div class="bar" style="margin-top:4px"><i class="b-ok" style="width:${I.ok / (I.tot || 1) * 100}%"></i><i class="b-alt" style="width:${I.alt / (I.tot || 1) * 100}%"></i><i class="b-bad" style="width:${I.bad / (I.tot || 1) * 100}%"></i></div>`
 }
 
 /* ---------- câmera dentro do app ---------- */

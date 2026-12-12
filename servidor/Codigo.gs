@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.30';
+const VERSAO_SERVIDOR = '1.31';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -124,7 +124,7 @@ const EDITAVEIS_OBRA = ['ose', 'descricao', 'cliente', 'local', 'municipio', 'pr
   'prazo', 'lat', 'lon', 'locOrigem', 'postes', 'pep', 'desenho', 'locLink'];
 const TIPOS_EXEC = ['conforme', 'alterado', 'nao', 'novo'];
 const TIPOS_FISC = ['aprovado', 'reprovado'];
-const TIPOS_FOTO = ['foto'];   // só foto do poste (fotos em massa): não muda o status
+const TIPOS_FOTO = ['foto', 'cabo', 'cabonao'];   // só foto do poste / cabo lançado no vão (V:a-b): não mudam o status do poste
 
 /* ============================ menu e configuração ============================ */
 function onOpen() {
