@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.27';
+const VERSAO_SERVIDOR = '1.28';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -31,6 +31,9 @@ const TIPOS_MOD = ['suprimir', 'deslocar', 'acrescentar', 'alterar'];
 const COLS_ANX = ['id', 'obra', 'projeto', 'empreiteira', 'tipo', 'nome', 'arqId', 'mime', 'tamanho', 'obs', 'enviadoPor', 'empresa', 'enviadoEm', 'removido', 'alteradoEm'];
 const TIPOS_ANX = ['Licença ambiental', 'Autorização de passagem', 'Autorização da prefeitura / DER', 'ART', 'Croqui', 'Foto', 'Outro'];
 const MAX_ANX = 15 * 1024 * 1024;
+/* BDO (Boletim Diário de Obra) puxado do app Diário de Obra (apiexterna.diariodeobra.app, header "token") */
+const COLS_BDO = ['id', 'obra', 'projeto', 'obraDO', 'data', 'numero', 'status', 'resumo', 'empreiteira', 'buscadoEm', 'alteradoEm'];
+const API_DO = 'https://apiexterna.diariodeobra.app/v1/';
 /* ---------- prazos de PDE/PLV (MIT 160806) em dias úteis: sem sábado, domingo e feriados nacionais + PR ---------- */
 const PRAZOS_PDE_PADRAO = { prazoPde: 10, prazoPlv: 5, prazoComplexo: 15, confirmarAntes: 3 };
 function prazosPde() {
@@ -89,7 +92,8 @@ const ABAS = {
   pde: COLS_PDE,
   simulacao: COLS_SIM,
   modificacoes: COLS_MOD,
-  anexos: COLS_ANX
+  anexos: COLS_ANX,
+  bdo: COLS_BDO
 };
 const COL_DATA = ['empenhoEm', 'prazo', 'dataExec'];
 const COL_NUM = ['us', 'lat', 'lon', 'plantaW', 'plantaH', 'precisao', 'x', 'y', 'folha', 'custo'];
@@ -127,6 +131,7 @@ function onOpen() {
     .addItem('1. Configurar (abas e pastas)', 'configurar')
     .addItem('2. Gerar códigos que faltam', 'gerarCodigos')
     .addItem('Ver endereço das pastas', 'mostrarPastas')
+    .addItem('BDO: buscar agora e ligar a busca automática (1 em 1 hora)', 'ligarBdoAutomatico')
     .addToUi();
 }
 
@@ -286,6 +291,8 @@ function doPost(e) {
       case 'redePendentes': return json(redePendentes(p, req));
       case 'gravarRede': return json(gravarRede(p, req));
       case 'redeObra': return json(redeObra(p, req));
+      case 'bdoAtualizar': return json(bdoAtualizar(p, req));
+      case 'bdoTeste': return json(bdoTeste(p, req));
       case 'enviarAnexo': return json(enviarAnexo(p, req));
       case 'anexoArq': return json(anexoArq(p, req));
       case 'removerAnexo': return json(removerAnexo(p, req));
@@ -334,6 +341,7 @@ function dados(p, req) {
   out.pdes = pdesRecentes(p);
   out.mods = modsVisiveis(p, idsObras);
   out.anexos = anexosVisiveis(p, idsObras);
+  out.bdo = bdoVisiveis(p, idsObras);
   out.perfil = publico(p);
   if (p.papel === 'empreiteira') out.encarregados = listaEncarregados(p.empresa);
   out.sim = lerSimMap();
@@ -1485,6 +1493,137 @@ function atualizarPlantas(p, req) {
  *  abas e manda os arquivos das pastas do Drive para a LIXEIRA (reversível ~30 dias).
  *  opts.assinantes=true também zera a aba de assinaturas.
  *  opts.manterAssinaturaImg=true preserva, na pastaDocs, os arquivos "assinatura_*". */
+/* ===================== BDO do app Diário de Obra ===================== */
+/** Tokens da API: aba config, item "tokenDiarioObra" (um token) e/ou "tokenDiarioObra:<Empreiteira>" (um por empresa). Nunca no GitHub. */
+function tokensDO() {
+  const cfg = lerConfig(), L = [];
+  Object.keys(cfg).forEach(function (k) {
+    if (k === 'tokenDiarioObra' && cfg[k]) L.push({ token: String(cfg[k]).trim(), empresa: '' });
+    else if (k.indexOf('tokenDiarioObra:') === 0 && cfg[k]) L.push({ token: String(cfg[k]).trim(), empresa: k.slice(16).trim() });
+  });
+  return L;
+}
+function getDO(token, caminho, query) {
+  const q = query ? '?' + Object.keys(query).map(function (k) { return k + '=' + encodeURIComponent(query[k]); }).join('&') : '';
+  const r = UrlFetchApp.fetch(API_DO + caminho + q, { method: 'get', headers: { token: token, 'Content-Type': 'application/json' }, muteHttpExceptions: true });
+  const c = r.getResponseCode();
+  if (c === 401 || c === 403) throw new Error('token do Diário de Obra recusado (' + c + ')');
+  if (c >= 300) throw new Error('Diário de Obra respondeu ' + c + ' em ' + caminho);
+  return JSON.parse(r.getContentText() || 'null');
+}
+const listaDO = function (j) { return Array.isArray(j) ? j : (j && (j.data || j.dados || j.items || j.itens || j.obras || j.relatorios || j.result || j.resultado)) || []; };
+const idDO = function (x) { return x && String(x._id || x.id || x.codigo || x.uuid || ''); };
+const txtDO = function (x) {
+  if (x == null) return '';
+  if (typeof x !== 'object') return String(x);
+  const ks = ['descricao', 'nome', 'titulo', 'texto', 'servico', 'tarefa', 'atividade', 'ocorrencia', 'comentario', 'funcao', 'cargo', 'equipamento', 'material', 'tipo', 'valor'];
+  for (let i = 0; i < ks.length; i++) { const v = x[ks[i]]; if (v != null && v !== '' && typeof v !== 'object') return String(v); if (v && typeof v === 'object') { const t = txtDO(v); if (t) return t; } }
+  return '';
+};
+/** Resumo do relatório, sem depender dos nomes exatos dos campos: agrupa as listas pelo nome da chave. */
+function resumoBdo(d) {
+  const R = { clima: [], maoDeObra: [], equipamentos: [], atividades: [], ocorrencias: [], comentarios: [], fotos: 0, horario: '' };
+  const qtd = function (x) { const v = x && (x.quantidade != null ? x.quantidade : x.qtd != null ? x.qtd : x.qtde); return v != null && v !== '' ? Number(v) : null; };
+  // junta os itens de uma seção, mesmo quando vêm dentro de sublistas (ex.: maoDeObra: { personalizada: [...] })
+  const coleta = function (alvo, v, prof) {
+    if (v == null || prof > 3) return;
+    if (Array.isArray(v)) { v.slice(0, 30).forEach(function (it) { if (it && typeof it === 'object' && !txtDO(it)) coleta(alvo, it, prof + 1); else { const t = txtDO(it); if (t) R[alvo].push(qtd(it) != null ? t + ' (' + qtd(it) + ')' : t); } }); return; }
+    if (typeof v !== 'object') { if (v !== '') R[alvo].push(String(v)); return; }
+    const t = txtDO(v); if (t) { R[alvo].push(qtd(v) != null ? t + ' (' + qtd(v) + ')' : t); return; }
+    Object.keys(v).forEach(function (k) { coleta(alvo, v[k], prof + 1); });
+  };
+  const visita = function (obj, prof) {
+    if (!obj || typeof obj !== 'object' || prof > 3) return;
+    Object.keys(obj).forEach(function (k) {
+      const v = obj[k], kk = k.toLowerCase();
+      if (/hor[aá]rio|expediente|jornada/.test(kk) && !R.horario) { R.horario = typeof v === 'object' ? JSON.stringify(v).replace(/[{}"\[\]]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) : String(v); return; }
+      if (/foto|galeria|imagem|midia|video/.test(kk)) { R.fotos += Array.isArray(v) ? v.length : 0; return; }
+      let alvo = /clima|tempo|condic/.test(kk) ? 'clima' : /m[aã]o.?de.?obra|maodeobra|equipe|funcion|colaborador|pessoa/.test(kk) ? 'maoDeObra' :
+        /equipamento|maquina/.test(kk) ? 'equipamentos' : /ativid|tarefa|servi[cç]o/.test(kk) ? 'atividades' : /ocorr/.test(kk) ? 'ocorrencias' : /coment|observ/.test(kk) ? 'comentarios' : '';
+      if (alvo && alvo !== 'clima') coleta(alvo, v, 0);
+      else if (alvo && v && typeof v !== 'object') R[alvo].push(String(v));
+      else if (v && typeof v === 'object' && !Array.isArray(v)) visita(v, prof + 1);
+      else if (alvo) coleta(alvo, v, 0);
+    });
+  };
+  visita(d, 0);
+  Object.keys(R).forEach(function (k) { if (Array.isArray(R[k])) R[k] = R[k].map(function (t) { return String(t).slice(0, 200); }).slice(0, 25); });
+  return R;
+}
+/** Busca no Diário de Obra os relatórios das obras ativas (casa pelo nº do projeto escrito na obra de lá). */
+function buscarBdo() {
+  const toks = tokensDO();
+  if (!toks.length) return { ok: false, erro: 'falta o token do Diário de Obra na aba config (item tokenDiarioObra)' };
+  if (!aba('bdo')) garantirEstrutura();
+  const obras = ler('obras'), porProj = {};
+  obras.forEach(function (o) { const k = String(o.projeto || '').replace(/\D/g, ''); if (k) porProj[k] = o; });
+  const ja = {}; ler('bdo').forEach(function (b) { ja[b.id] = b; });
+  let novos = 0, ligadas = 0; const erros = [];
+  toks.forEach(function (t) {
+    let lista = [];
+    try { lista = listaDO(getDO(t.token, 'obras')); } catch (e) { erros.push((t.empresa || 'token') + ': ' + e.message); return; }
+    lista.forEach(function (od) {
+      const txt = JSON.stringify(od), m = txt.match(/\d{7}/g) || [];
+      const o = m.map(function (n) { return porProj[n]; }).filter(Boolean)[0];
+      if (!o || (t.empresa && norm(o.empreiteira) !== norm(t.empresa))) return;
+      ligadas++;
+      const idObra = idDO(od);
+      let rels = [];
+      try { rels = listaDO(getDO(t.token, 'obras/' + idObra + '/relatorios', { limite: 15, ordem: 'desc' })); } catch (e) { erros.push(o.projeto + ': ' + e.message); return; }
+      rels.forEach(function (r) {
+        const idRel = idDO(r); if (!idRel) return;
+        const id = 'DO-' + idRel, ant = ja[id];
+        const st = String(r.status || r.situacao || '');
+        if (ant && ant.status === st) return;   // já guardado e sem mudança
+        let det = r;
+        try { det = getDO(t.token, 'obras/' + idObra + '/relatorios/' + idRel) || r; } catch (e) { erros.push(o.projeto + ' relatório ' + idRel + ': ' + e.message); }
+        if (det && det.data && typeof det.data === 'object' && !Array.isArray(det.data)) det = det.data;
+        const data = String(det.data || det.dataRelatorio || det.date || r.data || r.dataRelatorio || '').slice(0, 10);
+        const linha = { id: id, obra: o.id, projeto: o.projeto, obraDO: idObra, data: data, numero: String(det.numero || r.numero || ''), status: st,
+          resumo: JSON.stringify(resumoBdo(det)), empreiteira: o.empreiteira, buscadoEm: agoraIso(), alteradoEm: agoraIso() };
+        comTrava(function () { if (ant) atualizarLinha('bdo', id, linha); else anexar('bdo', linha); });
+        ja[id] = linha; novos++;
+      });
+    });
+  });
+  if (novos) marcarAlteracao();
+  salvarConfig('bdoUltimaBusca', agoraIso() + ' · ' + ligadas + ' obra(s) ligada(s) · ' + novos + ' relatório(s) novo(s)' + (erros.length ? ' · erros: ' + erros.slice(0, 3).join(' | ') : ''));
+  return { ok: !erros.length || novos > 0, ligadas: ligadas, novos: novos, erros: erros };
+}
+function bdoAtualizar(p, req) {
+  if (p.papel !== 'gestor' && p.papel !== 'fiscal') return { ok: false, erro: 'só a Copel pode atualizar o BDO' };
+  return buscarBdo();
+}
+/** Diagnóstico (gestor): mostra a 1ª obra e o 1º relatório como vêm da API, para conferir os campos. */
+function bdoTeste(p, req) {
+  if (p.papel !== 'gestor') return { ok: false, erro: 'só o gestor' };
+  const t = tokensDO()[0]; if (!t) return { ok: false, erro: 'falta o token na aba config (tokenDiarioObra)' };
+  const obras = listaDO(getDO(t.token, 'obras'));
+  const o = obras[0]; if (!o) return { ok: true, obras: 0 };
+  const rels = listaDO(getDO(t.token, 'obras/' + idDO(o) + '/relatorios', { limite: 1, ordem: 'desc' }));
+  const det = rels[0] ? getDO(t.token, 'obras/' + idDO(o) + '/relatorios/' + idDO(rels[0])) : null;
+  return { ok: true, obras: obras.length, obra: o, relatorio: det, resumo: det ? resumoBdo(det) : null };
+}
+/** Menu da planilha: busca agora e cria o gatilho de hora em hora (uma vez). */
+function ligarBdoAutomatico() {
+  const r = buscarBdo();
+  if (!ScriptApp.getProjectTriggers().some(function (g) { return g.getHandlerFunction() === 'buscarBdo'; }))
+    ScriptApp.newTrigger('buscarBdo').timeBased().everyHours(1).create();
+  try { SpreadsheetApp.getUi().alert('BDO', r.ok ? 'Busca automática ligada (de hora em hora).\n' + r.ligadas + ' obra(s) ligada(s), ' + r.novos + ' relatório(s) novo(s).' : 'Não deu certo: ' + (r.erro || r.erros.join('\n')), SpreadsheetApp.getUi().ButtonSet.OK); } catch (e) { }
+  return r;
+}
+function bdoVisiveis(p, idsObras) {
+  if (!aba('bdo')) return [];
+  const ids = {}; (idsObras || []).forEach(function (i) { ids[i] = 1; });
+  const porObra = {};
+  ler('bdo').filter(function (b) { return ids[b.obra] && (p.papel !== 'empreiteira' || norm(b.empreiteira) === norm(p.empresa)); })
+    .sort(function (a, b) { return String(b.data).localeCompare(String(a.data)); })
+    .forEach(function (b) { (porObra[b.obra] = porObra[b.obra] || []).length < 10 && porObra[b.obra].push(b); });
+  const out = [];
+  Object.keys(porObra).forEach(function (k) { porObra[k].forEach(function (b) { let r = {}; try { r = JSON.parse(b.resumo || '{}'); } catch (e) { } out.push({ id: b.id, obra: b.obra, data: b.data, numero: b.numero, status: b.status, resumo: r }); }); });
+  return out;
+}
+
 /* ===================== anexos da obra ===================== */
 function pastaAnexos() {
   const cfg = lerConfig();
@@ -1688,7 +1827,7 @@ function aplicarModificacao(obraId, itens, modId) {
 
 function _zerarBase(opts) {
   opts = opts || {};
-  var LIMPAR = ['obras', 'registros', 'obras_historico', 'registros_historico', 'documentos', 'aes', 'pde', 'modificacoes', 'anexos'];
+  var LIMPAR = ['obras', 'registros', 'obras_historico', 'registros_historico', 'documentos', 'aes', 'pde', 'modificacoes', 'anexos', 'bdo'];
   if (opts.assinantes) LIMPAR.push('assinantes');
   var ss = SpreadsheetApp.getActive();
   var relato = [];

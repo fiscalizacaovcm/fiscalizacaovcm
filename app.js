@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.34.0';
+const VERSAO_APP = '1.35.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -168,6 +168,7 @@ async function sincronizar(op) {
       if (Array.isArray(d.pdes) && JSON.stringify(d.pdes) !== JSON.stringify(raw.pdes)) { raw.pdes = d.pdes; mudou = true }
       if (Array.isArray(d.mods) && JSON.stringify(d.mods) !== JSON.stringify(raw.mods)) { raw.mods = d.mods; mudou = true }
       if (Array.isArray(d.anexos) && JSON.stringify(d.anexos) !== JSON.stringify(raw.anexos)) { raw.anexos = d.anexos; mudou = true }
+      if (Array.isArray(d.bdo) && JSON.stringify(d.bdo) !== JSON.stringify(raw.bdo)) { raw.bdo = d.bdo; mudou = true }
       if (Array.isArray(d.encarregados)) raw.encarregados = d.encarregados;
       if (d.perfil && (d.perfil.funcao !== s.funcao || d.perfil.papel !== s.papel || d.perfil.responsavel !== s.responsavel)) { s.funcao = d.perfil.funcao; s.papel = d.perfil.papel; s.responsavel = d.perfil.responsavel; salvarSess(); garantirNome(); mudou = true }
       if (Array.isArray(d.fiscais)) raw.fiscais = d.fiscais;
@@ -921,6 +922,7 @@ function renderObraSide() {
   $$('[data-pk]', side).forEach(el => el.onclick = () => { SEL = el.dataset.pk; irParaPoste(o, SEL, OPTS_OBRA); renderObraSide() });
   ligarFiscalWeb(o, side);
   { const c = document.createElement('div'); c.className = 'card'; c.id = 'docsobra'; side.insertBefore(c, side.children[1] || null); cardDocsObra(o) }
+  if (!hist) { const c = document.createElement('div'); c.className = 'card'; c.id = 'bdoobra'; side.insertBefore(c, side.children[1] || null); cardBdo(o, c) }
   if (!hist) { const c = document.createElement('div'); c.className = 'card'; c.id = 'anxobra'; side.insertBefore(c, side.children[1] || null); cardAnexos(o, c) }
   if (!hist) { const c = document.createElement('div'); c.className = 'card'; c.id = 'modsobra'; side.insertBefore(c, side.children[1] || null); cardMods(o, c) }
   if (souCopel() && !o.historico) { const c = document.createElement('div'); c.className = 'card'; c.id = 'redeobra'; side.insertBefore(c, side.children[2] || null); cardRede(o, c) }
@@ -1446,6 +1448,29 @@ function chaveHtml(c, curto) {
     ${!curto && c.alternativas && c.alternativas.length ? `<div class="small" style="margin-top:4px;color:#92400e">Atenção: outro trecho a ${c.alternativas[0].dist} m${c.alternativas[0].chave ? ` (chave ${esc(c.alternativas[0].chave)})` : ''}. Confira no projeto qual é o certo.</div>` : ''}
     ${!curto && c.cadeia && c.cadeia.length > 1 ? `<div class="small muted" style="margin-top:4px">Até a subestação: ${c.cadeia.map(esc).join(' ← ')}</div>` : ''}`;
 }
+/* ===================== BDO (Boletim Diário de Obra) puxado do app Diário de Obra ===================== */
+const bdoObra = o => o ? ((S.raw[o.pref] || {}).bdo || []).filter(b => b.obra === o.id).sort((a, b) => String(b.data).localeCompare(String(a.data))) : [];
+function bdoDiaHtml(b) {
+  const r = b.resumo || {}, sec = (t, L) => L && L.length ? `<div class="bdos"><span class="lbl">${t}</span> ${L.map(esc).join(' · ')}</div>` : '';
+  const vazio = !['clima', 'maoDeObra', 'equipamentos', 'atividades', 'ocorrencias', 'comentarios'].some(k => (r[k] || []).length);
+  return `<details class="bdod"><summary><b>${dBR(b.data)}</b>${b.numero ? ` <span class="muted">nº ${esc(b.numero)}</span>` : ''}${b.status ? ` <span class="chip">${esc(b.status)}</span>` : ''}
+    <span class="small muted">${(r.maoDeObra || []).length ? (r.maoDeObra || []).length + ' na equipe · ' : ''}${(r.atividades || []).length} atividade(s)${(r.ocorrencias || []).length ? ` · <b style="color:var(--bad)">${r.ocorrencias.length} ocorrência(s)</b>` : ''}${r.fotos ? ' · ' + r.fotos + ' foto(s)' : ''}</span></summary>
+    ${r.horario ? `<div class="bdos"><span class="lbl">Horário</span> ${esc(r.horario)}</div>` : ''}${sec('Clima', r.clima)}${sec('Mão de obra', r.maoDeObra)}${sec('Equipamentos', r.equipamentos)}${sec('Atividades', r.atividades)}${sec('Ocorrências', r.ocorrencias)}${sec('Comentários', r.comentarios)}
+    ${vazio ? '<div class="small muted">Relatório sem detalhes no Diário de Obra.</div>' : ''}</details>`;
+}
+function cardBdo(o, el) {
+  const L = bdoObra(o), copel = ['gestor', 'fiscal'].includes(papelObra(o));
+  el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0">BDO · Diário de Obra${L.length ? ' · ' + L.length + ' dia(s)' : ''}</h3>${copel ? '<button class="btn sm ghost" id="bdoat">Atualizar agora</button>' : ''}</div>
+    ${L.length ? L.map(bdoDiaHtml).join('') : `<div class="small muted" style="margin-top:6px">Nenhum BDO desta obra ainda. O app busca no Diário de Obra de hora em hora a obra que tem o nº ${esc(String(o.projeto).replace(/\D/g, ''))} no nome.</div>`}`;
+  $('#bdoat', el) && ($('#bdoat', el).onclick = async e => {
+    const b = e.currentTarget; if (CFG.dev) return toast('No desenvolvimento a busca no Diário de Obra não roda (aqui não há internet para a API). Os BDOs mostrados são de exemplo.');
+    b.disabled = true; b.textContent = 'Buscando…';
+    try { const j = await api(sessObra(o), 'bdoAtualizar', {}); toast(`Diário de Obra: ${j.ligadas} obra(s) ligada(s), ${j.novos} relatório(s) novo(s)${j.erros && j.erros.length ? ' · ' + j.erros[0] : ''}`, j.erros && j.erros.length && !j.novos); await sincronizar() }
+    catch (er) { toast('BDO: ' + msgServidor(er), 1) }
+    const c = $('#bdoobra'); c && cardBdo(getObra(o.id), c);
+  });
+}
+
 /* ===================== anexos da obra (licença, autorização, ART, croqui...) ===================== */
 const TIPOS_ANX = ['Licença ambiental', 'Autorização de passagem', 'Autorização da prefeitura / DER', 'ART', 'Croqui', 'Foto', 'Outro'];
 const anexosObra = o => o ? S.sess.filter(s => s.pref === o.pref).flatMap(s => (S.raw[s.pref] || {}).anexos || []).filter(a => a.obra === o.id).sort((a, b) => String(b.enviadoEm).localeCompare(String(a.enviadoEm))) : [];

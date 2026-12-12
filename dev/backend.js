@@ -109,6 +109,8 @@
       for (const f of Object.values(files)) { delete f.url; if (f.b && !(f.b instanceof Uint8Array)) f.b = bytes(f.b) }   // endereço de imagem de outra sessão não vale mais
       // arquivo da semente que sumiu do estado salvo (rede, plantas): repõe
       for (const [id, f] of Object.entries(seed.files || {})) if (!files[id]) files[id] = { b: b64d(f.b), t: f.t, n: f.n, pasta: f.pasta };
+      // aba nova na semente (ex.: bdo de exemplo) que o estado salvo ainda não tem: entra sem apagar o resto
+      for (const [k, d] of Object.entries(seed.sheets)) if (!sheets[k]) sheets[k] = mkSheet(k, JSON.parse(JSON.stringify(d)));
     } else {   // primeira vez (ou dados de teste novos): carrega a semente
       for (const [k, d] of Object.entries(seed.sheets)) sheets[k] = mkSheet(k, JSON.parse(JSON.stringify(d)));
       props = Object.assign({}, seed.props || {}); fid = seed.fid || 0; files = {};
