@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.39.0';
+const VERSAO_APP = '1.40.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -1544,6 +1544,57 @@ function cardBdo(o, el) {
   });
 }
 
+/* ===================== TCO: Termo de Conclusão de Obra gerado pelo app ===================== */
+const TCO_FEITO = new Set();
+function dadosTco(o) {
+  const I = S.idx[o.id], dias = Object.keys(I.porDia || {}).sort(), s = sessObra(o) || {};
+  const mods = modsObra(o).filter(m => m.status === 'aprovada').flatMap(m => m.itens.map(it => `${MOD_TIPO[it.tipo] || it.tipo}${it.poste ? ' ' + it.poste : ''}${it.desc ? ': ' + it.desc : ''} (aprovada ${dBR(m.analisadoEm)})`));
+  const pf = pendFinal(o);
+  return {
+    div: s.div || '', projeto: o.projeto, pep: o.pep, aes: o.aes, ose: o.ose, descricao: o.descricao, local: [o.local, o.municipio].filter(Boolean).join(' · '),
+    empreiteira: o.empreiteira, encarregado: o.encarregado || '', empenho: dBR(o.empenhoEm), prazo: dBR(o.prazo), inicio: dias[0] ? dBR(dias[0]) : '—', fim: dias.length ? dBR(dias[dias.length - 1]) : '—',
+    postes: `${I.exec} de ${I.tot} executados · ${I.fis} aprovados pelo fiscal${I.novos.length ? ' · ' + I.novos.length + ' não previsto(s)' : ''}${(o.suprimidos || []).length ? ' · ' + o.suprimidos.length + ' suprimido(s) por modificação' : ''}`,
+    vaos: I.vaosTot ? `${I.vaosOk} de ${I.vaosTot} com cabo lançado` : '',
+    us: `${fmtUs(I.usPrev)} previstas · ${fmtUs(I.usExec)} executadas · ${fmtUs(I.usMed)} medidas`,
+    mods, pend: pf.pronta ? '' : pendFinalTxt(o), bdo: bdoObra(o).length, anexos: anexosObra(o).map(a => a.tipo + ': ' + a.nome)
+  };
+}
+async function pdfTco(D) {
+  const { PDFDocument, StandardFonts, rgb } = await pdfLibA();
+  const doc = await PDFDocument.create(), F = await doc.embedFont(StandardFonts.Helvetica), FB = await doc.embedFont(StandardFonts.HelveticaBold);
+  let pg = doc.addPage([595.28, 841.89]); const M = 56, W = 595.28 - 2 * M; let y = 841.89 - 60;
+  const limpa = t => String(t == null ? '' : t).replace(/[–—]/g, '-').replace(/[“”]/g, '"').replace(/[^\x20-\x7E\xA0-\xFF\n]/g, '');
+  const quebra = (t, f, sz, w) => { const out = []; for (const par of limpa(t).split('\n')) { let l = ''; for (const p of par.split(' ')) { const tt = l ? l + ' ' + p : p; if (f.widthOfTextAtSize(tt, sz) > w && l) { out.push(l); l = p } else l = tt } out.push(l) } return out };
+  const nova = () => { pg = doc.addPage([595.28, 841.89]); y = 841.89 - 60 };
+  const txt = (t, o2 = {}) => { const sz = o2.sz || 10.5, f = o2.b ? FB : F; for (const l of quebra(t, f, sz, o2.w || W)) { if (y < 70) nova(); pg.drawText(l, { x: o2.x || M, y, size: sz, font: f, color: o2.c || rgb(.1, .12, .16) }); y -= sz * 1.45 } };
+  const kv = (k, v) => { if (!v) return; if (y < 70) nova(); pg.drawText(limpa(k), { x: M, y, size: 10, font: FB, color: rgb(.35, .38, .45) }); const L = quebra(v, F, 10.5, W - 130); L.forEach((l, i) => { if (y < 70) nova(); pg.drawText(l, { x: M + 130, y, size: 10.5, font: F }); y -= 15 }) };
+  pg.drawRectangle({ x: 0, y: 841.89 - 8, width: 595.28, height: 8, color: rgb(.976, .451, .086) });
+  txt('COPEL DISTRIBUIÇÃO' + (D.div ? ' · ' + D.div : ''), { sz: 9, b: true, c: rgb(.4, .42, .48) }); y -= 4;
+  txt('TERMO DE CONCLUSÃO DE OBRA (TCO)', { sz: 17, b: true }); y -= 2;
+  txt('Projeto ' + D.projeto + (D.descricao ? ' · ' + D.descricao : ''), { sz: 11 }); y -= 10;
+  kv('PEP', D.pep); kv('AES', D.aes); kv('OSE', D.ose); kv('Local', D.local); kv('Empreiteira', D.empreiteira); kv('Encarregado', D.encarregado);
+  kv('Empenho / prazo', D.empenho + ' · prazo ' + D.prazo); kv('Execução', 'de ' + D.inicio + ' a ' + D.fim);
+  y -= 6; kv('Postes', D.postes); kv('Vãos', D.vaos); kv('US', D.us); kv('BDO', D.bdo ? D.bdo + ' dia(s) de relatório no Diário de Obra' : '');
+  if (D.mods.length) { y -= 8; txt('Modificações de projeto aprovadas', { b: true }); D.mods.forEach(m => txt('- ' + m)) }
+  if (D.anexos.length) { y -= 8; txt('Documentos anexos à obra', { b: true }); D.anexos.slice(0, 15).forEach(a => txt('- ' + a)) }
+  if (D.pend) { y -= 8; txt('Pendências registradas', { b: true, c: rgb(.7, .1, .1) }); txt(D.pend) }
+  y -= 14;
+  txt(`Declaramos que a obra do projeto ${D.projeto} foi concluída pela ${D.empreiteira}${D.pend ? ', com as pendências acima,' : ''} conforme o projeto e as modificações aprovadas pela Copel, e que o local foi entregue limpo e em condições de operação. A conclusão física aqui registrada não substitui a medição final (BMD) nem a FF emitidas pela fiscalização no SAP.`, { sz: 10.5 });
+  y -= 50; if (y < 140) { nova(); y -= 60 }
+  const linha = (x, rot) => { pg.drawLine({ start: { x, y }, end: { x: x + 210, y }, thickness: .8, color: rgb(.4, .4, .45) }); pg.drawText(limpa(rot), { x, y: y - 14, size: 9.5, font: F, color: rgb(.35, .38, .45) }) };
+  linha(M, 'Responsável da empreiteira'); linha(M + W - 210, 'Fiscal Copel');
+  pg = doc.getPages()[doc.getPageCount() - 1];
+  doc.getPages().forEach((p2, i) => p2.drawText(limpa(`Gerado automaticamente pelo app Fiscalização de Obras em ${dBR(hoje())} · página ${i + 1} de ${doc.getPageCount()}`), { x: M, y: 30, size: 8, font: F, color: rgb(.5, .52, .58) }));
+  return await doc.save();
+}
+async function gerarEnviarTco(o, auto) {
+  try {
+    const bytes = await pdfTco(dadosTco(o));
+    const j = await api(sessObra(o), 'enviarDocumento', { obra: o.id, tipo: 'TCO', pdf: { b64: await blobB64(new Blob([bytes], { type: 'application/pdf' })), nome: 'TCO_' + o.projeto + '.pdf' } });
+    return j.documento;
+  } catch (e) { if (!auto) toast('Não gerou o TCO: ' + msgServidor(e), 1); else console.warn('TCO', e); TCO_FEITO.delete(o.id); return null }
+}
+
 /* ===================== vãos (trechos entre postes): o campo marca o cabo lançado ===================== */
 const CACHE_VAOS = new Map();
 /** Vãos do projeto na planta: árvore mínima entre os postes de cada folha (projeto de rede é radial), preferindo números seguidos. */
@@ -2696,7 +2747,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 })();
 
 /* ================= documentos para assinatura (BMD, FF, vistoria) ================= */
-const TIPOS_DOC = ['BMD parcial', 'BMD final', 'FF', 'Vistoria', 'Outro'];
+const TIPOS_DOC = ['BMD parcial', 'BMD final', 'FF', 'Vistoria', 'TCO', 'Outro'];
 const nomeDoc = d => d.tipo + (d.parcial ? ' nº ' + d.parcial : '') + (d.tipo === 'AES' && d.aes ? ' ' + d.aes : '');
 const medTx = d => d.medicao ? ` · ${d.medicao.qtd} poste(s) · ${fmtUs(d.medicao.us)} US${d.medicao.novos != null ? ` (+${d.medicao.novos} desde a anterior)` : ''}` : '';
 const docsPend = () => S.sess.reduce((n, s) => n + (((S.raw[s.pref] || {}).docs || {}).pendentes || 0), 0);
@@ -2779,7 +2830,7 @@ async function cardDocsObra(o) {
      <div class="row2">${arqBox('feb', 'BMD final')}${arqBox('fef', 'FF')}</div><div style="margin-top:8px">${arqBox('fev', 'Vistoria')}</div>
      <button class="btn sm pri" id="eenv" style="width:100%;margin-top:10px" disabled>Enviar os 3 e encerrar a obra</button>
      ${medida ? `<div style="text-align:center;margin-top:8px"><a href="#" class="small" id="vaiparc">Emitir um BMD parcial</a></div>` : ''}</div>`;
-  const boxHist = `<div style="background:#f4f6f9;border-radius:10px;padding:10px;margin-top:10px"><div class="row2"><div><label class="f" style="margin-top:0">Tipo</label><select class="i" id="dtipo">${['BMD final', 'FF', 'Vistoria', 'Outro'].map(t => `<option>${t}</option>`).join('')}</select></div>${arqBox('fhd', 'PDF')}</div>
+  const boxHist = `<div style="background:#f4f6f9;border-radius:10px;padding:10px;margin-top:10px"><div class="row2"><div><label class="f" style="margin-top:0">Tipo</label><select class="i" id="dtipo">${['BMD final', 'FF', 'Vistoria', 'TCO', 'Outro'].map(t => `<option>${t}</option>`).join('')}</select></div>${arqBox('fhd', 'PDF')}</div>
      <button class="btn sm pri" id="henv" style="width:100%;margin-top:10px" disabled>Enviar para ${esc(o.empreiteira)} assinar</button></div>`;
   // obra toda executada mas com pendência de campo: avisa antes de o fiscal fazer a medição final no GEO
   const avisoFinal = !hist && pode && !pf.naoExec.length && !pf.pronta ? `<div class="note" style="margin-bottom:8px"><b>Pendências para a medição final:</b> ${pendFinalTxt(o)}.</div>` : '';
@@ -2813,6 +2864,12 @@ async function cardDocsObra(o) {
   dl.classList.toggle('muted', !L.length);
   ligarDocBtns(el, L);
   if (!pode) return;
+  // TCO automático: obra com todos os postes aprovados e ainda sem termo → gera e manda para a empreiteira assinar
+  if (!hist && !L.some(d => d.tipo === 'TCO')) {
+    if (pf.pronta && !TCO_FEITO.has(o.id)) { TCO_FEITO.add(o.id); gerarEnviarTco(o, true).then(d => d && fim('Termo de Conclusão de Obra (TCO) gerado e enviado para ' + o.empreiteira + ' assinar', [d])).then(() => cardDocsObra(o)) }
+    else if (I && I.exec >= I.tot && I.tot) dl.insertAdjacentHTML('afterend', `<button class="btn sm ghost" id="tcob" style="margin-top:8px;width:100%">Gerar o TCO agora (todos os postes executados)</button>`);
+    $('#tcob') && ($('#tcob').onclick = async e => { e.currentTarget.disabled = true; const d = await gerarEnviarTco(o, false); if (d) { fim('TCO gerado e enviado para assinatura', [d]); cardDocsObra(o) } });
+  }
   const arqs = {};
   const ligarArq = (id, cb) => { const i = $('#' + id); if (!i) return; i.onchange = e => { arqs[id] = e.target.files[0] || null; $('#' + id + 'n').textContent = arqs[id] ? arqs[id].name : 'Escolher PDF'; cb() } };
   const grande = f => f && f.size > 20e6;
