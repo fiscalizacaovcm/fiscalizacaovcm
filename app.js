@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.37.0';
+const VERSAO_APP = '1.38.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -192,6 +192,7 @@ async function sincronizar(op) {
   setSt(falhou ? 'sem conexão · dados salvos no aparelho' : '', !!falhou);
   if (!S.sess.length) { route(); return }
   if (mudou) render(true);
+  contadoresMenu();
   if (S.denovo) { S.denovo = false; setTimeout(() => sincronizar(), 300) }
 }
 
@@ -421,6 +422,7 @@ function route() {
   document.body.classList.toggle('comnav', !$('#nav').classList.contains('hidden'));   // menu principal na barra lateral
   document.documentElement.style.setProperty('--toph', $('#topo').offsetHeight + 'px');
   $('#navnova').classList.toggle('hidden', !souGestor());
+  contadoresMenu();
   atualizarAbas();
   $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === S.view || (S.view === 'obra' && a.dataset.v === 'obras') || (S.view === 'hobra' && a.dataset.v === 'historico') || (S.view === 'doc' && a.dataset.v === 'docs')));
   closeLayer(); render();
@@ -1455,6 +1457,22 @@ function chaveHtml(c, curto) {
     ${!curto && c.alternativas && c.alternativas.length ? `<div class="small" style="margin-top:4px;color:#92400e">Atenção: outro trecho a ${c.alternativas[0].dist} m${c.alternativas[0].chave ? ` (chave ${esc(c.alternativas[0].chave)})` : ''}. Confira no projeto qual é o certo.</div>` : ''}
     ${!curto && c.cadeia && c.cadeia.length > 1 ? `<div class="small muted" style="margin-top:4px">Até a subestação: ${c.cadeia.map(esc).join(' ← ')}</div>` : ''}`;
 }
+/** Números no menu lateral: o que espera ação de quem está logado (vermelho) e quantas obras estão em andamento. */
+function contadoresMenu() {
+  if (!$('#nb-obras')) return;
+  const set = (id, n) => { const el = $('#' + id); if (el) el.textContent = n ? String(n) : '' };
+  try {
+    const A = S.carregado ? ativasIni() : [];
+    set('nb-obras', A.length);
+    const copel = S.sess.some(s => ['gestor', 'fiscal'].includes(s.papel));
+    const pdeP = copel ? pdesIni().filter(d => d.status === 'solicitado').length : 0;
+    set('nb-pdes', pdeP);
+    set('nb-docs', typeof docsPend === 'function' ? docsPend() : 0);
+    const acoes = modsPendentes().length + (copel ? A.filter(o => aFiscalizar(o).length).length : 0);
+    set('nb-inicio', acoes);
+  } catch (e) { console.warn('contadores', e) }
+}
+
 /* ===================== equipe da empreiteira (dono / supervisor): acessos dos encarregados e despacho das obras ===================== */
 const equipeMinha = () => S.sess.flatMap(s => (S.raw[s.pref] || {}).equipe || []);
 function vEquipe(app) {

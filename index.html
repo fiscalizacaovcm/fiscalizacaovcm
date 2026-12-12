@@ -40,9 +40,17 @@ button{cursor:pointer}
   body.comnav .top nav #navnova{background:#ffffff14;color:#fff;margin-bottom:10px;border:1px dashed #ffffff40}
   body.comnav .top nav #navnova.on{background:var(--or);color:#111827;border-color:transparent}
   body.comnav main{margin-left:196px}
+  .top nav .ng,.top nav .ngsp,.top nav .nb{display:none}
+  body.comnav .top nav .ng{display:block;font-size:10.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#ffffff66;padding:12px 12px 4px}
+  body.comnav .top nav .ngsp{display:block;flex:1;min-height:12px}
+  body.comnav .top nav .nb{display:inline-block;margin-left:auto;min-width:20px;padding:1px 6px;border-radius:999px;background:#dc2626;color:#fff;font-size:11px;font-weight:800;text-align:center}
+  body.comnav .top nav .nb:empty{display:none}body.comnav .top nav .nb.n0{background:#ffffff1f;color:#ffffffcc}
+  body.comnav .top nav a.on .nb.n0{background:#00000022;color:#111827}
+  body.comnav .top nav .nfim{font-size:12.5px;opacity:.8}
+  body.comnav .top nav a span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
   body.comnav #devbar{left:206px}
 }
-@media (min-width:641px) and (max-width:1100px){body.comnav .top nav{width:64px;padding:14px 8px}body.comnav .top nav a span{display:none}body.comnav .top nav a{justify-content:center;padding:10px 0}body.comnav main{margin-left:64px}body.comnav #devbar{left:74px}}
+@media (min-width:641px) and (max-width:1100px){body.comnav .top nav{width:64px;padding:14px 8px}body.comnav .top nav a span{display:none}body.comnav .top nav a{justify-content:center;padding:10px 0;position:relative}body.comnav .top nav .ng{font-size:0;padding:0;margin:8px 10px;border-top:1px solid #ffffff22}body.comnav .top nav .nb{position:absolute;top:2px;right:2px;margin:0;min-width:16px;font-size:10px;padding:0 4px}body.comnav main{margin-left:64px}body.comnav #devbar{left:74px}}
 .top nav a svg{display:none}body.comnav .top nav a svg{display:block}
 .top .sp{flex:1}
 .modesw{display:flex;background:var(--nv2);border-radius:999px;padding:3px}
@@ -365,14 +373,18 @@ body{padding-top:env(safe-area-inset-top)}
   <div class="brand">Fiscalização <span>de Obras</span></div>
   <nav id="nav">
     <a href="#nova" data-v="nova" id="navnova"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg><span>Empenhar obra</span></a>
-    <a href="#inicio" data-v="inicio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span>Início</span></a>
+    <div class="ng">Acompanhar</div>
+    <a href="#inicio" data-v="inicio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span>Início</span><b class="nb" id="nb-inicio"></b></a>
     <a href="#painel" data-v="painel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg><span>Painel</span></a>
     <a href="#mapa" data-v="mapa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg><span>Mapa</span></a>
-    <a href="#obras" data-v="obras"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M7 6h10M8 10h8"/><path d="M5 22h14"/></svg><span>Obras</span></a>
+    <div class="ng">Obras</div>
+    <a href="#obras" data-v="obras"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M7 6h10M8 10h8"/><path d="M5 22h14"/></svg><span>Ativas</span><b class="nb n0" id="nb-obras"></b></a>
     <a href="#historico" data-v="historico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg><span>Histórico</span></a>
-    <a href="#docs" data-v="docs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M8 16c2-3 3 1 5-1s2 1 3 0"/></svg><span>Assinaturas</span></a>
-    <a href="#pdes" data-v="pdes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg><span>PDE/PLV</span></a>
-    <a href="#fluxo" data-v="fluxo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.5 6h9M6 8.3l5 7.5M18 8.3l-5 7.5"/></svg><span>Fluxo</span></a>
+    <div class="ng">Processos</div>
+    <a href="#pdes" data-v="pdes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg><span>PDE / PLV</span><b class="nb" id="nb-pdes"></b></a>
+    <a href="#docs" data-v="docs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M8 16c2-3 3 1 5-1s2 1 3 0"/></svg><span>Assinaturas</span><b class="nb" id="nb-docs"></b></a>
+    <div class="ngsp"></div>
+    <a href="#fluxo" data-v="fluxo" class="nfim"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.5 6h9M6 8.3l5 7.5M18 8.3l-5 7.5"/></svg><span>Como funciona</span></a>
   </nav>
   <div class="sp"></div>
   <span class="dbst" id="dbst"></span>
