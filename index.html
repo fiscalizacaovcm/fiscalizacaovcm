@@ -113,6 +113,8 @@ textarea.i{min-height:64px;resize:vertical}
 .viewer .stage{position:absolute;left:0;top:0;transform-origin:0 0}
 .viewer .stage img{display:block;pointer-events:none;-webkit-user-drag:none}
 .viewer .lns{position:absolute;left:0;top:0;overflow:visible}
+.lg i.mun{width:16px;height:0;border-top:2px dashed #8b95a3;border-radius:0;background:none}.munlbl{pointer-events:none}.munlbl span{display:inline-block;transform:translate(-50%,-50%);font:700 10.5px/1.1 Inter,system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#64748b;white-space:nowrap;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 2px #fff}
+.lmap.escuro .munlbl span{color:#f8fafc;text-shadow:0 0 3px #000,0 0 3px #000}
 .viewer .lns .ln{cursor:pointer}.viewer .lns .hit{stroke:transparent;stroke-width:calc(26px * var(--inv,1));stroke-linecap:round}
 .viewer .lns .vis{stroke:#f97316;stroke-width:calc(5px * var(--inv,1));stroke-dasharray:calc(10px * var(--inv,1)) calc(8px * var(--inv,1));stroke-linecap:round;opacity:.9}
 .viewer .lns .ln.ok .vis{stroke:#16a34a;stroke-dasharray:none}.viewer .lns .ln.pend .vis{opacity:.55}.viewer .lns .ln.sel .vis{stroke:#2563eb}
@@ -251,7 +253,7 @@ main:has(.pnl),main:has(.mapcard){max-width:1760px}
 .mchips{display:flex;gap:6px;flex-wrap:wrap}
 .mchip{display:inline-flex;align-items:center;gap:6px;border:1px solid #d6dbe3;background:#fff;color:#475569;border-radius:999px;padding:5px 11px;font:600 12.5px Inter,sans-serif;cursor:pointer}
 .mchip i{width:10px;height:10px;border-radius:50%;background:#cbd5e1}.mchip.on{background:#0f172a;border-color:#0f172a;color:#fff}
-.mchip.proj.on i{background:#f97316}.mchip.desl.on i{background:#ef4444}.mchip.mt.on i{background:#94a3b8}.mchip.pst.on i{background:#fff}.mchip.ch.on i{background:#fbbf24}.mchip.tr.on i{background:#a78bfa}.mchip.gps.on i{background:#22c55e}
+.mchip.mun.on i{background:transparent;border:1.5px dashed #64748b}.mchip.proj.on i{background:#f97316}.mchip.desl.on i{background:#ef4444}.mchip.mt.on i{background:#94a3b8}.mchip.pst.on i{background:#fff}.mchip.ch.on i{background:#fbbf24}.mchip.tr.on i{background:#a78bfa}.mchip.gps.on i{background:#22c55e}
 .mwrap{display:grid;grid-template-columns:300px minmax(0,1fr);gap:12px}
 .mside{display:flex;flex-direction:column;gap:10px;min-height:0;max-height:calc(100vh - var(--toph,56px) - 140px)}
 .mbox{background:#f7f8fa;border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px}
