@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.52.4';
+const VERSAO_APP = '1.53.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -1624,30 +1624,46 @@ function vEquipe(app) {
 
 /* ===================== BDO (Boletim Diário de Obra) puxado do app Diário de Obra ===================== */
 const bdoObra = o => o ? ((S.raw[o.pref] || {}).bdo || []).filter(b => b.obra === o.id).sort((a, b) => String(b.data).localeCompare(String(a.data))) : [];
+const LIXO_BDO = t => /^(true|false|padr[aã]o|personalizad[ao]|null|undefined)$/i.test(String(t).trim());
+/** Resumo do BDO limpo (também para relatórios buscados pelo servidor antigo). */
+function bdoLimpo(b) {
+  const r = Object.assign({}, b.resumo || {});
+  ['clima', 'maoDeObra', 'equipamentos', 'atividades', 'ocorrencias', 'comentarios'].forEach(k => { r[k] = (Array.isArray(r[k]) ? r[k] : []).filter((t, i, L) => !LIXO_BDO(t) && L.indexOf(t) === i && !(k === 'ocorrencias' && /nada\s*consta|^sem\s*ocorr/i.test(t))) });
+  const hm = String(r.horario || '').match(/expedienteInicio\s*:\s*(\d\d:\d\d).*?expedienteFim\s*:\s*(\d\d:\d\d)/i);
+  if (hm) r.horario = hm[1] + '–' + hm[2];
+  r.equipe = r.maoDeObra.reduce((n, t) => n + (Number((String(t).match(/\((\d+)\)\s*$/) || [])[1]) || 1), 0);
+  const idRel = String(b.id || '').replace(/^DO-/, '');
+  r.url = r.link || (b.obraDO && idRel && b.obraDO !== 'exemplo' ? `https://web.diariodeobra.app/#/app/obras/${encodeURIComponent(b.obraDO)}/relatorios/${encodeURIComponent(idRel)}` : '');
+  const d10 = String(b.data || '').slice(0, 10); r.dt = /^\d{4}-\d\d-\d\d$/.test(d10) ? new Date(d10 + 'T12:00') : null;
+  return r;
+}
+const ICO_CLIMA = t => /chuv|tempest/i.test(t) ? '🌧️' : /nubl|encob/i.test(t) ? '☁️' : /clar|sol|limp/i.test(t) ? '☀️' : '🌤️';
 function bdoDiaHtml(b, o) {
-  const r = b.resumo || {}, sec = (t, L) => L && L.length ? `<div class="bdos"><span class="lbl">${t}</span> ${L.map(esc).join(' · ')}</div>` : '';
-  const vazio = !['clima', 'maoDeObra', 'equipamentos', 'atividades', 'ocorrencias', 'comentarios'].some(k => (r[k] || []).length);
+  const r = bdoLimpo(b), MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'], SEM = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
   const st = typeof b.status === 'string' && !/object/i.test(b.status) ? b.status : '';
-  const proj = String((o && o.projeto) || '').replace(/\D/g, ''), num = String(b.numero || '');
-  // link do relatório no Diário de Obra web: web.diariodeobra.app/#/app/obras/<obra>/relatorios/<relatório>
-  const idRel = String(b.id || '').replace(/^DO-/, ''), link = r.link || (b.obraDO && idRel ? `https://web.diariodeobra.app/#/app/obras/${encodeURIComponent(b.obraDO)}/relatorios/${encodeURIComponent(idRel)}` : '');
-  const d10 = String(b.data || '').slice(0, 10), dt = /^\d{4}-\d\d-\d\d$/.test(d10) ? new Date(d10 + 'T12:00') : null;
-  const dia = dt && !isNaN(dt) ? ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][dt.getDay()] : '';
-  const lixo = t => /^(true|false|padr[aã]o|personalizad[ao]|null|undefined)$/i.test(String(t).trim());   // BDO buscado pelo servidor antigo
-  ['clima', 'maoDeObra', 'equipamentos', 'atividades', 'ocorrencias', 'comentarios'].forEach(k => { if (Array.isArray(r[k])) r[k] = r[k].filter((t, i, L) => !lixo(t) && L.indexOf(t) === i && !(k === 'ocorrencias' && /nada\s*consta|^sem\s*ocorr/i.test(t))) });
-  const corta = (L, n) => (L || []).slice(0, n).map(t => esc(String(t).length > 90 ? String(t).slice(0, 88) + '…' : t)).join(' · ') + ((L || []).length > n ? ` <span class="muted">+${L.length - n}</span>` : '');
-  const ativ = (r.atividades || []).length ? corta(r.atividades, 2) : '<span class="muted">sem atividade lançada</span>';
-  const oc = (r.ocorrencias || []).length ? `<div class="bdol bad">⚠ ${corta(r.ocorrencias, 1)}</div>` : '';
-  const nEq = (r.maoDeObra || []).reduce((n, t) => n + (Number((String(t).match(/\((\d+)\)\s*$/) || [])[1]) || 1), 0);
-  const meta = [nEq ? nEq + ' na equipe' : '', r.fotos ? r.fotos + ' foto(s)' : '', (r.clima || []).length ? esc(r.clima[0]) : ''].filter(Boolean).join(' · ');
-  return `<div class="bdod"><div class="bdoh"><b>${dBR(b.data)}</b><span class="muted small">${dia}</span>${num && num !== proj ? `<span class="muted small">nº ${esc(num)}</span>` : ''}${st ? `<span class="chip">${esc(st)}</span>` : ''}<span style="flex:1"></span>${link ? `<a class="btn sm ghost" href="${esc(link)}" target="_blank" rel="noopener">Abrir ↗</a>` : ''}</div>
-    <div class="bdol">${ativ}</div>${oc}${meta ? `<div class="bdol small muted">${meta}</div>` : ''}
-    ${vazio ? '' : `<details><summary class="small">ver tudo</summary>${r.horario ? `<div class="bdos"><span class="lbl">Horário</span> ${esc(r.horario)}</div>` : ''}${sec('Clima', r.clima)}${sec('Mão de obra', r.maoDeObra)}${sec('Equipamentos', r.equipamentos)}${sec('Atividades', r.atividades)}${sec('Ocorrências', r.ocorrencias)}${sec('Comentários', r.comentarios)}</details>`}</div>`;
+  const sec = (t, L) => L && L.length ? `<div class="bdx"><span>${t}</span><ul>${L.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '';
+  const oc = r.ocorrencias.length;
+  const chips = [r.equipe ? `<span title="Equipe">👷 ${r.equipe}</span>` : '', r.fotos ? `<span title="Fotos">📷 ${r.fotos}</span>` : '', r.clima.length ? `<span title="Clima">${ICO_CLIMA(r.clima[0])} ${esc(r.clima[0])}</span>` : '', r.horario ? `<span title="Horário">🕖 ${esc(r.horario)}</span>` : '', r.equipamentos.length ? `<span title="${esc(r.equipamentos.join(' · '))}">🚚 ${r.equipamentos.length}</span>` : ''].filter(Boolean).join('');
+  const temMais = [r.maoDeObra, r.equipamentos, r.atividades, r.comentarios, r.ocorrencias].some(L => L.length);
+  return `<details class="bdi${oc ? ' oc' : ''}"><summary>
+    <div class="bdd">${r.dt ? `<b>${String(r.dt.getDate()).padStart(2, '0')}</b><i>${MES[r.dt.getMonth()]}</i><i>${SEM[r.dt.getDay()]}</i>` : `<b>?</b>`}</div>
+    <div class="bdc"><div class="bdt">${r.atividades.length ? esc(r.atividades[0]) : '<span class="muted">Sem atividade lançada</span>'}${r.atividades.length > 1 ? ` <span class="muted">+${r.atividades.length - 1}</span>` : ''}</div>
+      ${oc ? `<div class="bdo-oc">⚠ ${esc(r.ocorrencias[0])}${oc > 1 ? ` (+${oc - 1})` : ''}</div>` : ''}
+      <div class="bdm">${chips}${st ? `<span class="bds">${esc(st)}</span>` : ''}</div></div>
+    ${r.url ? `<a class="bdl" href="${esc(r.url)}" target="_blank" rel="noopener" title="Abrir no Diário de Obra" onclick="event.stopPropagation()">↗</a>` : ''}</summary>
+    ${temMais ? `<div class="bde">${sec('Atividades', r.atividades)}${sec('Ocorrências', r.ocorrencias)}${sec('Mão de obra', r.maoDeObra)}${sec('Equipamentos', r.equipamentos)}${sec('Comentários', r.comentarios)}${r.url ? `<a class="btn sm ghost" href="${esc(r.url)}" target="_blank" rel="noopener">Abrir no Diário de Obra ↗</a>` : ''}</div>` : ''}</details>`;
 }
 function cardBdo(o, el) {
   const L = bdoObra(o), copel = ['gestor', 'fiscal'].includes(papelObra(o));
-  el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0">BDO · Diário de Obra${L.length ? ' · ' + L.length + ' dia(s)' : ''}</h3>${copel ? '<button class="btn sm ghost" id="bdoat">Atualizar agora</button>' : ''}</div>
-    ${L.length ? L.map(b => bdoDiaHtml(b, o)).join('') : `<div class="small muted" style="margin-top:6px">Nenhum BDO desta obra ainda. O app busca no Diário de Obra de hora em hora a obra que tem o nº ${esc(String(o.projeto).replace(/\D/g, ''))} no nome.</div>`}`;
+  const R = L.map(bdoLimpo), comOc = R.filter(r => r.ocorrencias.length).length, eq = R.filter(r => r.equipe);
+  const mediaEq = eq.length ? Math.round(eq.reduce((n, r) => n + r.equipe, 0) / eq.length) : 0;
+  const obraDO = (L.find(b => b.obraDO && b.obraDO !== 'exemplo') || {}).obraDO;
+  const ult = R[0] && R[0].dt ? Math.round((Date.now() - R[0].dt) / 864e5) : null;
+  el.innerHTML = `<div class="bdh"><h3>BDO · Diário de Obra</h3>${copel ? '<button class="btn sm ghost" id="bdoat">↻ Atualizar</button>' : ''}</div>
+    ${L.length ? `<div class="bdk"><div><b>${L.length}</b><span>dia(s)</span></div><div class="${ult > 3 ? 'warn' : ''}"><b>${ult == null ? '–' : ult === 0 ? 'hoje' : ult + 'd'}</b><span>último BDO</span></div><div class="${comOc ? 'bad' : ''}"><b>${comOc}</b><span>com ocorrência</span></div><div><b>${mediaEq || '–'}</b><span>equipe média</span></div></div>
+      ${obraDO ? `<a class="bdlo" href="https://web.diariodeobra.app/#/app/obras/${encodeURIComponent(obraDO)}" target="_blank" rel="noopener">Abrir a obra no Diário de Obra ↗</a>` : ''}
+      <div class="bdlist">${L.map(b => bdoDiaHtml(b, o)).join('')}</div>`
+    : `<div class="small muted" style="margin-top:6px">Nenhum BDO desta obra ainda. O app busca no Diário de Obra de hora em hora os relatórios com o nº ${esc(String(o.projeto).replace(/\D/g, ''))}.</div>`}`;
   $('#bdoat', el) && ($('#bdoat', el).onclick = async e => {
     const b = e.currentTarget; if (CFG.dev) return toast('No desenvolvimento a busca no Diário de Obra não roda (aqui não há internet para a API). Os BDOs mostrados são de exemplo.');
     b.disabled = true; b.textContent = 'Buscando…';
