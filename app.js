@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.47.1';
+const VERSAO_APP = '1.48.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -1768,7 +1768,7 @@ function fotosEmMassa(o) {
   const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.multiple = true;
   i.onchange = async () => {
     const fs = [...i.files]; if (!fs.length) return;
-    FM = { obra: o.id, itens: [], tipo: 'foto' };
+    FM = { obra: o.id, itens: [], st: {} };
     openLayer(`<div class="ov"><div class="box" style="max-width:720px"><h2>Fotos em massa · ${esc(o.projeto)}</h2><div class="small muted" id="fmst">Lendo ${fs.length} foto(s)…</div></div></div>`);
     for (const f of fs) {
       try { const p = await prepFoto(f); FM.itens.push({ nome: f.name, key: posteDoNome(f.name, o), blob: p.blob, url: URL.createObjectURL(p.blob), gps: p.gps, data: p.data }) }
@@ -1780,32 +1780,47 @@ function fotosEmMassa(o) {
   i.click();
 }
 function telaFotosMassa(o) {
-  const F = FM, ok = F.itens.filter(x => !x.erro), achou = ok.filter(x => x.key).length;
+  const F = FM, ok = F.itens.filter(x => !x.erro), achou = ok.filter(x => x.key).length, I = S.idx[o.id];
   const opts = sel => `<option value="">— não identificado (não envia)</option>` + o.postes.map(p => `<option value="P${esc(p.n)}" ${sel === 'P' + p.n ? 'selected' : ''}>Poste ${esc(p.n)}</option>`).join('');
-  openLayer(`<div class="ov"><div class="box" style="max-width:720px"><h2>Fotos em massa · ${esc(o.projeto)}</h2>
+  // o que aconteceu em cada poste reconhecido: pergunta uma vez por poste (várias fotos do mesmo poste = um registro)
+  const ks = [...new Set(ok.filter(x => x.key).map(x => x.key))].sort((a, b) => (parseInt(a.slice(1)) || 0) - (parseInt(b.slice(1)) || 0));
+  const jaExec = k => { const st = I.postes.get(k); return !!(st && st.last && EXEC.has(st.last.tipo)) };
+  ks.forEach(k => { if (!F.st[k]) F.st[k] = { tipo: jaExec(k) ? 'foto' : '', alt: '' } });
+  const TP = [['', '— escolha —'], ['conforme', 'Executado conforme projeto'], ['alterado', 'Executado com alteração'], ['nao', 'Não executado'], ['foto', 'Só guardar a foto']];
+  const falta = ks.filter(k => !F.st[k].tipo || (['alterado', 'nao'].includes(F.st[k].tipo) && !F.st[k].alt));
+  const linha = k => { const v = F.st[k], lst = v.tipo === 'alterado' ? ALTERACOES : v.tipo === 'nao' ? PENDENCIAS : null, n = ok.filter(x => x.key === k).length;
+    return `<div class="fmst ${!v.tipo ? 'falta' : ''}"><b>${esc(rotuloPoste(o, k))}</b><span class="small muted">${n} foto(s)${jaExec(k) ? ' · já registrado' : ''}</span>
+      <select class="i" data-fst="${k}">${TP.map(([a, t]) => `<option value="${a}" ${v.tipo === a ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      ${lst ? `<select class="i" data-falt="${k}"><option value="">— ${v.tipo === 'nao' ? 'motivo' : 'o que mudou'} —</option>${lst.map(t => `<option ${v.alt === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : '<span></span>'}</div>` };
+  openLayer(`<div class="ov"><div class="box" style="max-width:760px"><h2>Fotos em massa · ${esc(o.projeto)}</h2>
     <div class="small" style="margin-bottom:8px"><b>${achou} de ${ok.length}</b> foto(s) reconhecida(s) pelo nome do arquivo (ex.: <code>P12.jpg</code>, <code>poste 12.jpg</code>, <code>12-1.jpg</code>). Confira e corrija o poste se precisar.</div>
-    <div class="fmtipo"><label><input type="radio" name="fmt" value="foto" ${F.tipo === 'foto' ? 'checked' : ''}> Só guardar a foto no poste (não muda o status)</label><label><input type="radio" name="fmt" value="conforme" ${F.tipo === 'conforme' ? 'checked' : ''}> Registrar o poste como <b>executado conforme projeto</b> (só os ainda não executados)</label></div>
-    <div class="fmg">${F.itens.map((x, i) => x.erro ? `<div class="fmi bad"><div class="small">${esc(x.nome)}<br>não é uma imagem válida</div></div>` : `<div class="fmi ${x.key ? '' : 'sem'}"><img src="${x.url}"><div class="small" title="${esc(x.nome)}">${esc(x.nome)}</div><select class="i" data-fm="${i}">${opts(x.key)}</select>${x.data ? `<div class="small muted">${dBR(x.data)}${x.gps ? ' · GPS' : ''}</div>` : ''}</div>`).join('')}</div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="fmx">Cancelar</button><button class="btn pri" id="fmok">Enviar ${achou} foto(s)</button></div></div></div>`);
+    ${ks.length ? `<div class="fmq"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="flex:1">Como ficou cada poste?</b><button class="btn sm ghost" id="fmtodos">Todos os não registrados: conforme projeto</button><button class="btn sm ghost" id="fmfoto">Todos: só a foto</button></div>
+      <div class="fmsl">${ks.map(linha).join('')}</div></div>` : ''}
+    <div class="fmg">${F.itens.map((x, i) => x.erro ? `<div class="fmi bad"><div class="small">${esc(x.nome)}<br>não é uma imagem válida</div></div>` : `<div class="fmi ${x.key ? '' : 'sem'}"><img src="${x.url}"><div class="small" title="${esc(x.nome)}">${esc(x.nome)}</div><select class="i" data-fm="${i}">${opts(x.key)}</select></div>`).join('')}</div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:14px">${falta.length ? `<span class="small" style="color:var(--bad);flex:1">Falta dizer como ficou ${falta.length} poste(s)</span>` : ''}<button class="btn ghost" id="fmx">Cancelar</button><button class="btn pri" id="fmok" ${falta.length || !achou ? 'disabled' : ''}>Enviar ${achou} foto(s)</button></div></div></div>`);
   $$('[data-fm]').forEach(s => s.onchange = () => { F.itens[+s.dataset.fm].key = s.value; telaFotosMassa(o) });
-  $$('[name=fmt]').forEach(r => r.onchange = () => { F.tipo = r.value });
+  $$('[data-fst]').forEach(s => s.onchange = () => { F.st[s.dataset.fst] = { tipo: s.value, alt: '' }; telaFotosMassa(o) });
+  $$('[data-falt]').forEach(s => s.onchange = () => { F.st[s.dataset.falt].alt = s.value; telaFotosMassa(o) });
+  $('#fmtodos') && ($('#fmtodos').onclick = () => { ks.forEach(k => { if (!jaExec(k)) F.st[k] = { tipo: 'conforme', alt: '' } }); telaFotosMassa(o) });
+  $('#fmfoto') && ($('#fmfoto').onclick = () => { ks.forEach(k => F.st[k] = { tipo: 'foto', alt: '' }); telaFotosMassa(o) });
   $('#fmx').onclick = () => { FM = null; closeLayer() };
   $('#fmok').onclick = async e => {
     const L = F.itens.filter(x => !x.erro && x.key); if (!L.length) return toast('Nenhuma foto com poste definido', 1);
     const b = e.currentTarget; b.disabled = true; b.textContent = 'Preparando…';
-    const I = S.idx[o.id]; let n = 0, viraFoto = 0;
+    let n = 0; const feito = new Set();
     for (const x of L) {
-      const st = I.postes.get(x.key), jaExec = st && st.last && EXEC.has(st.last.tipo);
-      let tipo = F.tipo; if (tipo === 'conforme' && jaExec) { tipo = 'foto'; viraFoto++ }
-      const reg = { id: uid(), obra: o.id, poste: x.key, tipo, alt: [], obs: 'Foto em massa: ' + x.nome, gps: x.gps ? Object.assign({ origem: 'foto' }, x.gps) : null,
+      // primeira foto do poste leva o status escolhido; as outras entram como foto do mesmo poste
+      const v = F.st[x.key] || { tipo: 'foto', alt: '' }, tipo = feito.has(x.key) ? 'foto' : v.tipo; feito.add(x.key);
+      const reg = { id: uid(), obra: o.id, poste: x.key, tipo, alt: tipo === 'alterado' || tipo === 'nao' ? [v.alt] : [], obs: 'Foto em massa: ' + x.nome, gps: x.gps ? Object.assign({ origem: 'foto' }, x.gps) : null,
         dataExec: x.data && x.data <= hoje() ? x.data : hoje(), marcadoEm: new Date(Date.now() + n).toISOString(), nome: S.nome, empresa: empresaCampo(o) };
       const fotoB64 = await blobB64(x.blob);
       const item = { pref: o.pref, registro: reg, fotoB64, fotoLocal: 'data:image/jpeg;base64,' + fotoB64 };
       try { await IDB.set('fila:' + reg.id, item) } catch (er) { }
       S.fila.push(item); n++;
     }
+    const cont = t => ks.filter(k => F.st[k].tipo === t).length;
     FM = null; closeLayer(); reindex(); render(true);
-    toast(`${n} foto(s) guardada(s) e enviando${viraFoto ? ` · ${viraFoto} de poste já executado entraram só como foto` : ''}`);
+    toast(`${n} foto(s) enviando · ${[cont('conforme') && cont('conforme') + ' conforme', cont('alterado') && cont('alterado') + ' com alteração', cont('nao') && cont('nao') + ' não executado(s)', cont('foto') && cont('foto') + ' só foto'].filter(Boolean).join(' · ')}`);
     enviarFila();
   };
 }

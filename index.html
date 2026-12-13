@@ -405,6 +405,13 @@ body{padding-top:env(safe-area-inset-top)}
 .pdot{width:12px;height:12px;border-radius:50%;border:2.5px solid #94a3b8;background:#fff;box-sizing:border-box}
 .pdot.ok{background:#16a34a;border-color:#16a34a}.pdot.alt{background:#eab308;border-color:#eab308}.pdot.bad{background:#dc2626;border-color:#dc2626}
 .pdot.novo{background:#7c3aed;border-color:#7c3aed}.pdot.fis{background:#2563eb;border-color:#2563eb}
+
+/* fotos em massa: como ficou cada poste */
+.fmq{border:1px solid #e5e7eb;border-radius:10px;padding:10px;margin-bottom:10px;background:#fafafa}
+.fmsl{display:grid;gap:6px;margin-top:8px;max-height:240px;overflow:auto}
+.fmst{display:grid;grid-template-columns:80px 130px 1fr 1fr;gap:8px;align-items:center}
+.fmst.falta select[data-fst]{border-color:var(--bad)}
+@media (max-width:700px){.fmst{grid-template-columns:1fr 1fr}.fmst select{grid-column:span 2}}
 </style>
 </head>
 <body>
