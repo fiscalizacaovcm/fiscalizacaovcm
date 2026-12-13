@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.46.0';
+const VERSAO_APP = '1.46.1';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -666,9 +666,9 @@ async function mapaPainel(el, obras, op = {}) {
       Lf.polyline(geo, { renderer: cv, color: desl.has(bloco) ? '#b91c1c' : '#334155', weight: tr === 'T' ? 3.2 : 2, opacity: .95, lineCap: 'round', lineJoin: 'round' }).addTo(G.mt)
         .bindTooltip(`MT · alimentador ${esc(alim)} · ${tr === 'T' ? 'tronco' : 'ramal'}${desl.has(bloco) ? ' · desliga com a chave da obra' : ''}`, { sticky: true });
     });
-    // BT: fina, por baixo da MT; subterrânea tracejada
-    (R.b || []).forEach(([tp, bit, geo]) => Lf.polyline(geo, { renderer: cv, color: '#0e7490', weight: 1.6, opacity: .9, dashArray: tp === 'U' ? '4 3' : null, lineCap: 'round' }).addTo(G.bt)
-      .bindTooltip(`BT · ${tp === 'U' ? 'subterrânea' : tp === 'A' ? 'aérea' : 'rede ' + esc(tp || '?')}${bit ? ' · ' + esc(bit) : ''}`, { sticky: true }));
+    // BT: fina; tipo_rede_tsec A = aérea, S = subterrânea (U também aparece no GEO, sempre com duto: tratada como subterrânea)
+    (R.b || []).forEach(([tp, bit, geo]) => Lf.polyline(geo, { renderer: cv, color: '#0e7490', weight: 1.6, opacity: .9, dashArray: tp === 'S' || tp === 'U' ? '4 3' : null, lineCap: 'round' }).addTo(G.bt)
+      .bindTooltip(`BT · ${tp === 'S' ? 'subterrânea' : tp === 'U' ? 'subterrânea (cód. U, em duto)' : tp === 'A' ? 'aérea' : 'rede ' + esc(tp || '?')}${bit ? ' · ' + esc(bit) : ''}`, { sticky: true }));
     (R.p || []).forEach(([la, lo, cod, tp]) => Lf.circleMarker([la, lo], { renderer: cv, radius: 2.2, color: '#a8b3c2', weight: 1, fillColor: '#fff', fillOpacity: 1 }).addTo(G.pst).bindTooltip('Poste existente ' + esc(cod)));
     (R.x || []).forEach(([la, lo, num, kva]) => Lf.marker([la, lo], { icon: Lf.divIcon({ className: 'trmk', html: SIMB.trafo(), iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(G.tr).bindTooltip(`Trafo ${esc(num)}${kva ? ' · ' + fmt1(kva) + ' kVA' : ''}`));
     (R.c || []).forEach(([la, lo, nome, pos, end, alim]) => {
