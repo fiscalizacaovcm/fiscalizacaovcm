@@ -1,6 +1,7 @@
 {
- "versao": "1.52.4",
+ "versao": "1.53.0",
  "mudancas": [
+  "Aba BDO nova: quadro com dias, último BDO, dias com ocorrência e equipe média; cada dia vira uma linha de linha do tempo (data grande, atividade, ocorrência em vermelho, ícones de equipe/fotos/clima/horário/equipamentos) com faixa verde ou vermelha; toque abre o detalhe; ↗ abre o relatório no Diário de Obra e o link de cima abre a obra lá.",
   "BDO: botão Abrir ↗ em cada dia abre o relatório direto no Diário de Obra web.",
   "BDO limpo: sem \"true/false/padrao\" soltos, \"Nada consta\" não conta como ocorrência, clima sem repetir, horário como 07:30–18:30 (intervalo 11:30–13:00), equipe pela soma das quantidades e o dia da semana certo. Os relatórios já buscados são refeitos na próxima busca.",
   "BDO mais direto: cada dia mostra as atividades e a ocorrência na primeira linha, equipe/fotos/clima embaixo, \"ver tudo\" para o resto e botão Abrir ↗ quando o Diário de Obra manda o link do relatório. Some o [object Object].",
