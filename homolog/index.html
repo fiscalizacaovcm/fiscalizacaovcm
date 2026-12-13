@@ -261,7 +261,7 @@ main:has(.pnl),main:has(.mapcard){max-width:1760px}
 .mchips{display:flex;gap:6px;flex-wrap:wrap}
 .mchip{display:inline-flex;align-items:center;gap:6px;border:1px solid #d6dbe3;background:#fff;color:#475569;border-radius:999px;padding:5px 11px;font:600 12.5px Inter,sans-serif;cursor:pointer}
 .mchip i{width:10px;height:10px;border-radius:50%;background:#cbd5e1}.mchip.on{background:#0f172a;border-color:#0f172a;color:#fff}
-.mchip.mun.on i{background:transparent;border:1.5px dashed #64748b}.mchip.proj.on i{background:#f97316}.mchip.desl.on i{background:#ef4444}.mchip.mt.on i{background:#94a3b8}.mchip.pst.on i{background:#fff}.mchip.ch.on i{background:#fbbf24}.mchip.tr.on i{background:#a78bfa}.mchip.gps.on i{background:#22c55e}
+.mchip.mun.on i{background:transparent;border:1.5px dashed #64748b}.mchip.proj.on i{background:#f97316}.mchip.desl.on i{background:#ef4444}.mchip.mt.on i{background:#94a3b8}.mchip.bt.on i{background:#0e7490}.mchip.pst.on i{background:#fff}.mchip.ch.on i{background:#fbbf24}.mchip.tr.on i{background:#a78bfa}.mchip.gps.on i{background:#22c55e}
 .mwrap{display:grid;grid-template-columns:300px minmax(0,1fr);gap:12px}
 .mside{display:flex;flex-direction:column;gap:10px;min-height:0;max-height:calc(100vh - var(--toph,56px) - 140px)}
 .mbox{background:#f7f8fa;border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px}
@@ -295,7 +295,7 @@ main:has(.pnl),main:has(.mapcard){max-width:1760px}
 .pill b{font-weight:800;color:#0f172a}.pill em{font-style:normal;color:#64748b;font-weight:600}.pill.sel{border-color:#f97316;box-shadow:0 0 0 4px #f9731633,0 2px 8px #0003}
 .escuro .ptlbl{color:#fff!important;text-shadow:0 0 3px #000,0 0 3px #000!important}
 .mleg{display:flex;flex-wrap:wrap;gap:4px 0;align-items:center;margin-top:10px;font-size:12px;color:#475569}.mleg .sep{width:1px;height:14px;background:#d6dbe3;margin:0 10px}
-.lg i.ln{width:18px;height:3px;border-radius:2px;background:#334155}.lg i.ln.dl{background:#b91c1c;box-shadow:0 0 0 3px #ef444433}
+.lg i.ln{width:18px;height:3px;border-radius:2px;background:#334155}.lg i.ln.bt{height:2px;background:#0e7490}.lg i.ln.dl{background:#b91c1c;box-shadow:0 0 0 3px #ef444433}
 .obmk{display:flex!important;align-items:center;gap:4px;white-space:nowrap}
 .obmk i{width:14px;height:14px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #0004;flex:none}
 .obmk b{background:#fff;border:1px solid #0002;border-radius:999px;padding:1px 5px;font-size:11.5px;box-shadow:0 1px 3px #0002}
@@ -381,6 +381,20 @@ body.campo main{padding:0;max-width:none}
 .top .acct{color:#c7cfdb;text-decoration:none;font-size:12.5px;font-weight:600;padding:6px 8px;border-radius:8px}
 
 body{padding-top:env(safe-area-inset-top)}
+
+/* encaixe à mão do projeto no mapa */
+.ov.enc{align-items:stretch;justify-content:stretch;padding:12px}
+.encbox{background:#fff;border-radius:14px;display:flex;flex-direction:column;width:100%;height:100%;overflow:hidden}
+.enchd{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid #e5e7eb}
+.encpasso{padding:8px 14px;background:#fff7ed;font-size:14px}
+.encgrid{flex:1;display:grid;grid-template-columns:1fr 1fr;min-height:0}
+.encgrid>div{position:relative;min-height:0;height:100%}
+#encmap{border-left:1px solid #e5e7eb}
+.encft{display:flex;align-items:center;gap:8px;padding:10px 14px;border-top:1px solid #e5e7eb;flex-wrap:wrap}
+#encinfo{text-align:right}
+.encmk{background:#2563eb;color:#fff;border:2px solid #fff;border-radius:50%;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px #0008;font-size:12px}
+.viewer .mk.encsel{transform:scale(calc(var(--inv,1)*1.4));z-index:3;outline:3px solid #f97316}
+@media (max-width:760px){.encgrid{grid-template-columns:1fr;grid-template-rows:1fr 1fr}#encmap{border-left:0;border-top:1px solid #e5e7eb}.ov.enc{padding:0}.encbox{border-radius:0}}
 </style>
 </head>
 <body>
