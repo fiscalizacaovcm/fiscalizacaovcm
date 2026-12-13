@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.52.1';
+const VERSAO_APP = '1.52.2';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -1624,18 +1624,24 @@ function vEquipe(app) {
 
 /* ===================== BDO (Boletim Diário de Obra) puxado do app Diário de Obra ===================== */
 const bdoObra = o => o ? ((S.raw[o.pref] || {}).bdo || []).filter(b => b.obra === o.id).sort((a, b) => String(b.data).localeCompare(String(a.data))) : [];
-function bdoDiaHtml(b) {
+function bdoDiaHtml(b, o) {
   const r = b.resumo || {}, sec = (t, L) => L && L.length ? `<div class="bdos"><span class="lbl">${t}</span> ${L.map(esc).join(' · ')}</div>` : '';
   const vazio = !['clima', 'maoDeObra', 'equipamentos', 'atividades', 'ocorrencias', 'comentarios'].some(k => (r[k] || []).length);
-  return `<details class="bdod"><summary><b>${dBR(b.data)}</b>${b.numero ? ` <span class="muted">nº ${esc(b.numero)}</span>` : ''}${b.status ? ` <span class="chip">${esc(b.status)}</span>` : ''}
-    <span class="small muted">${(r.maoDeObra || []).length ? (r.maoDeObra || []).length + ' na equipe · ' : ''}${(r.atividades || []).length} atividade(s)${(r.ocorrencias || []).length ? ` · <b style="color:var(--bad)">${r.ocorrencias.length} ocorrência(s)</b>` : ''}${r.fotos ? ' · ' + r.fotos + ' foto(s)' : ''}</span></summary>
-    ${r.horario ? `<div class="bdos"><span class="lbl">Horário</span> ${esc(r.horario)}</div>` : ''}${sec('Clima', r.clima)}${sec('Mão de obra', r.maoDeObra)}${sec('Equipamentos', r.equipamentos)}${sec('Atividades', r.atividades)}${sec('Ocorrências', r.ocorrencias)}${sec('Comentários', r.comentarios)}
-    ${vazio ? '<div class="small muted">Relatório sem detalhes no Diário de Obra.</div>' : ''}</details>`;
+  const st = typeof b.status === 'string' && !/object/i.test(b.status) ? b.status : '';
+  const proj = String((o && o.projeto) || '').replace(/\D/g, ''), num = String(b.numero || '');
+  const dia = b.data ? ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][new Date(b.data + 'T12:00').getDay()] : '';
+  const corta = (L, n) => (L || []).slice(0, n).map(t => esc(String(t).length > 90 ? String(t).slice(0, 88) + '…' : t)).join(' · ') + ((L || []).length > n ? ` <span class="muted">+${L.length - n}</span>` : '');
+  const ativ = (r.atividades || []).length ? corta(r.atividades, 2) : '<span class="muted">sem atividade lançada</span>';
+  const oc = (r.ocorrencias || []).length ? `<div class="bdol bad">⚠ ${corta(r.ocorrencias, 1)}</div>` : '';
+  const meta = [(r.maoDeObra || []).length ? (r.maoDeObra || []).length + ' na equipe' : '', r.fotos ? r.fotos + ' foto(s)' : '', (r.clima || []).length ? esc(r.clima[0]) : ''].filter(Boolean).join(' · ');
+  return `<div class="bdod"><div class="bdoh"><b>${dBR(b.data)}</b><span class="muted small">${dia}</span>${num && num !== proj ? `<span class="muted small">nº ${esc(num)}</span>` : ''}${st ? `<span class="chip">${esc(st)}</span>` : ''}<span style="flex:1"></span>${r.link ? `<a class="btn sm ghost" href="${esc(r.link)}" target="_blank" rel="noopener">Abrir ↗</a>` : ''}</div>
+    <div class="bdol">${ativ}</div>${oc}${meta ? `<div class="bdol small muted">${meta}</div>` : ''}
+    ${vazio ? '' : `<details><summary class="small">ver tudo</summary>${r.horario ? `<div class="bdos"><span class="lbl">Horário</span> ${esc(r.horario)}</div>` : ''}${sec('Clima', r.clima)}${sec('Mão de obra', r.maoDeObra)}${sec('Equipamentos', r.equipamentos)}${sec('Atividades', r.atividades)}${sec('Ocorrências', r.ocorrencias)}${sec('Comentários', r.comentarios)}</details>`}</div>`;
 }
 function cardBdo(o, el) {
   const L = bdoObra(o), copel = ['gestor', 'fiscal'].includes(papelObra(o));
   el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0">BDO · Diário de Obra${L.length ? ' · ' + L.length + ' dia(s)' : ''}</h3>${copel ? '<button class="btn sm ghost" id="bdoat">Atualizar agora</button>' : ''}</div>
-    ${L.length ? L.map(bdoDiaHtml).join('') : `<div class="small muted" style="margin-top:6px">Nenhum BDO desta obra ainda. O app busca no Diário de Obra de hora em hora a obra que tem o nº ${esc(String(o.projeto).replace(/\D/g, ''))} no nome.</div>`}`;
+    ${L.length ? L.map(b => bdoDiaHtml(b, o)).join('') : `<div class="small muted" style="margin-top:6px">Nenhum BDO desta obra ainda. O app busca no Diário de Obra de hora em hora a obra que tem o nº ${esc(String(o.projeto).replace(/\D/g, ''))} no nome.</div>`}`;
   $('#bdoat', el) && ($('#bdoat', el).onclick = async e => {
     const b = e.currentTarget; if (CFG.dev) return toast('No desenvolvimento a busca no Diário de Obra não roda (aqui não há internet para a API). Os BDOs mostrados são de exemplo.');
     b.disabled = true; b.textContent = 'Buscando…';
