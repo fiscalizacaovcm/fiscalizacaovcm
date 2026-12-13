@@ -1513,8 +1513,8 @@ function gravarRede(p, req) {
 }
 /** Devolve ao app (só Copel) a rede de 1 km de uma obra. */
 function redeObra(p, req) {
-  if (p.papel === 'empreiteira') return { ok: false, erro: 'sem permissão' };
-  const o = ler('obras').concat(ler('obras_historico')).filter(function (x) { return x.id === req.id; })[0];
+  // empreiteira vê a rede de 1 km só das obras dela (já tem a rede Copel em outras ferramentas)
+  const o = obraVisivel(p, req.id);
   let r = null; try { r = o && o.rede ? JSON.parse(o.rede) : null; } catch (e) { }
   if (!r || !r.id) return { ok: false, erro: 'rede ainda não buscada para esta obra' };
   return { ok: true, rede: JSON.parse(DriveApp.getFileById(r.id).getBlob().getDataAsString()), em: r.em };

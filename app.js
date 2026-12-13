@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.50.0';
+const VERSAO_APP = '1.50.2';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -579,7 +579,7 @@ async function mapaPainel(el, obras, op = {}) {
   const Lf = await carregarLeaflet();
   if (MAPA) { try { MAPA.stop(); MAPA.off(); MAPA.remove() } catch (e) { } MAPA = null }
   const P = prefMapa(); if (resumo) P.on = { mun: 1, proj: 1, desl: 1, mt: 1, bt: 1, pst: 1, ch: 1, tr: 1, gps: 0 };   // o Painel mostra sempre tudo (as camadas desligadas na página Mapa valem só lá)
-  const salvar = () => { if (!resumo) lsSet('fisc.mapa', P) }; const copel = souCopel();
+  const salvar = () => { if (!resumo) lsSet('fisc.mapa', P) }; const copel = true;   // rede de 1 km liberada também para a empreiteira (o servidor só entrega a das obras dela)
   if (!resumo) el.style.height = Math.max(460, innerHeight - 190) + 'px';
   const m = MAPA = Lf.map(el, { preferCanvas: true, zoomControl: false, attributionControl: true, zoomSnap: .5, minZoom: 6, maxZoom: 19 });   // sem limite o zoom ia a 30 e a rede sumia
   Lf.control.zoom({ position: 'bottomright' }).addTo(m);
@@ -1002,7 +1002,7 @@ function renderObraSide() {
   novoCard('docsobra', 'docs'); cardDocsObra(o);
   if (!hist) cardAnexos(o, novoCard('anxobra', 'docs'));
   if (!hist) cardMods(o, novoCard('modsobra', 'projeto'));
-  if (souCopel() && !o.historico) cardRede(o, novoCard('redeobra', 'projeto'));
+  if (!o.historico) cardRede(o, novoCard('redeobra', 'projeto'));
   if (!hist) cardBdo(o, novoCard('bdoobra', 'bdo'));
   abasObra(o, side, hist, regs.length);
   $('#addf') && ($('#addf').onclick = () => escolherPdf(f => processarPdf(f, o)));
@@ -1743,7 +1743,7 @@ function abrirVao(o, k) {
       <label><input type="radio" name="vq" value="previsto" checked> ${cabo ? `Lançado o cabo do projeto (${esc(cabo)})` : 'Cabo lançado conforme projeto'}</label>
       <label><input type="radio" name="vq" value="outro"> Lançado outro cabo</label>
       <label><input type="radio" name="vq" value="nao"> Não lançado</label></div>
-      <div id="voutro" class="hidden"><label class="f">Qual cabo foi lançado?</label><input class="i" id="vcabo" placeholder="ex.: 3x1x70+70 multiplexado / 1/0 CAA"></div>
+      <div id="voutro" class="hidden"><label class="f">Qual cabo foi lançado?</label><input class="i" id="vcabo" list="vcabos" placeholder="escolha da lista ou escreva"><datalist id="vcabos">${Object.values(MATERIAIS).map(t => `<option value="${esc(t)}">`).join('')}</datalist></div>
       <div id="vnao" class="hidden"><label class="f">Motivo</label><select class="i" id="vmot"><option value="">— escolha —</option>${PENDENCIAS.map(t => `<option>${esc(t)}</option>`).join('')}</select></div>
       <div id="vdata"><label class="f">Data do lançamento</label><input class="i" type="date" id="vdt" value="${hoje()}" max="${hoje()}"></div>
       <label class="f">Observação (opcional)</label><input class="i" id="vobs">`}
@@ -1767,7 +1767,7 @@ function abrirVao(o, k) {
   };
 }
 /** Material do cabo (código SAP da simulacao_ps). Os conhecidos ganham nome; o resto aparece pelo código. */
-const MATERIAIS = { '20013801': 'Cabo AT AL 3x1x70+70 (CAL) 12/20 kV', '20009673': 'Cabo alumínio monopolar 1x300 mm²', '20009659': 'Cabo alumínio monopolar 1x240 mm² 0,6/1 kV' };
+const MATERIAIS = {"20011002": "Cabo Alum. Coberto (XLPE) 35kV 70 mm²", "20011605": "Cabo de Alum. Quadruplex 35 mm²", "20011624": "Cabo CA 2 AWG", "20011643": "Cabo CA 2/0 AWG", "20011647": "Cabo CA 4/0 AWG", "20011665": "Cabo CA 336,4 MCM", "20011693": "Cabo CAA 4 AWG", "20011712": "Cabo CAA 2/0 AWG", "20011716": "Cabo CAA 4/0 AWG", "20009101": "Cabo CAA 336,4 MCM", "20011725": "Cabo Cobre Nu 35 mm²", "20011733": "Cabo Cobre Nu 70 mm²", "20011737": "Cabo Cobre Nu 120 mm²", "20000064": "Cabo Alum. Coberto (XLPE) 15kV 185 mm²", "20000068": "Cabo Alum. Coberto (XLPE) 15kV 35 mm²", "20000092": "Cabo Alum. Coberto (XLPE) 35kV 185 mm²", "20009375": "Cabo Alum. Coberto (XLPE) 15kV 70 mm²", "20009433": "Cabo Alum. Coberto (XLPE) 35kV 120 mm²", "20009698": "Cabo de Alumínio Triplex 35 mm²", "20009716": "Cabo de Alum. Quadruplex 70 mm²", "20009731": "Cabo de Alum. Quadruplex 120 mm²", "20004043": "Cabo CA 3/0 AWG", "20011621": "Cabo CA 4 AWG", "20011629": "Cabo CA 1/0 AWG", "20011683": "Cabo CA 477 MCM", "20011690": "Cabo CAA 6 AWG", "20011696": "Cabo CAA 2 AWG", "20011699": "Cabo CAA 1/0 AWG", "20011719": "Cabo CAA 266,8 MCM", "20011742": "Cabo CAA 397,5 MCM", "20011760": "Fio Cobre Nu 8 AWG", "20011763": "Fio Cobre Nu 6 AWG", "20011766": "Fio Cobre Nu 4 AWG", "20000018": "Cabo Cobre Nu 2 AWG", "20000022": "Cabo Cobre Nu 1/0 AWG", "20000026": "Cabo Cobre Nu 2/0 AWG", "20000030": "Cabo Cobre Nu 4/0 AWG", "20009123": "Cabo Aço 3x2,25 mm (4,87 mm)", "20010792": "Fio Aço 3,09 mm", "20010913": "Cabo CA 6 AWG", "20011519": "Cabo Aço-Alumínio 3x10 AWG", "20009371": "Fio Cobre Nu 16 mm²", "20013801": "Cabo AT AL 3x1x70+70 (CAL) 12/20 kV", "20009673": "Cabo alumínio monopolar 1x300 mm²", "20009659": "Cabo alumínio monopolar 1x240 mm² 0,6/1 kV"};   // Anexo II: condutores padronizados (A) e não padronizados (B) + cabos vistos no GEO
 const nomeMaterial = c => MATERIAIS[String(c)] || 'material ' + c;
 /** MT, BT ou MT+BT: pela simulacao_ps (km de rede por tensão); sem simulação, pelas estruturas lidas do PDF. */
 function tipoRedeObra(o) {
@@ -2122,7 +2122,7 @@ function cardRede(o, el) {
   const r = chaveResumo(o);
   el.innerHTML = `<h3>Rede · chave que desliga o trecho</h3>${r.ok ? chaveHtml(r.c) : `<div class="small muted">${esc(r.tx)}</div>`}
     <div style="display:flex;gap:8px;align-items:center;margin-top:8px">${r.ok && r.c.calcEm ? `<span class="small muted" style="flex:1">calculada em ${dBR(String(r.c.calcEm).slice(0, 10))}${r.c.origem ? ' · ponto: ' + esc({ qr: 'QR code', utm: 'UTM do desenho', coordenada: 'coordenada do desenho', link: 'link informado', gps: 'GPS dos registros' }[r.c.origem] || r.c.origem) : ''}</span>` : '<span style="flex:1"></span>'}
-    ${o.chave ? '<button class="btn sm ghost" id="rcalc">Recalcular</button>' : ''}</div>
+    ${o.chave && souCopel() ? '<button class="btn sm ghost" id="rcalc">Recalcular</button>' : ''}</div>
     <div class="small muted" style="margin-top:6px">Sugestão pela topologia do GEO: confira antes de usar no PDE.</div>
     <div style="border-top:1px solid var(--line,#e5e7eb);margin-top:10px;padding-top:8px" class="small">${o.projGeo && o.projGeo.postes ? `<b>Projeto no mapa</b> · ${o.projGeo.postes.length} postes encaixados (${esc((o.projGeo.metodo || []).map(m => ({ 'utm-sad69': 'coordenadas do desenho', 'utm-sirgas': 'coordenadas do desenho', equip: 'equipamentos do GEO', gps: 'GPS de campo', geo: 'postes do GEO', manual: 'encaixe à mão' }[m] || m)).filter((x, i, a) => a.indexOf(x) === i).join(' + '))}${o.projGeo.residuo != null ? `, ±${o.projGeo.residuo} m` : ''})` : o.projGeo && o.projGeo.erro ? `Projeto no mapa: ${esc(o.projGeo.erro)}` : o.temDesenho ? 'Projeto no mapa: aguardando a ponte encaixar o desenho.' : 'O desenho do projeto ainda não foi lido para o mapa.'}
     ${!o.temDesenho && o.pdf && papelObra(o) === 'gestor' ? '<button class="btn sm ghost" id="rdes" style="margin-left:6px">Ler o desenho do PDF</button>' : ''}
