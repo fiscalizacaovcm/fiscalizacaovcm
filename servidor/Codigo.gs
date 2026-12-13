@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.43';
+const VERSAO_SERVIDOR = '1.44';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -1873,7 +1873,7 @@ function bdoVisiveis(p, idsObras) {
     .sort(function (a, b) { return String(b.data).localeCompare(String(a.data)); })
     .forEach(function (b) { (porObra[b.obra] = porObra[b.obra] || []).length < 10 && porObra[b.obra].push(b); });
   const out = [];
-  Object.keys(porObra).forEach(function (k) { porObra[k].forEach(function (b) { let r = {}; try { r = JSON.parse(b.resumo || '{}'); } catch (e) { } out.push({ id: b.id, obra: b.obra, data: b.data, numero: b.numero, status: b.status, resumo: r }); }); });
+  Object.keys(porObra).forEach(function (k) { porObra[k].forEach(function (b) { let r = {}; try { r = JSON.parse(b.resumo || '{}'); } catch (e) { } out.push({ id: b.id, obra: b.obra, obraDO: b.obraDO, data: b.data, numero: b.numero, status: b.status, resumo: r }); }); });
   return out;
 }
 
