@@ -1,6 +1,7 @@
 {
- "versao": "1.51.0",
+ "versao": "1.52.0",
  "mudancas": [
+  "PDE/PLV: “Copiar PDE pronto” virou “Preencher no sistema (campo a campo)”: abre uma tela no formato do Pedido de Desligamento, cada campo no mesmo lugar, com 📋 para copiar o que o app já sabe; marcado em cinza o que o sistema preenche e tracejado o que se escolhe lá. O nº gerado no sistema volta para o campo de aprovação. Continua dando para copiar tudo em texto.",
   "Fiscal responsável pela obra: o gestor escolhe ao empenhar (obrigatório) e pode trocar em Editar dados. Todo PDE/PLV da obra vai para ele (a empreiteira não escolhe mais). Obras antigas ganham sozinhas o fiscal dos PDEs que já tiveram.",
   "Ativas: coluna Fiscal e filtro “Só as minhas” (o fiscal já abre assim), por fiscal (férias, substituição) ou “Sem fiscal definido”.",
   "Empreiteira vê a rede de 1 km (MT, BT, chaves, trafos) das obras dela, no mapa e no cartão Rede da obra.",

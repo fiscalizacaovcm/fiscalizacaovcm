@@ -414,6 +414,24 @@ body{padding-top:env(safe-area-inset-top)}
 @media (max-width:700px){.fmst{grid-template-columns:1fr 1fr}.fmst select{grid-column:span 2}}
 
 .vopc{display:grid;gap:6px;margin-bottom:6px;font-size:14px}.vopc label{display:flex;gap:8px;align-items:center}
+
+/* tela "Pedido de Desligamento" (campo a campo para o sistema) */
+.psov{z-index:200;align-items:flex-start;overflow:auto}
+.psov .box.pssys{max-width:1000px;width:100%;max-height:none;background:#f3f4f6;padding:0;overflow:visible;margin:auto}
+.pshd{display:flex;align-items:center;gap:10px;padding:10px 14px;background:#e5e7eb;border-bottom:1px solid #cbd5e1}
+.psleg{display:flex;gap:16px;padding:8px 14px;flex-wrap:wrap}.psleg .psf{display:flex;align-items:center;gap:6px;border:0;background:none;padding:0}.psleg i{width:14px;height:14px;border-radius:3px;border:1px solid #94a3b8}
+.psleg .c i{background:#fef9c3}.psleg .s i{background:#e5e7eb}.psleg .e i{background:#fff;border:2px dashed #f97316}
+.pssec{margin:8px 14px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;padding:8px 10px}
+.pst{font-size:12px;font-weight:800;color:#334155;margin-bottom:6px;text-transform:uppercase;letter-spacing:.03em}
+.psg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.psf{border:1px solid #cbd5e1;border-radius:4px;overflow:hidden;min-width:0}
+.psl{font-size:11px;background:#dbeafe;color:#1e3a8a;padding:2px 6px;border-bottom:1px solid #cbd5e1}
+.psv{display:flex;align-items:flex-start;gap:6px;padding:5px 6px;font-size:13px;min-height:28px}.psv span{flex:1;white-space:pre-wrap;word-break:break-word}
+.psf.c .psv{background:#fef9c3}.psf.s .psv{background:#f1f5f9;color:#64748b}.psf.e{border:2px dashed #f97316}.psf.e .psv{background:#fff}
+.psf.feito .psv{background:#dcfce7}
+.psd{font-size:11px;color:#64748b;padding:0 6px 4px}
+.pscp{border:1px solid #cbd5e1;background:#fff;border-radius:4px;cursor:pointer;padding:0 5px;font-size:13px;flex:none}
+@media (max-width:760px){.psg{grid-template-columns:1fr 1fr}.psf{grid-column:span 2!important}}
 </style>
 </head>
 <body>

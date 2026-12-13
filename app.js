@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.51.0';
+const VERSAO_APP = '1.52.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -3538,6 +3538,49 @@ function pdeTexto(d) {
     `Aprovado: ${d.fiscal}`
   ].filter(Boolean).join('\n');
 }
+/** Tela no formato do "Pedido de Desligamento - Rede de Distribuição": cada campo no mesmo lugar do sistema,
+ *  com o valor pronto e um botão de copiar; o que o sistema preenche sozinho e o que o fiscal escolhe lá ficam marcados. */
+function telaPdeSistema(d) {
+  const o = getObra(d.obra), ch = (o && o.chave) || {}, dia = d.data ? DIAS_SEM[new Date(d.data + 'T12:00:00').getDay()] : '';
+  const postes = d.postes.map(k => o ? rotuloPoste(o, k).replace(/^Poste /, '') : k).join(', ');
+  const serv = d.itens && Object.keys(d.itens).some(k => k[0] !== '_') ? d.postes.map(k => `${o ? rotuloPoste(o, k) : k}: ${(d.itens[k] || []).join('; ')}`).join('\n') : (d.servicos || '');
+  const dh = (data, h) => data ? `${dBR(data)} ${h || ''}`.trim() : '';
+  // c = copiar daqui · s = o sistema preenche · e = escolher/preencher no sistema
+  const F = (rot, val, t = 'c', dica = '', larg = 1) => ({ rot, val: val == null ? '' : String(val), t: t === 'c' && !String(val == null ? '' : val).trim() ? 'e' : t, dica, larg });
+  const G = [
+    ['Cabeçalho', [F('Número PDE', '', 's', 'o sistema gera ao gravar: informe aqui embaixo'), F('Estado / Situação PDE', 'Elaboração', 's'), F('Seccional', '', 's'),
+      F('Data Solicitada (Período)', d.data ? `${dh(d.data, d.horaIni)} a ${dh(d.data, d.horaFim)}` : '', 's', 'sai da data/hora abaixo'), F('Cód. / Localidade / Município', d.municipio || (o && o.municipio)),
+      F('Organograma', '', 's')]],
+    ['Pedido de Desligamento', [F('PDE Vinculado', '', 'e', 'só se for junto com outro PDE'), F('Em Conjunto / Aproveitamento', '', 'e', 'deixe em branco se não for o caso'),
+      F('Fiscal / Solicitante', d.fiscal), F('Órgão Solicitante', '', 's', 'vem do seu usuário')]],
+    ['Itens de classificação (botão ADMS)', [F('Número PS', ch.ps || '', 'c', ch.ps ? 'PS da chave' : 'a ponte ainda não trouxe o PS da chave: busque pela chave'), F('Chave(s) Aberta(s)', d.operacional),
+      F('Alimentador Operacional', ch.alim || ''), F('Equipamento Fonte / E / EF / TC / kVA', '', 's', 'o sistema completa ao incluir a chave')]],
+    ['Simular', [F('Classificação · Prazo · UCs · DEC · Demanda', '', 's', 'clique em Simular depois de incluir a chave', 2)]],
+    ['Relação de serviços', [F('Descrição do Serviço', serv, 'c', '', 2), F('Localidade', d.municipio || (o && o.municipio)),
+      F('Manobra será executada pela Equipe Executora do Serviço?', '', 'e', 'Sim ou Não')]],
+    ['Período', [F('Data/Hora Inicial Solicitada', dh(d.data, d.horaIni)), F('Data/Hora Fim Solicitada', dh(d.data, d.horaFim)),
+      F('Dia da semana', dia, 's', 'confira'), F('Duração dos serviços', duracaoTx(d.horaIni, d.horaFim), 's', 'confira')]],
+    ['Dados da Obra', [F('Nº GFO', '', 'e', 'se houver'), F('Nº Projeto', d.projeto), F('Folha(s)', d.folhas), F('Pessoas', d.pessoas),
+      F('Obra', o ? [o.descricao, o.cliente].filter(Boolean).join(' · ') : '', 'c', '', 2), F('PEP-ODI', d.pep || (o && o.pep)), F('Perc. ODI', d.pep || (o && o.pep) ? '100' : '', 'c', 'confira'),
+      F('PEP-ODD / Perc. ODD', '', 'e', 'só se houver retirada com outro PEP'), F('SS/OS', o && o.ose), F('Serviço Poste', postes), F('Referência Aux.', '', 'e', 'opcional')]],
+    ['Tipo e motivo', [F('Tipo Desligamento', '', 'e', 'escolha na lista do sistema'), F('Motivo Desligamento', '', 'e', 'escolha na lista do sistema')]],
+    ['+Info', [F('Responsável no local', [d.encarregado, d.telefone].filter(Boolean).join(' · ')), F('Empreiteira', d.empreiteira), F('Observações', d.obs, 'c', '', 2)]]
+  ];
+  const TX = { c: 'copiar', s: 'o sistema preenche', e: 'preencher no sistema' };
+  const box = f => `<div class="psf ${f.t}" style="grid-column:span ${f.larg}"><div class="psl">${esc(f.rot)}</div>
+    <div class="psv">${f.val ? `<span>${esc(f.val)}</span>` : `<span class="muted">${esc(f.dica || TX[f.t])}</span>`}${f.t === 'c' && f.val ? `<button type="button" class="pscp" data-v="${esc(f.val)}" title="Copiar">📋</button>` : ''}</div>
+    ${f.val && f.dica ? `<div class="psd">${esc(f.dica)}</div>` : ''}</div>`;
+  const ov = document.createElement('div'); ov.className = 'ov psov'; ov.id = 'psov';
+  ov.innerHTML = `<div class="box pssys"><div class="pshd"><b>Pedido de Desligamento · Rede de Distribuição</b><span class="small">${esc(d.tipo)} · projeto ${esc(d.projeto)}</span><span style="flex:1"></span><button class="btn sm ghost" id="pstx">Copiar tudo em texto</button><button class="btn sm ghost" id="psx">Fechar</button></div>
+    <div class="psleg small"><span class="psf c"><i></i>copiar daqui (📋)</span><span class="psf s"><i></i>o sistema preenche</span><span class="psf e"><i></i>preencher/escolher no sistema</span></div>
+    ${G.map(([t, L]) => `<div class="pssec"><div class="pst">${esc(t)}</div><div class="psg">${L.map(box).join('')}</div></div>`).join('')}
+    ${d.status === 'solicitado' ? `<div class="pssec"><div class="pst">Depois de gravar no sistema</div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label class="small">Nº do ${esc(d.tipo)} gerado</label><input class="i" id="psnum" style="max-width:200px" placeholder="ex.: 2026123456"><span class="small muted">vai para o campo de aprovação ao fechar</span></div></div>` : ''}</div>`;
+  document.body.appendChild(ov);
+  const fecha = () => { const n = $('#psnum') && $('#psnum').value.trim(); if (n && $('#pnum')) $('#pnum').value = n; ov.remove() };
+  $('#psx', ov).onclick = fecha; ov.onclick = e => { if (e.target === ov) fecha() };
+  $('#pstx', ov).onclick = async () => toast(await copiarTexto(pdeTexto(d)) ? 'Texto completo copiado' : 'Não deu para copiar', !1);
+  $$('.pscp', ov).forEach(b => b.onclick = async () => { const ok = await copiarTexto(b.dataset.v); b.textContent = ok ? '✓' : '!'; b.closest('.psf').classList.add('feito'); setTimeout(() => b.textContent = '📋', 1200) });
+}
 const PDE_ST = { solicitado: ['alt', 'aguardando fiscal'], aprovado: ['ok', 'aprovado'], devolvido: ['bad', 'devolvido'], cancelado: ['', 'cancelado'] };
 const pdeChip = d => `<span class="chip ${PDE_ST[d.status] ? PDE_ST[d.status][0] : ''}">${PDE_ST[d.status] ? PDE_ST[d.status][1] : esc(d.status)}</span>`;
 const pdeResumo = () => S.sess.reduce((a, s) => { const r = (S.raw[s.pref] || {}).pde || {}; a.sol += r.solicitados || 0; a.dev += r.devolvidos || 0; a.tot += r.total || 0; return a }, { sol: 0, dev: 0, tot: 0 });
@@ -3701,10 +3744,10 @@ function detalhePde(d) {
       ${kv('Observações', esc(d.obs))}${d.analisadoEm ? kv('Análise', `${dtBR(d.analisadoEm)} · ${esc(d.analisadoPor)}`) : ''}${d.motivo ? kv('Motivo', esc(d.motivo)) : ''}</div>
      <label class="f">Serviços a serem executados</label>${d.itens && Object.keys(d.itens).some(k => k[0] !== '_') ? `<div class="small" style="background:#f4f6f9;border-radius:8px;padding:8px">${d.postes.map(k => `<div style="margin:2px 0"><b>${esc(o ? rotuloPoste(o, k) : k)}</b>: ${esc((d.itens[k] || []).join('; '))}</div>`).join('')}${d.itens._complemento ? `<div style="margin-top:6px;white-space:pre-wrap"><b>Complemento</b>: ${esc(d.itens._complemento)}</div>` : ''}</div>`
        : `<div class="small" style="white-space:pre-wrap;background:#f4f6f9;border-radius:8px;padding:8px">${esc(d.servicos)}</div>`}
-     ${d.status === 'aprovado' ? `<button class="btn sm ghost" id="pcopy" style="width:100%;margin-top:12px">📋 Copiar PDE pronto (modelo do MIT 160806)</button>` : ''}
+     ${d.status === 'aprovado' ? `<button class="btn sm ghost" id="pcopy" style="width:100%;margin-top:12px">📋 Preencher no sistema (campo a campo)</button>` : ''}
      ${d.status === 'devolvido' ? `<div class="small" style="background:#fdf0ee;border-radius:10px;padding:10px;margin-top:12px">Devolvido à empreiteira. Aguardando a correção: quando ela reenviar, o pedido volta para aprovação.</div>` : ''}
      ${d.status === 'solicitado' ? `<div style="background:#f4f6f9;border-radius:10px;padding:10px;margin-top:12px">
-       <button class="btn sm ghost" id="pcopy" style="width:100%;margin-bottom:8px">📋 Copiar PDE pronto (modelo do MIT 160806)</button>
+       <button class="btn sm ghost" id="pcopy" style="width:100%;margin-bottom:8px">📋 Preencher no sistema (campo a campo)</button>
        <label class="f" style="margin-top:0">Nº do ${esc(d.tipo)} criado no sistema *</label><input class="i" id="pnum" placeholder="obrigatório: o encarregado usa para ligar na central">
        ${d.tipo === 'PDE' ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="pcpx"> Desligamento complexo (pede ${prazos(d.pref).prazoComplexo} dias úteis)</label><div id="pcpxn"></div>` : ''}
        <button class="btn pri" id="papr" style="width:100%;margin-top:10px">✔️ Aprovar</button>
@@ -3715,7 +3758,7 @@ function detalhePde(d) {
   if (o) { FOLHA = folhaDe(o, d.postes[0]); const sel = new Set(d.postes); VIEWER = montarPlanta(o, { decorar: L => L.map(m => Object.assign({}, m, { cls: (m.cls || '') + (sel.has(m.key) ? ' pdesel' : ' dim') })), onMarker: () => { } }) }
   const s = sessDe(d.pref);
   const acao = async (b, req) => { b.disabled = true; try { await api(s, 'analisarPde', Object.assign({ id: d.id }, req)); closeLayer(); toast(req.decisao === 'aprovar' ? 'Pedido aprovado' : 'Pedido devolvido à empreiteira'); await sincronizar(); vPdes($('#app')) } catch (e) { toast(msgServidor(e), 1); b.disabled = false } };
-  $('#pcopy') && ($('#pcopy').onclick = async () => toast(await copiarTexto(pdeTexto(d)) ? 'PDE copiado: cole no sistema de programação' : 'Não deu para copiar', !1));
+  $('#pcopy') && ($('#pcopy').onclick = () => telaPdeSistema(d));
   // complexo: 15 dias úteis contados do pedido; fora disso, oferece devolver já pedindo a nova data
   const minCpx = () => somarUteis(String(d.solicitadoEm || '').slice(0, 10) || hoje(), prazos(d.pref).prazoComplexo, prazos(d.pref).feriadosExtras);
   const devNova = m => `<div class="note" style="margin-top:8px;background:#fee2e2;border-color:#fecaca;color:#991b1b">Complexo pede a data a partir de <b>${dBR(m)}</b>; o pedido é para ${dBR(d.data)}.<button class="btn sm" id="pdevn" style="margin-top:8px;width:100%;background:var(--bad);color:#fff">Devolver pedindo nova data a partir de ${dBR(m)}</button></div>`;
