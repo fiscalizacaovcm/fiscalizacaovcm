@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.41';
+const VERSAO_SERVIDOR = '1.42';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -1730,6 +1730,15 @@ const txtDO = function (x) {
   for (let i = 0; i < ks.length; i++) { const v = x[ks[i]]; if (v != null && v !== '' && typeof v !== 'object') return String(v); if (v && typeof v === 'object') { const t = txtDO(v); if (t) return t; } }
   return '';
 };
+/** Link do relatório que a API devolver (link compartilhável / PDF), procurando pelo nome do campo. */
+function linkDO(x, prof) {
+  if (!x || typeof x !== 'object' || prof > 3) return '';
+  const ks = Object.keys(x);
+  for (let i = 0; i < ks.length; i++) { const v = x[ks[i]]; if (typeof v === 'string' && /^https?:\/\//i.test(v) && /link|url|pdf|compart|share|publico/i.test(ks[i]) && !/foto|imagem|logo|avatar|assinatura/i.test(ks[i])) return v; }
+  for (let i = 0; i < ks.length; i++) { const v = x[ks[i]]; if (v && typeof v === 'object' && !Array.isArray(v) && !/foto|galeria|imagem/i.test(ks[i])) { const l = linkDO(v, prof + 1); if (l) return l; } }
+  return '';
+}
+const statusDO = function (x) { return x == null ? '' : typeof x === 'object' ? String(x.descricao || x.nome || x.titulo || x.status || txtDO(x) || '') : String(x); };
 /** Resumo do relatório, sem depender dos nomes exatos dos campos: agrupa as listas pelo nome da chave. */
 function resumoBdo(d) {
   const R = { clima: [], maoDeObra: [], equipamentos: [], atividades: [], ocorrencias: [], comentarios: [], fotos: 0, horario: '' };
@@ -1757,6 +1766,7 @@ function resumoBdo(d) {
     });
   };
   visita(d, 0);
+  R.link = linkDO(d, 0) || ''; R.v = 2;
   Object.keys(R).forEach(function (k) { if (Array.isArray(R[k])) R[k] = R[k].map(function (t) { return String(t).slice(0, 200); }).slice(0, 25); });
   return R;
 }
@@ -1768,26 +1778,37 @@ function buscarBdo() {
   const obras = ler('obras'), porProj = {};
   obras.forEach(function (o) { const k = String(o.projeto || '').replace(/\D/g, ''); if (k) porProj[k] = o; });
   const ja = {}; ler('bdo').forEach(function (b) { ja[b.id] = b; });
-  let novos = 0, ligadas = 0; const erros = [];
+  const ligadasSet = {}; let novos = 0; const erros = [];
+  // o relatório é da obra cujo nº de projeto (7 dígitos) aparece nele: primeiro no campo número, depois em qualquer lugar;
+  // sem nº no relatório, vale o nº escrito na obra do Diário de Obra
+  const obraDoRel = function (det, r, oObra) {
+    const num = (String((det && det.numero) || (r && r.numero) || '').match(/\d{7}/) || [])[0];
+    if (num) return porProj[num] || null;   // relatório de outro projeto (que não está no app): fica de fora
+    const m = JSON.stringify(det || r).match(/\d{7}/g) || [];
+    for (let i = 0; i < m.length; i++) if (porProj[m[i]]) return porProj[m[i]];
+    return oObra;
+  };
   toks.forEach(function (t) {
     let lista = [];
     try { lista = listaDO(getDO(t.token, 'obras')); } catch (e) { erros.push((t.empresa || 'token') + ': ' + e.message); return; }
-    lista.forEach(function (od) {
-      const txt = JSON.stringify(od), m = txt.match(/\d{7}/g) || [];
-      const o = m.map(function (n) { return porProj[n]; }).filter(Boolean)[0];
-      if (!o || (t.empresa && norm(o.empreiteira) !== norm(t.empresa))) return;
-      ligadas++;
-      const idObra = idDO(od);
+    lista.slice(0, 80).forEach(function (od) {
+      const m = JSON.stringify(od).match(/\d{7}/g) || [];
+      const oObra = m.map(function (n) { return porProj[n]; }).filter(Boolean)[0] || null;
+      const idObra = idDO(od); if (!idObra) return;
       let rels = [];
-      try { rels = listaDO(getDO(t.token, 'obras/' + idObra + '/relatorios', { limite: 15, ordem: 'desc' })); } catch (e) { erros.push(o.projeto + ': ' + e.message); return; }
+      try { rels = listaDO(getDO(t.token, 'obras/' + idObra + '/relatorios', { limite: 15, ordem: 'desc' })); } catch (e) { erros.push('obra ' + idObra + ': ' + e.message); return; }
       rels.forEach(function (r) {
         const idRel = idDO(r); if (!idRel) return;
         const id = 'DO-' + idRel, ant = ja[id];
-        const st = String(r.status || r.situacao || '');
-        if (ant && ant.status === st) return;   // já guardado e sem mudança
+        const st = statusDO(r.status || r.situacao);
+        if (ant && ant.status === st && String(ant.resumo).indexOf('"v":2') >= 0) { if (ant.obra) ligadasSet[ant.obra] = 1; return; }   // já guardado e sem mudança
         let det = r;
-        try { det = getDO(t.token, 'obras/' + idObra + '/relatorios/' + idRel) || r; } catch (e) { erros.push(o.projeto + ' relatório ' + idRel + ': ' + e.message); }
+        try { det = getDO(t.token, 'obras/' + idObra + '/relatorios/' + idRel) || r; } catch (e) { erros.push('relatório ' + idRel + ': ' + e.message); }
         if (det && det.data && typeof det.data === 'object' && !Array.isArray(det.data)) det = det.data;
+        let o = obraDoRel(det, r, oObra);
+        if (o && t.empresa && norm(o.empreiteira) !== norm(t.empresa)) o = null;
+        if (!o) { if (ant && ant.obra) comTrava(function () { atualizarLinha('bdo', id, { obra: '', projeto: '', status: st, alteradoEm: agoraIso() }); }); return; }   // ligado errado antes: sai da obra
+        ligadasSet[o.id] = 1;
         const data = String(det.data || det.dataRelatorio || det.date || r.data || r.dataRelatorio || '').slice(0, 10);
         const linha = { id: id, obra: o.id, projeto: o.projeto, obraDO: idObra, data: data, numero: String(det.numero || r.numero || ''), status: st,
           resumo: JSON.stringify(resumoBdo(det)), empreiteira: o.empreiteira, buscadoEm: agoraIso(), alteradoEm: agoraIso() };
@@ -1796,6 +1817,7 @@ function buscarBdo() {
       });
     });
   });
+  const ligadas = Object.keys(ligadasSet).length;
   if (novos) marcarAlteracao();
   salvarConfig('bdoUltimaBusca', agoraIso() + ' · ' + ligadas + ' obra(s) ligada(s) · ' + novos + ' relatório(s) novo(s)' + (erros.length ? ' · erros: ' + erros.slice(0, 3).join(' | ') : ''));
   const ok = !erros.length || novos > 0;
