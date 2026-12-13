@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.35';
+const VERSAO_SERVIDOR = '1.36';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -358,7 +358,7 @@ function dados(p, req) {
   out.sim = lerSimMap();
   out.fiscais = listaFiscais();
   out.prazosPde = prazosPde();
-  if (p.papel === 'gestor') out.aes = ler('aes').filter(function (a) { return !a.obra; });
+  if (p.papel === 'gestor') out.aes = aesPendentes();
   return out;
 }
 function normObra(o) {
@@ -493,7 +493,9 @@ function empenhar(p, req) {
   linha.atualizadoEm = linha.criadoEm;
   comTrava(function () {
     anexar('obras', linha);
-    if (req.aesItem) atualizarLinha('aes', req.aesItem, { obra: id, alteradoEm: agoraIso() });
+    const item = req.aesItem ? ler('aes').filter(function (x) { return x.id === req.aesItem; })[0]
+      : ler('aes').filter(function (x) { return !x.obra && numProjeto(x.projeto) === numProjeto(linha.projeto); })[0];
+    if (item) vincularAes(item, ler('obras').filter(function (x) { return x.id === id; })[0] || linha);
     marcarAlteracao();
   });
   return { ok: true, id: id };
@@ -1127,6 +1129,30 @@ function conferirPin(p, id, pin, adiarUso) {
 }
 
 /* ============================ AES (autorização para execução) ============================ */
+/** Itens de AES ainda sem obra. Item cujo projeto já tem obra (ativa ou no histórico), empenhada antes ou depois
+ *  da AES, é vinculado aqui mesmo e sai da lista: não fica "aguardando PDF" uma obra que já existe. */
+function aesPendentes() {
+  const pend = ler('aes').filter(function (a) { return !a.obra; });
+  if (!pend.length) return pend;
+  const porProj = {};
+  ler('obras_historico').concat(ler('obras')).forEach(function (o) { const n = numProjeto(o.projeto); if (n) porProj[n] = o; });
+  const achou = pend.filter(function (a) { return porProj[numProjeto(a.projeto)]; });
+  if (achou.length) comTrava(function () {
+    achou.forEach(function (a) { vincularAes(a, porProj[numProjeto(a.projeto)]); });
+    marcarAlteracao();
+  });
+  return pend.filter(function (a) { return !porProj[numProjeto(a.projeto)]; });
+}
+/** Liga o item da AES à obra e completa na obra o que estiver vazio (nº da AES, PEP, prazo). */
+function vincularAes(a, ob) {
+  const agora = agoraIso();
+  atualizarLinha('aes', a.id, { obra: ob.id, alteradoEm: agora });
+  const comp = {};
+  if (!ob.aes) comp.aes = a.aes;
+  if (!ob.pep && a.pep) comp.pep = a.pep;
+  if (!ob.prazo && a.prazo) comp.prazo = a.prazo;
+  if (Object.keys(comp).length && ler('obras').some(function (o) { return o.id === ob.id; })) { comp.atualizadoEm = agora; atualizarLinha('obras', ob.id, comp); }
+}
 /** Registra os itens (projetos) de uma AES. Reenviar a mesma AES atualiza os itens, sem duplicar. */
 function registrarAes(p, req) {
   if (p.papel !== 'gestor') return { ok: false, erro: 'só o gestor registra AES' };
@@ -1139,7 +1165,7 @@ function registrarAes(p, req) {
     pdfId = DriveApp.getFolderById(lerConfig().pastaPdfs).createFile(Utilities.newBlob(bytesAes, 'application/pdf', 'AES_' + a.numero + '.pdf')).getId();
   }
   const agora = agoraIso();
-  const obras = ler('obras');
+  const obras = ler('obras').concat(ler('obras_historico'));
   let novos = 0, atualizados = 0, vinculados = 0, docAes = false;
   comTrava(function () {
     a.itens.forEach(function (it) {
@@ -1149,22 +1175,13 @@ function registrarAes(p, req) {
         prazo: it.prazo || '', us: it.us, custo: it.custo, projeto: String(it.projeto || ''), alteradoEm: agora };
       if (pdfId) campos.pdfId = pdfId;
       // obra do mesmo projeto já empenhada antes da AES: vincula e completa o que estiver vazio
-      const ob = obras.filter(function (o) { return String(o.projeto) === String(it.projeto); })[0];
+      const ob = obras.filter(function (o) { return numProjeto(o.projeto) === numProjeto(it.projeto); })[0];
       const existente = buscarLinha('aes', id);
       if (existente) { atualizarLinha('aes', id, campos); atualizados++; }
       else { campos.id = id; campos.criadoPor = p.responsavel || p.chave; campos.criadoEm = agora; campos.obra = ''; anexar('aes', campos); novos++; }
       if (ob) {
         const lin = ler('aes').filter(function (x) { return x.id === id; })[0];
-        if (lin && !lin.obra) {
-          atualizarLinha('aes', id, { obra: ob.id });
-          const comp = {};
-          if (!ob.aes) comp.aes = a.numero;
-          if (!ob.pep && it.pep) comp.pep = it.pep;
-          if (!ob.prazo && it.prazo) comp.prazo = it.prazo;
-          comp.atualizadoEm = agora;
-          atualizarLinha('obras', ob.id, comp);
-          vinculados++;
-        }
+        if (lin && !lin.obra) { vincularAes(lin, ob); vinculados++; }
       }
     });
     // a empreiteira também assina a AES (um documento por AES; reenviar não duplica)
