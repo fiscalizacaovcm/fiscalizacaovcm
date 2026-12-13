@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.40';
+const VERSAO_SERVIDOR = '1.41';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -133,6 +133,7 @@ function onOpen() {
     .addItem('2. Gerar códigos que faltam', 'gerarCodigos')
     .addItem('Ver endereço das pastas', 'mostrarPastas')
     .addItem('BDO: buscar agora e ligar a busca automática (1 em 1 hora)', 'ligarBdoAutomatico')
+    .addItem('BDO: testar o token (mostra o que a API devolve)', 'testarBdoMenu')
     .addToUi();
 }
 
@@ -1797,7 +1798,8 @@ function buscarBdo() {
   });
   if (novos) marcarAlteracao();
   salvarConfig('bdoUltimaBusca', agoraIso() + ' · ' + ligadas + ' obra(s) ligada(s) · ' + novos + ' relatório(s) novo(s)' + (erros.length ? ' · erros: ' + erros.slice(0, 3).join(' | ') : ''));
-  return { ok: !erros.length || novos > 0, ligadas: ligadas, novos: novos, erros: erros };
+  const ok = !erros.length || novos > 0;
+  return { ok: ok, erro: ok ? '' : erros.slice(0, 3).join(' | '), ligadas: ligadas, novos: novos, erros: erros };
 }
 function bdoAtualizar(p, req) {
   if (p.papel !== 'gestor' && p.papel !== 'fiscal') return { ok: false, erro: 'só a Copel pode atualizar o BDO' };
@@ -1812,6 +1814,14 @@ function bdoTeste(p, req) {
   const rels = listaDO(getDO(t.token, 'obras/' + idDO(o) + '/relatorios', { limite: 1, ordem: 'desc' }));
   const det = rels[0] ? getDO(t.token, 'obras/' + idDO(o) + '/relatorios/' + idDO(rels[0])) : null;
   return { ok: true, obras: obras.length, obra: o, relatorio: det, resumo: det ? resumoBdo(det) : null };
+}
+/** Menu da planilha: chama a API com o 1º token e mostra a resposta crua (para ajustar os campos). */
+function testarBdoMenu() {
+  let txt;
+  try { const r = bdoTeste({ papel: 'gestor' }, {}); txt = r.ok ? 'Token aceito. Obras no Diário de Obra: ' + r.obras + '\n\n' + JSON.stringify({ obra: r.obra, relatorio: r.relatorio }, null, 1).slice(0, 2500) : r.erro; }
+  catch (e) { txt = 'Erro: ' + e.message; }
+  salvarConfig('bdoTeste', String(txt).slice(0, 45000));
+  try { SpreadsheetApp.getUi().alert('BDO · teste do token', String(txt).slice(0, 3000) + '\n\n(A resposta completa ficou na aba config, linha bdoTeste.)', SpreadsheetApp.getUi().ButtonSet.OK); } catch (e) { }
 }
 /** Menu da planilha: busca agora e cria o gatilho de hora em hora (uma vez). */
 function ligarBdoAutomatico() {
