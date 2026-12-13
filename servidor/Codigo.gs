@@ -1420,7 +1420,7 @@ function redePendentes(p, req) {
     const g = {}; Object.keys(gpsPoste[o.id] || {}).forEach(function (n) { const ll = gpsPoste[o.id][n].ll; if (!lat || distM(ll[0], ll[1], lat, lon) <= 5000) g[n] = ll; });
     const longe = r && r.centro && lat ? distM(r.centro[0], r.centro[1], lat, lon) > 200 : !r;
     const gigante = r && r.n && Number(r.n.p) > 25000;   // rede gravada por ponte antiga com busca esticada: refaz só com 1 km
-    const redeVelha = !r || !r.id || String(r.em) < lim || longe || (r.v || 1) < 2 || gigante;   // v2: até 1 km de cada poste do projeto
+    const redeVelha = !r || !r.id || String(r.em) < lim || longe || (r.v || 1) < 3 || gigante;   // v2: até 1 km de cada poste do projeto · v3: com a rede BT
     // encaixe com poste a mais de 5 km do ponto da obra está errado (ex.: GPS de teste): refaz
     const projLonge = pg && lat && (pg.postes || []).some(function (q) { return q[3] !== 'manual' && distM(q[1], q[2], lat, lon) > 5000; });
     const projVelho = des && (!pg || ((pg.ngps || 0) !== Object.keys(g).length && !pg.manual) || projLonge);
@@ -1445,7 +1445,7 @@ function gravarRede(p, req) {
   let ant = null; try { ant = o.rede ? JSON.parse(o.rede) : null; } catch (e) { }
   const arq = pastaRede().createFile(Utilities.newBlob(JSON.stringify(r), 'application/json', 'rede_' + o.projeto + '.json'));
   if (ant && ant.id) { try { DriveApp.getFileById(ant.id).setTrashed(true); } catch (e) { } }
-  const meta = { id: arq.getId(), em: agoraIso(), centro: r.centro || null, v: r.ancoras != null ? 2 : 1, n: { p: (r.p || []).length, t: (r.t || []).length, c: (r.c || []).length, x: (r.x || []).length } };
+  const meta = { id: arq.getId(), em: agoraIso(), centro: r.centro || null, v: r.b != null ? 3 : r.ancoras != null ? 2 : 1, n: { p: (r.p || []).length, t: (r.t || []).length, b: (r.b || []).length, c: (r.c || []).length, x: (r.x || []).length } };
   const campos = { rede: JSON.stringify(meta) };
   if (req.projGeo) {
     req.projGeo.em = agoraIso();
