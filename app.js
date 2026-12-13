@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.48.0';
+const VERSAO_APP = '1.50.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -368,7 +368,7 @@ function vLogin(app, adicionando) {
       S.sess.push({ pref: d.pref, div: j.perfil.divisao || d.sigla, url: d.url, chave: c, papel: j.perfil.papel, funcao: j.perfil.funcao, empresa: j.perfil.empresa, responsavel: j.perfil.responsavel });
       salvarSess();
       garantirNome();
-      if (j.perfil.papel === 'empreiteira') lsSet('fisc.modo', 'campo');
+      if (j.perfil.papel === 'empreiteira') lsSet('fisc.modo', innerWidth < 760 ? 'campo' : 'gestao');
       location.hash = 'inicio';
       await sincronizar(); route();
     } catch (e) { entrando = false; $('#entrar').disabled = false; msg.textContent = e.rede ? 'Sem conexão com o servidor. Tente de novo com sinal.' : e.message }
@@ -401,12 +401,13 @@ function vConta(app) {
 /* ================= roteamento ================= */
 function route() {
   const h = (location.hash || '').slice(1);
-  const soCampo = S.sess.length && !souCopel();
+  // empreiteira: no celular só a tela de campo; no PC (tela larga) também a de gestão (Início, Painel, Mapa, Obras…), só com as obras dela
+  const soCampo = S.sess.length && !souCopel() && innerWidth < 760;
   let m = h.match(/^(campo)(?:-(.+))?$/);
   if (!S.sess.length) { S.view = 'login' }
   else if (h === 'conta') { S.view = 'conta'; S.mode = S.mode || (soCampo ? 'campo' : 'gestao') }
   else if (h === 'assinar' || /^doc-/.test(h)) { S.mode = soCampo ? 'campo' : (h === 'assinar' ? 'campo' : (S.mode || 'gestao')); S.view = h === 'assinar' ? 'assinar' : 'doc'; S.docId = h.slice(4) }
-  else if (h === 'docs' && !soCampo) { S.mode = 'gestao'; S.view = 'docs' }
+  else if (h === 'docs' && !soCampo) { S.mode = 'gestao'; S.view = souCopel() ? 'docs' : 'assinar' }
   else if (h === 'assinatura') { S.mode = 'campo'; S.view = 'assinatura' }
   else if (h === 'pdes') { S.mode = soCampo ? 'campo' : (S.mode || 'gestao'); S.view = 'pdes' }
   else if (h === 'fluxo') { S.mode = soCampo ? 'campo' : (S.mode || 'gestao'); S.view = 'fluxo' }
@@ -430,9 +431,10 @@ function route() {
   document.body.classList.toggle('comnav', !$('#nav').classList.contains('hidden'));   // menu principal na barra lateral
   document.documentElement.style.setProperty('--toph', $('#topo').offsetHeight + 'px');
   $('#navnova').classList.toggle('hidden', !souGestor());
+  $('#naveq') && $('#naveq').classList.toggle('hidden', !S.sess.some(x => ['dono', 'supervisor_emp'].includes(funcaoDe(x))));
   contadoresMenu();
   atualizarAbas();
-  $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === S.view || (S.view === 'obra' && a.dataset.v === 'obras') || (S.view === 'hobra' && a.dataset.v === 'historico') || (S.view === 'doc' && a.dataset.v === 'docs')));
+  $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === S.view || (S.view === 'obra' && a.dataset.v === 'obras') || (S.view === 'hobra' && a.dataset.v === 'historico') || (S.view === 'doc' && a.dataset.v === 'docs') || (S.view === 'assinar' && a.dataset.v === 'docs')));
   closeLayer(); render();
 }
 function go(h) { if (location.hash === '#' + h) route(); else location.hash = h }
@@ -774,7 +776,7 @@ function vObras(app) {
   app.innerHTML = `<div class="card"><div class="toolbar"><h2 style="margin:0 12px 0 0">Obras</h2>
     <input class="i" id="fq" placeholder="Buscar projeto, cliente, município…" value="${esc(FILT.q)}" style="min-width:240px">
     ${filtroDivHtml()}
-    <select class="i" id="fe"><option value="">Todas as empreiteiras</option>${emps.map(e => `<option ${FILT.emp === e ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>
+    ${souCopel() ? `<select class="i" id="fe"><option value="">Todas as empreiteiras</option>${emps.map(e => `<option ${FILT.emp === e ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>` : ''}
     <a class="btn ghost sm" href="#historico" style="text-decoration:none">Ver concluídas (histórico)</a>
     <span style="flex:1"></span>${souGestor() ? `<a class="btn pri" href="#nova" style="text-decoration:none">+ Empenhar obra</a>` : ''}</div><div id="tb"></div></div>`;
   ligarFiltroDiv();
@@ -791,7 +793,7 @@ function vObras(app) {
       : `<div class="empty">${base.length ? 'Nenhuma obra com esses filtros.' : 'Nenhuma obra cadastrada ainda.'}${souGestor() && !base.length ? ' <a href="#nova">Empenhar a primeira obra</a>.' : ''}</div>`;
     $$('[data-o]', app).forEach(el => el.onclick = () => go('obra-' + el.dataset.o));
   };
-  $('#fq').oninput = e => { FILT.q = e.target.value; draw() }; $('#fe').onchange = e => { FILT.emp = e.target.value; draw() };
+  $('#fq').oninput = e => { FILT.q = e.target.value; draw() }; $('#fe') && ($('#fe').onchange = e => { FILT.emp = e.target.value; draw() });
   draw();
 }
 
@@ -937,7 +939,7 @@ function vObra(app) {
   const o = getObra(S.obraId); const hist = S.view === 'hobra';
   if (!o) { app.innerHTML = `<div class="card empty">Obra não encontrada. <a href="#obras">Voltar</a></div>`; return }
   SEL = null; if (S.abaObraDe !== o.id) { ABA_OBRA = 'resumo'; S.abaObraDe = o.id }
-  app.innerHTML = `<div class="toolbar"><a href="#${hist ? 'historico' : 'obras'}" class="btn ghost sm" style="text-decoration:none">← ${hist ? 'Histórico' : 'Obras'}</a><h2 style="margin:0">Projeto ${esc(o.projeto)}</h2>${hist ? `<span class="chip ok">concluída ${dBR((o.concluidaEm || '').slice(0, 10))}</span>` : ''}<span class="muted">${esc(o.descricao || '')}</span><span style="flex:1"></span>
+  app.innerHTML = `<div class="toolbar"><a href="#${hist ? 'historico' : 'obras'}" class="btn ghost sm" style="text-decoration:none">← ${hist ? 'Histórico' : 'Obras'}</a><h2 style="margin:0">Projeto ${esc(o.projeto)}</h2>${!hist && !souCopel() ? `<a href="#campo-${esc(o.id)}" class="btn sm" style="text-decoration:none" title="Registrar postes, vãos, fotos e pedir PDE/PLV">📍 Registrar em campo</a>` : ''}${hist ? `<span class="chip ok">concluída ${dBR((o.concluidaEm || '').slice(0, 10))}</span>` : ''}<span class="muted">${esc(o.descricao || '')}</span><span style="flex:1"></span>
     <div class="legend"><span style="--c:var(--pend)">a executar</span><span style="--c:var(--ok)">conforme</span><span style="--c:var(--alt)">com alteração</span><span style="--c:var(--bad)">não executado</span><span style="--c:var(--novo)">não previsto</span><span class="small">✓ = aprovado pelo fiscal</span><span class="small">▢ quadrado = retirar</span></div></div>
    <div class="det"><div id="vw"></div><div class="grid" id="side"></div></div>`;
   FOLHA = 0;
@@ -961,7 +963,7 @@ function renderObraSide() {
     ${hist && o.encerramento ? `<div class="small muted" style="margin-top:6px">Encerramento: ${esc(o.encerramento)}</div>` : ''}</div>
    <div class="card" data-tab="dados"><h3>Dados do empenho</h3><div class="kv">
     ${S.sess.length > 1 ? `<b>Divisão</b><span>${esc((sessObra(o) || {}).div || '')}</span>` : ''}
-    <b>PEP</b><span>${esc(o.pep || '—')}${simObra(o) && simObra(o).pep_status ? ` <span class="chip ${String(simObra(o).pep_status).toUpperCase() === 'CANC' ? 'bad' : ''}">${esc(simObra(o).pep_status)}</span>` : ''}</span><b>Empreiteira</b><span>${esc(o.empreiteira || '—')}</span><b>Encarregado</b><span>${esc(o.encarregado || 'toda a equipe (sem despacho)')}</span><b>AES</b><span>${esc(o.aes || '—')}</span><b>US</b><span>${fmt(o.us)}</span>
+    ${(() => { const t = tipoRedeObra(o); return t ? `<b>Rede</b><span><span class="chip">${t.tx}</span> <span class="small muted">${t.r ? [t.r.bt && fmt1(t.r.bt * 1000) + ' m BT', t.r.mt && fmt1(t.r.mt * 1000) + ' m MT', t.r.btmt && fmt1(t.r.btmt * 1000) + ' m MT+BT', t.r.tensao, t.r.tipo].filter(Boolean).join(' · ') : 'pelas estruturas do PDF'}</span></span>` : '' })()}<b>PEP</b><span>${esc(o.pep || '—')}${simObra(o) && simObra(o).pep_status ? ` <span class="chip ${String(simObra(o).pep_status).toUpperCase() === 'CANC' ? 'bad' : ''}">${esc(simObra(o).pep_status)}</span>` : ''}</span><b>Empreiteira</b><span>${esc(o.empreiteira || '—')}</span><b>Encarregado</b><span>${esc(o.encarregado || 'toda a equipe (sem despacho)')}</span><b>AES</b><span>${esc(o.aes || '—')}</span><b>US</b><span>${fmt(o.us)}</span>
     <b>Empenho</b><span>${dBR(o.empenhoEm)}</span><b>Prazo</b><span>${dBR(o.prazo)}${d != null && I.pct < 1 ? ` <span class="chip ${d < 0 ? 'bad' : d <= 10 ? 'alt' : ''}">${d < 0 ? -d + ' d atrasada' : d + ' d'}</span>` : ''}</span>
     <b>Cliente</b><span>${esc(o.cliente || '—')}</span><b>Local</b><span>${esc(o.local || '—')}</span><b>Município</b><span>${esc(o.municipio || '—')}</span><b>Localização</b><span>${esc(LOC_TX[o.locOrigem] || o.locOrigem || '—')}${o.lat && o.lon ? ` · <a href="https://www.google.com/maps?q=${+o.lat},${+o.lon}" target="_blank" rel="noopener">abrir no mapa</a>` : ''}</span>
     <b>OSE</b><span>${esc(o.ose || '—')}</span><b>Projetista</b><span>${esc(o.projetista || '—')}</span><b>Status</b><span>${o.status === 'concluida' ? '<span class="chip ok">concluída</span>' : '<span class="chip or">em andamento</span>'}</span>
@@ -1696,10 +1698,10 @@ function vaosObra(o) {
   // 1º: os vãos reais do projeto, que vêm da simulacao_ps (poste inicial → final) pela ponte
   if (SV.length) {
     const pp = n => P.find(p => String(p.n) === String(n));
-    for (const [a, b, m] of SV) {
+    for (const [a, b, m, mat] of SV) {
       const A = pp(a), B = pp(b), [x, y] = +a <= +b ? [A, B] : [B, A];
-      if (!A || !B) { out.push({ key: 'V:' + (+a <= +b ? a + '-' + b : b + '-' + a), a: String(+a <= +b ? a : b), b: String(+a <= +b ? b : a), f: -1, m, sim: true }); continue }
-      out.push({ key: 'V:' + x.n + '-' + y.n, a: String(x.n), b: String(y.n), f: (x.f || 0) === (y.f || 0) ? (x.f || 0) : -1, x1: x.x, y1: x.y, x2: y.x, y2: y.y, m, sim: true });
+      if (!A || !B) { out.push({ key: 'V:' + (+a <= +b ? a + '-' + b : b + '-' + a), a: String(+a <= +b ? a : b), b: String(+a <= +b ? b : a), f: -1, m, mat, sim: true }); continue }
+      out.push({ key: 'V:' + x.n + '-' + y.n, a: String(x.n), b: String(y.n), f: (x.f || 0) === (y.f || 0) ? (x.f || 0) : -1, x1: x.x, y1: x.y, x2: y.x, y2: y.y, m, mat, sim: true });
     }
     CACHE_VAOS.set(ck, out); return out;
   }
@@ -1723,31 +1725,59 @@ function vaosObra(o) {
 }
 function linhasVaos(o, f, sel) {
   const IV = ((S.idx || {})[o.id] || {}).vaos || {};
-  return vaosObra(o).filter(v => v.f === f && v.x1 != null).map(v => Object.assign({}, v, { cls: (IV[v.key] && IV[v.key].tipo === 'cabo' ? 'ok' : '') + (IV[v.key] && IV[v.key].pendente ? ' pend' : '') + (sel === v.key ? ' sel' : '') }));
+  return vaosObra(o).filter(v => v.f === f && v.x1 != null).map(v => Object.assign({}, v, { cls: (IV[v.key] && IV[v.key].tipo === 'cabo' ? 'ok' : IV[v.key] && IV[v.key].tipo === 'cabonao' && (IV[v.key].alt || []).length ? 'nao' : '') + (IV[v.key] && IV[v.key].pendente ? ' pend' : '') + (sel === v.key ? ' sel' : '') }));
 }
 function infoVao(o, k) {
   const IV = ((S.idx || {})[o.id] || {}).vaos || {}, r = IV[k];
-  toast(`Vão ${k.slice(2).replace('-', '–')} · ${r && r.tipo === 'cabo' ? 'cabo lançado em ' + dBR(r.dataExec) + (r.nome ? ' por ' + r.nome : '') : 'cabo ainda não lançado'}`);
+  toast(`Vão ${k.slice(2).replace('-', '–')} · ${r && r.tipo === 'cabo' ? 'cabo lançado em ' + dBR(r.dataExec) + (r.nome ? ' por ' + r.nome : '') + ((r.alt || []).length ? ' · ' + r.alt.join(', ') : '') : r && r.tipo === 'cabonao' && (r.alt || []).length ? 'não lançado: ' + r.alt.join(', ') : 'cabo ainda não lançado'}`);
 }
-/** Campo: toca no vão → marca o cabo lançado (ou desfaz). Vai pela fila, como os postes. */
+/** Campo: toca no vão → cabo previsto lançado, outro cabo lançado, ou não lançado (com motivo). Vai pela fila, como os postes. */
 function abrirVao(o, k) {
-  const I = S.idx[o.id], r = (I.vaos || {})[k], feito = r && r.tipo === 'cabo';
-  openLayer(`<div class="ov"><div class="box" style="max-width:420px"><h2>Vão ${esc(k.slice(2).replace('-', '–'))}</h2>
-    <div class="small muted" style="margin-bottom:10px">${(vaosObra(o).find(v => v.key === k) || {}).m ? `Comprimento no projeto: ${fmt1((vaosObra(o).find(v => v.key === k) || {}).m)} m. ` : ''}${feito ? `Cabo lançado em ${dBR(r.dataExec)}${r.nome ? ' · ' + esc(r.nome) : ''}` : 'Trecho entre os dois postes. Marque quando o cabo estiver lançado.'}</div>
-    ${feito ? '' : `<label class="f">Data do lançamento</label><input class="i" type="date" id="vdt" value="${hoje()}" max="${hoje()}"><label class="f">Observação (opcional)</label><input class="i" id="vobs" placeholder="ex.: cabo 1/0 CAA, 3 fases">`}
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="vx">Fechar</button><button class="btn ${feito ? 'ghost' : 'pri'}" id="vok">${feito ? 'Desmarcar (não lançado)' : '✓ Cabo lançado'}</button></div></div></div>`);
+  const I = S.idx[o.id], r = (I.vaos || {})[k], feito = r && r.tipo === 'cabo', naoFeito = r && r.tipo === 'cabonao' && (r.alt || []).length;
+  const v = vaosObra(o).find(v => v.key === k) || {}, cabo = v.mat ? nomeMaterial(v.mat) : '';
+  const estado = feito ? `<b style="color:var(--ok)">Cabo lançado</b> em ${dBR(r.dataExec)}${r.nome ? ' · ' + esc(r.nome) : ''}${(r.alt || []).length ? ' · ' + esc(r.alt.join(', ')) : ''}`
+    : naoFeito ? `<b style="color:var(--bad)">Não lançado</b>: ${esc(r.alt.join(', '))}${r.obs ? ' · ' + esc(r.obs) : ''}` : '';
+  openLayer(`<div class="ov"><div class="box" style="max-width:460px"><h2>Vão ${esc(k.slice(2).replace('-', '–'))}</h2>
+    <div class="small" style="margin-bottom:10px;display:grid;gap:3px">${cabo ? `<div>Cabo do projeto: <b>${esc(cabo)}</b></div>` : ''}${v.m ? `<div class="muted">Comprimento no projeto: ${fmt1(v.m)} m</div>` : ''}${estado ? `<div>${estado}</div>` : ''}</div>
+    ${feito || naoFeito ? '' : `<div class="vopc">
+      <label><input type="radio" name="vq" value="previsto" checked> ${cabo ? `Lançado o cabo do projeto (${esc(cabo)})` : 'Cabo lançado conforme projeto'}</label>
+      <label><input type="radio" name="vq" value="outro"> Lançado outro cabo</label>
+      <label><input type="radio" name="vq" value="nao"> Não lançado</label></div>
+      <div id="voutro" class="hidden"><label class="f">Qual cabo foi lançado?</label><input class="i" id="vcabo" placeholder="ex.: 3x1x70+70 multiplexado / 1/0 CAA"></div>
+      <div id="vnao" class="hidden"><label class="f">Motivo</label><select class="i" id="vmot"><option value="">— escolha —</option>${PENDENCIAS.map(t => `<option>${esc(t)}</option>`).join('')}</select></div>
+      <div id="vdata"><label class="f">Data do lançamento</label><input class="i" type="date" id="vdt" value="${hoje()}" max="${hoje()}"></div>
+      <label class="f">Observação (opcional)</label><input class="i" id="vobs">`}
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="vx">Fechar</button><button class="btn ${feito || naoFeito ? 'ghost' : 'pri'}" id="vok">${feito || naoFeito ? 'Desfazer (voltar a pendente)' : 'Salvar'}</button></div></div></div>`);
   $('#vx').onclick = closeLayer;
+  $$('[name=vq]').forEach(x => x.onchange = () => { const q = $('[name=vq]:checked').value; $('#voutro').classList.toggle('hidden', q !== 'outro'); $('#vnao').classList.toggle('hidden', q !== 'nao'); $('#vdata').classList.toggle('hidden', q === 'nao') });
   $('#vok').onclick = async () => {
-    const reg = { id: uid(), obra: o.id, poste: k, tipo: feito ? 'cabonao' : 'cabo', alt: [], obs: feito ? '' : ($('#vobs').value || '').trim(), gps: null,
-      dataExec: feito ? hoje() : ($('#vdt').value || hoje()), marcadoEm: new Date().toISOString(), nome: S.nome, empresa: empresaCampo(o) };
+    let tipo = 'cabonao', alt = [], obs = '', data = hoje();
+    if (!feito && !naoFeito) {
+      const q = $('[name=vq]:checked').value; obs = ($('#vobs').value || '').trim();
+      if (q === 'nao') { const m = $('#vmot').value; if (!m) return toast('Escolha o motivo', 1); alt = [m] }
+      else { tipo = 'cabo'; data = $('#vdt').value || hoje();
+        if (q === 'outro') { const c = ($('#vcabo').value || '').trim(); if (!c) return toast('Diga qual cabo foi lançado', 1); alt = ['Outro cabo: ' + c] } }
+    }
+    const reg = { id: uid(), obra: o.id, poste: k, tipo, alt, obs, gps: null, dataExec: data, marcadoEm: new Date().toISOString(), nome: S.nome, empresa: empresaCampo(o) };
     const item = { pref: o.pref, registro: reg, fotoB64: null, fotoLocal: null };
     try { await IDB.set('fila:' + reg.id, item) } catch (e) { }
     S.fila.push(item); reindex(); closeLayer(); VIEWER && VIEWER.refresh(); updFbot();
-    toast(feito ? 'Vão desmarcado' : 'Cabo lançado no vão ' + k.slice(2).replace('-', '–'));
+    toast(feito || naoFeito ? 'Vão voltou a pendente' : tipo === 'cabo' ? 'Cabo lançado no vão ' + k.slice(2).replace('-', '–') : 'Vão marcado como não lançado');
     enviarFila();
   };
 }
-
+/** Material do cabo (código SAP da simulacao_ps). Os conhecidos ganham nome; o resto aparece pelo código. */
+const MATERIAIS = { '20013801': 'Cabo AT AL 3x1x70+70 (CAL) 12/20 kV', '20009673': 'Cabo alumínio monopolar 1x300 mm²', '20009659': 'Cabo alumínio monopolar 1x240 mm² 0,6/1 kV' };
+const nomeMaterial = c => MATERIAIS[String(c)] || 'material ' + c;
+/** MT, BT ou MT+BT: pela simulacao_ps (km de rede por tensão); sem simulação, pelas estruturas lidas do PDF. */
+function tipoRedeObra(o) {
+  const r = (simObra(o) || {}).rede;
+  if (r && (r.bt || r.mt || r.btmt)) { const mt = r.mt > 0 || r.btmt > 0, bt = r.bt > 0 || r.btmt > 0; return { tx: mt && bt ? 'MT+BT' : mt ? 'MT' : 'BT', de: 'simulação', r } }
+  const E = (o.postes || []).flatMap(p => (p.estruturas || []).filter(e => !e.ex).map(e => String(e.t).toUpperCase()));
+  if (!E.length) return null;
+  const bt = E.some(t => /^S\d/.test(t)), mt = E.some(t => /^(N|B|M|U|T|TT|CE|SI|CF)\d?/.test(t) && !/^S\d/.test(t) || /^TRAFO/.test(t));
+  return bt || mt ? { tx: mt && bt ? 'MT+BT' : mt ? 'MT' : 'BT', de: 'PDF' } : null;
+}
 /* ===================== fotos em massa: o nome do arquivo diz de qual poste é ===================== */
 /** "P12.jpg", "poste 12 (2).jpg", "PS-012_frente.jpg", "12.jpg", "12-1.jpeg", "A1.jpg" → poste do projeto (só aceita poste que existe). */
 function posteDoNome(nome, o) {
@@ -3168,7 +3198,7 @@ async function cardDocsObra(o) {
 }
 /* Empreiteira: lista para assinar */
 async function vAssinar(app) {
-  app.innerHTML = `<div class="fhead"><div class="who"><div><b>Documentos para assinar</b><div class="small muted">AES, BMD, FF e vistoria enviados pela Copel</div></div><a class="btn sm ghost" href="#campo" style="text-decoration:none">← Obras</a></div></div><div style="padding:0 14px"><a href="#assinatura" class="small">✍️ Assinatura cadastrada da empresa</a></div><div class="flist" id="alist"><div class="fcard empty">Carregando…</div></div>`;
+  app.innerHTML = `<div class="fhead"><div class="who"><div><b>Documentos para assinar</b><div class="small muted">AES, BMD, FF e vistoria enviados pela Copel</div></div><a class="btn sm ghost" href="#${S.mode === 'gestao' ? 'obras' : 'campo'}" style="text-decoration:none">← Obras</a></div></div><div style="padding:0 14px"><a href="#assinatura" class="small">✍️ Assinatura cadastrada da empresa</a></div><div class="flist" id="alist"><div class="fcard empty">Carregando…</div></div>`;
   const { L, erro } = await listarDocsC();
   if (S.view !== 'assinar') return;
   L.sort((a, b) => (a.status === 'assinado') - (b.status === 'assinado') || String(b.enviadoEm).localeCompare(String(a.enviadoEm)));
@@ -3616,7 +3646,7 @@ function formPde(o, keys, base) {
 }
 /* --- Campo: meus pedidos --- */
 async function vPdesCampo(app) {
-  app.innerHTML = `<div class="fhead"><div class="who"><div><b>PDE / PLV</b><div class="small muted">Pedidos enviados ao fiscal</div></div><a class="btn sm ghost" href="#campo" style="text-decoration:none">← Obras</a></div></div><div class="flist" id="plst"><div class="fcard empty">Carregando…</div></div>`;
+  app.innerHTML = `<div class="fhead"><div class="who"><div><b>PDE / PLV</b><div class="small muted">Pedidos enviados ao fiscal</div></div><a class="btn sm ghost" href="#${S.mode === 'gestao' ? 'obras' : 'campo'}" style="text-decoration:none">← Obras</a></div></div><div class="flist" id="plst"><div class="fcard empty">Carregando…</div></div>`;
   const { L, erro } = await listarPdes(); if (S.view !== 'pdes') return;
   const ord = { devolvido: 0, solicitado: 1, aprovado: 2, cancelado: 3 };
   L.sort((a, b) => (ord[a.status] - ord[b.status]) || String(b.data).localeCompare(String(a.data)));
@@ -3630,7 +3660,7 @@ async function vPdesCampo(app) {
 let PDE_CORRIGIR = null;
 /* --- Gestão: análise do fiscal --- */
 async function vPdes(app) {
-  if (S.mode === 'campo') return vPdesCampo(app);
+  if (S.mode === 'campo' || !souCopel()) return vPdesCampo(app);
   const nomes = S.sess.filter(s => s.papel !== 'empreiteira').map(s => s.responsavel).filter(Boolean);
   app.innerHTML = `<div class="card"><div class="toolbar"><h2 style="margin:0 12px 0 0">PDE / PLV</h2>
     <select class="i" id="pst" style="width:auto"><option value="solicitado">Aguardando análise</option><option value="">Todos</option><option value="aprovado">Aprovados</option><option value="devolvido">Devolvidos</option><option value="cancelado">Cancelados</option></select>

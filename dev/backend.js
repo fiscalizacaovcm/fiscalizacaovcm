@@ -1,3 +1,4 @@
+const CACHE_GS = new Map();
 /* AMBIENTE DE DESENVOLVIMENTO · Fiscalização de Obras
  * Roda o servidor de verdade (servidor/Codigo.gs) dentro do navegador, sobre uma planilha e um Drive simulados.
  * Os dados ficam no navegador de quem abre (IndexedDB). "Reiniciar dados" volta para os dados de teste.
@@ -72,8 +73,8 @@
       createFolder: n => mkFolder(n), getFolderById: id => mkFolder(String(id).replace(/^F/, '')), Access: { ANYONE_WITH_LINK: 1 }, Permission: { VIEW: 1 }
     },
     Utilities: {
-      base64Encode: b => b64e(bytes(b)), base64Decode: s => Array.from(b64d(s)),
-      computeDigest: (alg, b) => Array.from(new Int8Array(sha256(bytes(b)).buffer)), DigestAlgorithm: { SHA_256: 1 },
+      base64Encode: b => b64e(bytes(b)), base64EncodeWebSafe: b => b64e(bytes(b)).replace(/\+/g, '-').replace(/\//g, '_'), base64Decode: s => Array.from(b64d(s)),
+      computeDigest: (alg, b) => Array.from(new Int8Array(sha256(bytes(b)).buffer)), DigestAlgorithm: { SHA_256: 1, MD5: 2 },
       getUuid: () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)),
       newBlob: (b, t, n) => ({ b: bytes(b), t, n, getBytes: () => Array.from(bytes(b)), getDataAsString: () => typeof b === 'string' ? b : td.decode(bytes(b)) }),
       formatDate: (d, tz, f) => { const x = new Date(d.getTime() - 3 * 3600e3); return f === 'yyyy-MM-dd' ? x.toISOString().slice(0, 10) : x.toISOString().slice(0, 19).replace('T', ' ') }
@@ -82,6 +83,8 @@
     UrlFetchApp: { fetch: () => ({ getHeaders: () => ({}), getResponseCode: () => 200, getContentText: () => '' }) },
     ContentService: { createTextOutput: s => ({ s, setMimeType() { return this } }), MimeType: { JSON: 1 } },
     Session: { getScriptTimeZone: () => 'America/Sao_Paulo' },
+    // cache do Apps Script (some ao recarregar a página, como some em 10 min lá)
+    CacheService: { getScriptCache: () => ({ get: k => CACHE_GS.has(k) ? CACHE_GS.get(k) : null, getAll: ks => Object.fromEntries(ks.filter(k => CACHE_GS.has(k)).map(k => [k, CACHE_GS.get(k)])), putAll: m => Object.entries(m).forEach(([k, v]) => CACHE_GS.set(k, v)), put: (k, v) => CACHE_GS.set(k, v), remove: k => CACHE_GS.delete(k) }) },
     console
   };
 

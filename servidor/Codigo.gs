@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.36';
+const VERSAO_SERVIDOR = '1.38';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -75,7 +75,7 @@ function dataMinimaPde(tipo, base, P) {
   return somarUteis(base, tipo === 'PLV' ? P.prazoPlv : P.prazoPde, P.feriadosExtras);
 }
 const dBRs = function (iso) { const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[3] + '/' + m[2] + '/' + m[1] : iso; };
-const COLS_SIM = ['projeto', 'versao', 'pep_status', 'us_prevista', 'us_mobilizacao', 'us_campo', 'postes', 'atualizadoEm', 'vaos'];
+const COLS_SIM = ['projeto', 'versao', 'pep_status', 'us_prevista', 'us_mobilizacao', 'us_campo', 'postes', 'atualizadoEm', 'vaos', 'rede'];
 const PEP_FINAIS = ['CONC', 'ENCE', 'CANC']; // status PEP que tiram o projeto da fila do simulacao_ps (CANC = cancelado no SAP)
 const COLS_AES = ['id', 'aes', 'emitidaEm', 'orgao', 'empreiteiraAes', 'cnpj', 'empreiteira', 'contrato', 'item', 'progOrc', 'pep', 'pepOdd',
   'tipoObra', 'prazo', 'us', 'custo', 'projeto', 'obra', 'pdfId', 'criadoPor', 'criadoEm', 'alteradoEm'];
@@ -258,8 +258,8 @@ function doPost(e) {
     const p = perfil(req.chave);
     if (!p) return json({ ok: false, erro: 'código de acesso inválido ou bloqueado', codigo: 'chave' });
     switch (req.acao) {
-      case 'login': marcarUso(p); return json({ ok: true, perfil: publico(p), versao: VERSAO_SERVIDOR, dados: req.comDados ? dados(p, {}) : undefined });   // login já leva os dados: 1 ida ao servidor a menos
-      case 'dados': return json(dados(p, req));
+      case 'login': marcarUso(p); return json({ ok: true, perfil: publico(p), versao: VERSAO_SERVIDOR, dados: req.comDados ? dadosRapido(p, {}) : undefined });   // login já leva os dados: 1 ida ao servidor a menos
+      case 'dados': return json(dadosRapido(p, req));
       case 'empenhar': return json(empenhar(p, req));
       case 'atualizarObra': return json(atualizarObra(p, req));
       case 'concluir': return json(concluir(p, req));
@@ -324,6 +324,37 @@ function doPost(e) {
  * dados: com "desde" (data/hora da última sincronização do celular), devolve só o que mudou.
  * Se nada mudou desde então, responde na hora sem ler a planilha.
  */
+/** Carga completa com cópia pronta no cache do Apps Script: quem entra depois (mesmo perfil, nada mudou na planilha)
+ *  não espera a leitura de todas as abas de novo. Qualquer gravação muda o carimbo 'ult' e a cópia deixa de valer. */
+function dadosRapido(p, req) {
+  if (req.desde) return dados(p, req);
+  const ult = PropertiesService.getScriptProperties().getProperty('ult') || '';
+  const k = 'd' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
+    [VERSAO_SERVIDOR, ult, p.papel, p.funcao, norm(p.empresa), norm(p.responsavel)].join('|'))).slice(0, 22);
+  const c = CacheService.getScriptCache();
+  try {
+    const n = Number(c.get(k + 'n'));
+    if (n > 0) {
+      const ks = []; for (let i = 0; i < n; i++) ks.push(k + i);
+      const got = c.getAll(ks);
+      if (ks.every(function (x) { return got[x] != null; })) {
+        const out = JSON.parse(ks.map(function (x) { return got[x]; }).join(''));
+        out.agora = agoraIso(); out.doCache = true;
+        return out;
+      }
+    }
+  } catch (e) { }
+  const out = dados(p, req);
+  try {
+    const t = JSON.stringify(out), TAM = 95000, n = Math.ceil(t.length / TAM);
+    if (out.ok !== false && n <= 80) {
+      const m = {}; for (let i = 0; i < n; i++) m[k + i] = t.slice(i * TAM, (i + 1) * TAM);
+      m[k + 'n'] = String(n);
+      c.putAll(m, 600);
+    }
+  } catch (e) { }
+  return out;
+}
 function dados(p, req) {
   const agora = agoraIso();
   const ult = PropertiesService.getScriptProperties().getProperty('ult') || '';
@@ -407,7 +438,8 @@ function lerSimMap() {
     let postes = {};
     try { postes = s.postes ? JSON.parse(s.postes) : {}; } catch (e) { postes = {}; }
     let vaos = []; try { vaos = s.vaos ? JSON.parse(s.vaos) : []; } catch (e) { vaos = []; }
-    map[String(s.projeto)] = { vaos: vaos,
+    let rede = null; try { rede = s.rede ? JSON.parse(s.rede) : null; } catch (e) { rede = null; }
+    map[String(s.projeto)] = { vaos: vaos, rede: rede,
       versao: s.versao, pep_status: s.pep_status,
       us_prevista: Number(s.us_prevista) || 0, us_mobilizacao: Number(s.us_mobilizacao) || 0,
       us_campo: Number(s.us_campo) || 0, postes: postes, atualizadoEm: s.atualizadoEm
@@ -443,7 +475,8 @@ function importarSimulacao(p, req) {
     projeto: proj, versao: d.versao || '', pep_status: String(d.pep_status || '').toUpperCase(),
     us_prevista: d.us_prevista != null ? d.us_prevista : '', us_mobilizacao: d.us_mobilizacao != null ? d.us_mobilizacao : '',
     us_campo: d.us_campo != null ? d.us_campo : '', postes: JSON.stringify(d.postes || {}), atualizadoEm: agoraIso(),
-    vaos: JSON.stringify(Array.isArray(d.vaos) ? d.vaos : [])   // [[poste_ini, poste_fin, metros]] da simulacao_ps
+    vaos: JSON.stringify(Array.isArray(d.vaos) ? d.vaos : []),   // [[poste_ini, poste_fin, metros, material do cabo]] da simulacao_ps
+    rede: JSON.stringify(d.rede || {})                              // km de BT / MT / BT+MT, tensão e tipo de rede
   };
   comTrava(function () {
     const row = buscarLinha('simulacao', proj);

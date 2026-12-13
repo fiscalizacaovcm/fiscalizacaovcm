@@ -1,6 +1,10 @@
 {
- "versao": "1.48.0",
+ "versao": "1.50.0",
  "mudancas": [
+  "Empreiteira no PC: mesma cara da Copel (menu lateral com Início, Painel, Mapa, Ativas, Histórico, PDE/PLV, Assinaturas e Equipe), só com as obras dela; na obra, botão “📍 Registrar em campo”. No celular continua a tela simples.",
+  "Vão: ao tocar, escolhe “lançado o cabo do projeto” (cabo vem da simulacao_ps), “lançado outro cabo” (diz qual) ou “não lançado” (com motivo). Não lançado fica vermelho na planta.",
+  "Obra mostra se a rede é MT, BT ou MT+BT (km da simulacao_ps; sem simulação, pelas estruturas do PDF).",
+  "Servidor 1.38: login/carga completa guarda uma cópia pronta por 10 min; quem entra de novo sem mudança na planilha não espera ler todas as abas.",
   "Fotos em massa: antes de enviar, pergunta como ficou cada poste reconhecido (conforme projeto, com alteração + o que mudou, não executado + motivo, ou só a foto). Botão para marcar todos como conforme. Poste já registrado vem como “só a foto”. Várias fotos do mesmo poste viram um registro + fotos extras.",
   "Login: Enter + clique em Entrar não loga mais duas vezes (aparecia tudo em dobro); o app guarda uma conta por divisão e limpa sozinho se já tiver duas.",
   "Aba Campo da obra: já abre com a lista de todos os postes do projeto (o que instalar/retirar e a situação de cada um); tocar numa linha abre o poste.",
