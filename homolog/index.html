@@ -117,7 +117,7 @@ textarea.i{min-height:64px;resize:vertical}
 .lmap.escuro .munlbl span{color:#f8fafc;text-shadow:0 0 3px #000,0 0 3px #000}
 .viewer .lns .ln{cursor:pointer}.viewer .lns .hit{stroke:transparent;stroke-width:calc(26px * var(--inv,1));stroke-linecap:round}
 .viewer .lns .vis{stroke:#f97316;stroke-width:calc(5px * var(--inv,1));stroke-dasharray:calc(10px * var(--inv,1)) calc(8px * var(--inv,1));stroke-linecap:round;opacity:.9}
-.viewer .lns .ln.ok .vis{stroke:#16a34a;stroke-dasharray:none}.viewer .lns .ln.pend .vis{opacity:.55}.viewer .lns .ln.sel .vis{stroke:#2563eb}
+.viewer .lns .ln.ok .vis{stroke:#16a34a;stroke-dasharray:none}.viewer .lns .ln.nao .vis{stroke:#dc2626}.viewer .lns .ln.pend .vis{opacity:.55}.viewer .lns .ln.sel .vis{stroke:#2563eb}
 .viewer .lns .ln:hover .vis{stroke-width:calc(7px * var(--inv,1))}
 .viewer .mk{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12.5px;color:#fff;background:var(--pend);border:2.5px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.45);transform:scale(var(--inv,1));cursor:pointer}
 .viewer .mk.ok{background:var(--ok)}.viewer .mk.alt{background:var(--alt)}.viewer .mk.bad{background:var(--bad)}.viewer .mk.novo{background:var(--novo)}
@@ -166,6 +166,7 @@ textarea.i{min-height:64px;resize:vertical}
 .est .lbl.ok{background:#dcfce7;color:#166534}.est .lbl.bad{background:#fee2e2;color:#991b1b}
 .est .tag{font-size:12.5px;font-weight:700;background:#eef0f3;border-radius:6px;padding:2px 8px}
 .est .tag.r{text-decoration:line-through;color:#991b1b;background:#fff1f1}
+.est .tag.ex{font-weight:500;color:#64748b;background:#f8fafc;border:1px dashed #cbd5e1}
 .sigpad{width:100%;height:170px;border:1.5px dashed #94a3b8;border-radius:10px;background:#fff;touch-action:none;display:block}
 .sigmini{width:96px;height:40px;object-fit:contain;background:#fff;border:1px solid var(--ln);border-radius:6px;flex:none}
 .pgw{position:relative;line-height:0}
@@ -395,6 +396,42 @@ body{padding-top:env(safe-area-inset-top)}
 .encmk{background:#2563eb;color:#fff;border:2px solid #fff;border-radius:50%;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px #0008;font-size:12px}
 .viewer .mk.encsel{transform:scale(calc(var(--inv,1)*1.4));z-index:3;outline:3px solid #f97316}
 @media (max-width:760px){.encgrid{grid-template-columns:1fr;grid-template-rows:1fr 1fr}#encmap{border-left:0;border-top:1px solid #e5e7eb}.ov.enc{padding:0}.encbox{border-radius:0}}
+
+/* Campo: lista de postes do projeto */
+.plst{margin-top:6px;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden}
+.plr{display:grid;grid-template-columns:14px 26px 1fr auto;gap:8px;align-items:center;padding:7px 10px;border-top:1px solid #f1f5f9;cursor:pointer;font-size:13px}
+.plr:first-child{border-top:0}.plr:hover{background:#fff7ed}
+.plr .pn{text-align:right}.plr .po{min-width:0}.plr .ps{white-space:nowrap}
+.pdot{width:12px;height:12px;border-radius:50%;border:2.5px solid #94a3b8;background:#fff;box-sizing:border-box}
+.pdot.ok{background:#16a34a;border-color:#16a34a}.pdot.alt{background:#eab308;border-color:#eab308}.pdot.bad{background:#dc2626;border-color:#dc2626}
+.pdot.novo{background:#7c3aed;border-color:#7c3aed}.pdot.fis{background:#2563eb;border-color:#2563eb}
+
+/* fotos em massa: como ficou cada poste */
+.fmq{border:1px solid #e5e7eb;border-radius:10px;padding:10px;margin-bottom:10px;background:#fafafa}
+.fmsl{display:grid;gap:6px;margin-top:8px;max-height:240px;overflow:auto}
+.fmst{display:grid;grid-template-columns:80px 130px 1fr 1fr;gap:8px;align-items:center}
+.fmst.falta select[data-fst]{border-color:var(--bad)}
+@media (max-width:700px){.fmst{grid-template-columns:1fr 1fr}.fmst select{grid-column:span 2}}
+
+.vopc{display:grid;gap:6px;margin-bottom:6px;font-size:14px}.vopc label{display:flex;gap:8px;align-items:center}
+
+/* tela "Pedido de Desligamento" (campo a campo para o sistema) */
+.psov{z-index:200;align-items:flex-start;overflow:auto}
+.psov .box.pssys{max-width:1000px;width:100%;max-height:none;background:#f3f4f6;padding:0;overflow:visible;margin:auto}
+.pshd{display:flex;align-items:center;gap:10px;padding:10px 14px;background:#e5e7eb;border-bottom:1px solid #cbd5e1}
+.psleg{display:flex;gap:16px;padding:8px 14px;flex-wrap:wrap}.psleg .psf{display:flex;align-items:center;gap:6px;border:0;background:none;padding:0}.psleg i{width:14px;height:14px;border-radius:3px;border:1px solid #94a3b8}
+.psleg .c i{background:#fef9c3}.psleg .s i{background:#e5e7eb}.psleg .e i{background:#fff;border:2px dashed #f97316}
+.pssec{margin:8px 14px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;padding:8px 10px}
+.pst{font-size:12px;font-weight:800;color:#334155;margin-bottom:6px;text-transform:uppercase;letter-spacing:.03em}
+.psg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.psf{border:1px solid #cbd5e1;border-radius:4px;overflow:hidden;min-width:0}
+.psl{font-size:11px;background:#dbeafe;color:#1e3a8a;padding:2px 6px;border-bottom:1px solid #cbd5e1}
+.psv{display:flex;align-items:flex-start;gap:6px;padding:5px 6px;font-size:13px;min-height:28px}.psv span{flex:1;white-space:pre-wrap;word-break:break-word}
+.psf.c .psv{background:#fef9c3}.psf.s .psv{background:#f1f5f9;color:#64748b}.psf.e{border:2px dashed #f97316}.psf.e .psv{background:#fff}
+.psf.feito .psv{background:#dcfce7}
+.psd{font-size:11px;color:#64748b;padding:0 6px 4px}
+.pscp{border:1px solid #cbd5e1;background:#fff;border-radius:4px;cursor:pointer;padding:0 5px;font-size:13px;flex:none}
+@media (max-width:760px){.psg{grid-template-columns:1fr 1fr}.psf{grid-column:span 2!important}}
 </style>
 </head>
 <body>
@@ -411,6 +448,7 @@ body{padding-top:env(safe-area-inset-top)}
     <a href="#historico" data-v="historico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg><span>Histórico</span></a>
     <div class="ng">Processos</div>
     <a href="#pdes" data-v="pdes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg><span>PDE / PLV</span><b class="nb" id="nb-pdes"></b></a>
+    <a href="#equipe" data-v="equipe" id="naveq" class="hidden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M15.5 14.2c3 .2 5.5 2.6 5.5 5.8"/></svg><span>Equipe</span></a>
     <a href="#docs" data-v="docs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M8 16c2-3 3 1 5-1s2 1 3 0"/></svg><span>Assinaturas</span><b class="nb" id="nb-docs"></b></a>
     <div class="ngsp"></div>
     <a href="#fluxo" data-v="fluxo" class="nfim"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.5 6h9M6 8.3l5 7.5M18 8.3l-5 7.5"/></svg><span>Como funciona</span></a>

@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.46.1';
+const VERSAO_APP = '1.52.1';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -26,7 +26,7 @@ const PRMAP = window.PRMAP;
 
 /* ================= estado ================= */
 const S = {
-  sess: lsGet('fisc.sess', []), obras: [], regs: [], emps: {}, raw: {}, hist: null, histLista: null, ultimaTentativa: 0, fila: [], idx: {}, carregado: false, carregando: false, ultimaSync: null,
+  sess: lsGet('fisc.sess', []).filter((s, i, L) => L.findIndex(x => x.pref === s.pref) === i), obras: [], regs: [], emps: {}, raw: {}, hist: null, histLista: null, ultimaTentativa: 0, fila: [], idx: {}, carregado: false, carregando: false, ultimaSync: null,
   mode: null, view: 'painel', obraId: null, nome: lsGet('fisc.nome', ''), verTodas: lsGet('fisc.todas', false), mapZoom: 'obras', divFiltro: ''
 };
 function lsGet(k, d) { try { const v = localStorage.getItem(NS + k); return v == null ? d : JSON.parse(v) } catch (e) { return d } }
@@ -352,23 +352,26 @@ function vLogin(app, adicionando) {
     ${adicionando ? '<button class="btn ghost" id="canc" style="width:100%;margin-top:8px">Cancelar</button>' : ''}
     <div class="small muted" id="lmsg" style="margin-top:10px;min-height:18px"></div>
   </div><div class="small muted" style="text-align:center;margin-top:12px">v${VERSAO_APP}</div></div>`;
+  let entrando = false;   // Enter + clique no Entrar não pode logar duas vezes (aparecia tudo em dobro)
   const go_ = async () => {
+    if (entrando) return;
     const c = $('#cod').value.trim().toUpperCase(); const msg = $('#lmsg');
     const d = divisaoDoCodigo(c);
     if (!d) { msg.textContent = 'Código não reconhecido. Confira as letras do início.'; return }
     if (!d.url) { msg.textContent = `A divisão ${d.sigla} ainda não está ligada ao app.`; return }
     if (sessDe(d.pref)) { msg.textContent = `Você já está conectado à ${d.sigla}.`; return }
-    $('#entrar').disabled = true; msg.textContent = 'Verificando…';
+    entrando = true; $('#entrar').disabled = true; msg.textContent = 'Verificando…';
     try {
       const j = await api({ url: d.url, chave: c }, 'login', { comDados: 1 });
       if (j.dados && j.dados.ok !== false) PRE_DADOS[d.pref] = j.dados;
+      S.sess = S.sess.filter(x => x.pref !== d.pref);   // uma conta por divisão
       S.sess.push({ pref: d.pref, div: j.perfil.divisao || d.sigla, url: d.url, chave: c, papel: j.perfil.papel, funcao: j.perfil.funcao, empresa: j.perfil.empresa, responsavel: j.perfil.responsavel });
       salvarSess();
       garantirNome();
-      if (j.perfil.papel === 'empreiteira') lsSet('fisc.modo', 'campo');
+      if (j.perfil.papel === 'empreiteira') lsSet('fisc.modo', innerWidth < 760 ? 'campo' : 'gestao');
       location.hash = 'inicio';
       await sincronizar(); route();
-    } catch (e) { $('#entrar').disabled = false; msg.textContent = e.rede ? 'Sem conexão com o servidor. Tente de novo com sinal.' : e.message }
+    } catch (e) { entrando = false; $('#entrar').disabled = false; msg.textContent = e.rede ? 'Sem conexão com o servidor. Tente de novo com sinal.' : e.message }
   };
   $('#entrar').onclick = go_;
   // o traço entra sozinho: CEP-XXXX-XXXX
@@ -398,12 +401,13 @@ function vConta(app) {
 /* ================= roteamento ================= */
 function route() {
   const h = (location.hash || '').slice(1);
-  const soCampo = S.sess.length && !souCopel();
+  // empreiteira: no celular só a tela de campo; no PC (tela larga) também a de gestão (Início, Painel, Mapa, Obras…), só com as obras dela
+  const soCampo = S.sess.length && !souCopel() && innerWidth < 760;
   let m = h.match(/^(campo)(?:-(.+))?$/);
   if (!S.sess.length) { S.view = 'login' }
   else if (h === 'conta') { S.view = 'conta'; S.mode = S.mode || (soCampo ? 'campo' : 'gestao') }
   else if (h === 'assinar' || /^doc-/.test(h)) { S.mode = soCampo ? 'campo' : (h === 'assinar' ? 'campo' : (S.mode || 'gestao')); S.view = h === 'assinar' ? 'assinar' : 'doc'; S.docId = h.slice(4) }
-  else if (h === 'docs' && !soCampo) { S.mode = 'gestao'; S.view = 'docs' }
+  else if (h === 'docs' && !soCampo) { S.mode = 'gestao'; S.view = souCopel() ? 'docs' : 'assinar' }
   else if (h === 'assinatura') { S.mode = 'campo'; S.view = 'assinatura' }
   else if (h === 'pdes') { S.mode = soCampo ? 'campo' : (S.mode || 'gestao'); S.view = 'pdes' }
   else if (h === 'fluxo') { S.mode = soCampo ? 'campo' : (S.mode || 'gestao'); S.view = 'fluxo' }
@@ -427,9 +431,10 @@ function route() {
   document.body.classList.toggle('comnav', !$('#nav').classList.contains('hidden'));   // menu principal na barra lateral
   document.documentElement.style.setProperty('--toph', $('#topo').offsetHeight + 'px');
   $('#navnova').classList.toggle('hidden', !souGestor());
+  $('#naveq') && $('#naveq').classList.toggle('hidden', !S.sess.some(x => ['dono', 'supervisor_emp'].includes(funcaoDe(x))));
   contadoresMenu();
   atualizarAbas();
-  $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === S.view || (S.view === 'obra' && a.dataset.v === 'obras') || (S.view === 'hobra' && a.dataset.v === 'historico') || (S.view === 'doc' && a.dataset.v === 'docs')));
+  $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === S.view || (S.view === 'obra' && a.dataset.v === 'obras') || (S.view === 'hobra' && a.dataset.v === 'historico') || (S.view === 'doc' && a.dataset.v === 'docs') || (S.view === 'assinar' && a.dataset.v === 'docs')));
   closeLayer(); render();
 }
 function go(h) { if (location.hash === '#' + h) route(); else location.hash = h }
@@ -574,7 +579,7 @@ async function mapaPainel(el, obras, op = {}) {
   const Lf = await carregarLeaflet();
   if (MAPA) { try { MAPA.stop(); MAPA.off(); MAPA.remove() } catch (e) { } MAPA = null }
   const P = prefMapa(); if (resumo) P.on = { mun: 1, proj: 1, desl: 1, mt: 1, bt: 1, pst: 1, ch: 1, tr: 1, gps: 0 };   // o Painel mostra sempre tudo (as camadas desligadas na página Mapa valem só lá)
-  const salvar = () => { if (!resumo) lsSet('fisc.mapa', P) }; const copel = souCopel();
+  const salvar = () => { if (!resumo) lsSet('fisc.mapa', P) }; const copel = true;   // rede de 1 km liberada também para a empreiteira (o servidor só entrega a das obras dela)
   if (!resumo) el.style.height = Math.max(460, innerHeight - 190) + 'px';
   const m = MAPA = Lf.map(el, { preferCanvas: true, zoomControl: false, attributionControl: true, zoomSnap: .5, minZoom: 6, maxZoom: 19 });   // sem limite o zoom ia a 30 e a rede sumia
   Lf.control.zoom({ position: 'bottomright' }).addTo(m);
@@ -764,31 +769,38 @@ function desenharGrafico(el,obras){
 }
 
 /* ---------- lista de obras ---------- */
-let FILT = { q: '', emp: '', st: 'ativa' };
+let FILT = { q: '', emp: '', st: 'ativa', fis: null };
+const meusNomes = () => S.sess.filter(s => s.papel !== 'empreiteira').map(s => normNome(s.responsavel)).filter(Boolean);
 function vObras(app) {
   const base = obrasVisiveis();
   const emps = [...new Set(base.map(o => o.empreiteira).filter(Boolean))].sort();
+  const fiss = [...new Set(base.map(o => o.fiscal).filter(Boolean))].sort();
+  // fiscal abre já em "Só as minhas" (troca para outro fiscal em férias etc.); a escolha fica guardada
+  if (FILT.fis == null) FILT.fis = lsGet('fisc.filtroFiscal', S.sess.some(s => s.papel === 'fiscal') && meusNomes().length ? '@meus' : '');
   app.innerHTML = `<div class="card"><div class="toolbar"><h2 style="margin:0 12px 0 0">Obras</h2>
     <input class="i" id="fq" placeholder="Buscar projeto, cliente, município…" value="${esc(FILT.q)}" style="min-width:240px">
     ${filtroDivHtml()}
-    <select class="i" id="fe"><option value="">Todas as empreiteiras</option>${emps.map(e => `<option ${FILT.emp === e ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>
+    ${souCopel() ? `<select class="i" id="fe"><option value="">Todas as empreiteiras</option>${emps.map(e => `<option ${FILT.emp === e ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>` : ''}
+    ${souCopel() ? `<select class="i" id="ffis" style="width:auto"><option value="">Todos os fiscais</option>${meusNomes().length ? `<option value="@meus" ${FILT.fis === '@meus' ? 'selected' : ''}>Só as minhas</option>` : ''}${fiss.map(f => `<option ${FILT.fis === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}<option value="@sem" ${FILT.fis === '@sem' ? 'selected' : ''}>Sem fiscal definido</option></select>` : ''}
     <a class="btn ghost sm" href="#historico" style="text-decoration:none">Ver concluídas (histórico)</a>
     <span style="flex:1"></span>${souGestor() ? `<a class="btn pri" href="#nova" style="text-decoration:none">+ Empenhar obra</a>` : ''}</div><div id="tb"></div></div>`;
   ligarFiltroDiv();
   const draw = () => {
     const q = FILT.q.toLowerCase();
-    const L = base.filter(o => (!FILT.emp || o.empreiteira === FILT.emp) && (!FILT.st || (FILT.st === 'ativa' ? (o.status !== 'concluida' && o.status !== 'cancelada') : o.status === FILT.st)) && (!q || [o.projeto, o.pep, o.cliente, o.descricao, o.municipio, o.local, o.aes].join(' ').toLowerCase().includes(q)))
+    const meus = meusNomes(), okFis = o => !FILT.fis || (FILT.fis === '@meus' ? meus.includes(normNome(o.fiscal)) : FILT.fis === '@sem' ? !o.fiscal : o.fiscal === FILT.fis);
+    const L = base.filter(o => okFis(o) && (!FILT.emp || o.empreiteira === FILT.emp) && (!FILT.st || (FILT.st === 'ativa' ? (o.status !== 'concluida' && o.status !== 'cancelada') : o.status === FILT.st)) && (!q || [o.projeto, o.pep, o.cliente, o.descricao, o.municipio, o.local, o.aes].join(' ').toLowerCase().includes(q)))
       .sort((a, b) => (b.criadoEm || '').localeCompare(a.criadoEm || ''));
-    $('#tb').innerHTML = L.length ? `<div style="overflow:auto"><table><thead><tr><th>Projeto</th><th>Obra / cliente</th>${S.sess.length > 1 ? '<th>Divisão</th>' : ''}<th>Município</th><th>Empreiteira</th><th class="n">US</th><th>Etapa</th><th class="n">Postes</th><th style="width:150px">Avanço</th><th class="n">Medido</th><th>Prazo</th><th>Último registro</th></tr></thead><tbody>${L.map(o => {
+    $('#tb').innerHTML = L.length ? `<div style="overflow:auto"><table><thead><tr><th>Projeto</th><th>Obra / cliente</th>${S.sess.length > 1 ? '<th>Divisão</th>' : ''}<th>Município</th><th>Empreiteira</th>${souCopel() ? '<th>Fiscal</th>' : ''}<th class="n">US</th><th>Etapa</th><th class="n">Postes</th><th style="width:150px">Avanço</th><th class="n">Medido</th><th>Prazo</th><th>Último registro</th></tr></thead><tbody>${L.map(o => {
       const I = S.idx[o.id]; const d = diasAte(o.prazo);
-      return `<tr class="cl" data-o="${esc(o.id)}"><td><b>${esc(o.projeto)}</b>${o.pep ? `<div class="small muted">PEP ${esc(o.pep)}</div>` : ''}</td><td>${esc(o.descricao || '')}<div class="small muted">${esc(o.cliente || '')}</div></td>${S.sess.length > 1 ? `<td>${esc((sessObra(o) || {}).div || '')}</td>` : ''}<td>${esc(o.municipio || '—')}</td><td>${esc(o.empreiteira || '—')}</td><td class="n">${fmt(o.us)}</td><td>${etapaChip(I)}</td><td class="n">${I.exec}/${I.tot}</td>
+      return `<tr class="cl" data-o="${esc(o.id)}"><td><b>${esc(o.projeto)}</b>${o.pep ? `<div class="small muted">PEP ${esc(o.pep)}</div>` : ''}</td><td>${esc(o.descricao || '')}<div class="small muted">${esc(o.cliente || '')}</div></td>${S.sess.length > 1 ? `<td>${esc((sessObra(o) || {}).div || '')}</td>` : ''}<td>${esc(o.municipio || '—')}</td><td>${esc(o.empreiteira || '—')}</td>${souCopel() ? `<td>${o.fiscal ? esc(o.fiscal) : '<span class="muted">—</span>'}</td>` : ''}<td class="n">${fmt(o.us)}</td><td>${etapaChip(I)}</td><td class="n">${I.exec}/${I.tot}</td>
       <td><div style="display:flex;gap:8px;align-items:center"><div class="bar" style="flex:1"><i class="b-ok" style="width:${I.ok / (I.tot || 1) * 100}%"></i><i class="b-alt" style="width:${I.alt / (I.tot || 1) * 100}%"></i><i class="b-bad" style="width:${I.bad / (I.tot || 1) * 100}%"></i></div><span class="pct">${fmt1(I.pct * 100)}%</span></div></td><td class="n"><b>${fmt1(I.pctFis * 100)}%</b><div class="small muted">${fmt(I.usMed)} US</div></td>
       <td>${dBR(o.prazo)}${d != null && I.pct < 1 && o.status !== 'concluida' ? (d < 0 ? ` <span class="chip bad">${-d} d atrasada</span>` : d <= 10 ? ` <span class="chip alt">${d} d</span>` : '') : ''}</td><td>${I.ultimo ? dtBR(I.ultimo) : '<span class="muted">—</span>'}</td></tr>`
     }).join('')}</tbody></table></div>`
       : `<div class="empty">${base.length ? 'Nenhuma obra com esses filtros.' : 'Nenhuma obra cadastrada ainda.'}${souGestor() && !base.length ? ' <a href="#nova">Empenhar a primeira obra</a>.' : ''}</div>`;
     $$('[data-o]', app).forEach(el => el.onclick = () => go('obra-' + el.dataset.o));
   };
-  $('#fq').oninput = e => { FILT.q = e.target.value; draw() }; $('#fe').onchange = e => { FILT.emp = e.target.value; draw() };
+  $('#fq').oninput = e => { FILT.q = e.target.value; draw() }; $('#fe') && ($('#fe').onchange = e => { FILT.emp = e.target.value; draw() });
+  $('#ffis') && ($('#ffis').onchange = e => { FILT.fis = e.target.value; lsSet('fisc.filtroFiscal', FILT.fis); draw() });
   draw();
 }
 
@@ -843,10 +855,39 @@ function Viewer(host,{img,imgAlt,iw,ih,getMarkers,onMarker,onPlace,editable,onMo
   draw();
   return {refresh:draw,fit,focus,setPlacing(v,hint){placing=v;host.classList.toggle('placing',v);$('.hint',host)?.remove();if(v&&hint){const h=document.createElement('div');h.className='hint';h.textContent=hint;host.appendChild(h)}},get placing(){return placing}};
 }
+/** Campo sem poste escolhido: todos os postes do projeto com o que fazer e a situação, para não ter de clicar um a um. */
+function listaPostesHtml(o) {
+  const P = (o.postes || []).slice().sort((a, b) => (a.f || 0) - (b.f || 0) || a.n - b.n);
+  if (!P.length) return '';
+  const ST = { ok: 'executado', alt: 'executado c/ alteração', bad: 'não executado', novo: 'não previsto' };
+  const multi = (o.folhas || []).length > 1;
+  return `<div class="plst-h small" style="margin-top:10px;font-weight:700">Postes do projeto (${P.length}) <span class="muted" style="font-weight:400">· toque para ver o poste</span></div>
+   <div class="plst">${P.map(p => {
+    const c = statusPoste(o, 'P' + p.n), base = c.split(' ')[0], e = p.estruturas || [];
+    const ins = e.filter(x => !x.r && !x.ex).map(x => x.t), ret = e.filter(x => x.r).map(x => x.t);
+    const oq = ins.length || ret.length ? [ins.length && '<b>Instalar</b> ' + esc(ins.join(', ')), ret.length && '<b>Retirar</b> ' + esc(ret.join(', '))].filter(Boolean).join(' · ') : esc(p.nota || (p.acao === 'retirar' ? 'Retirar o poste' : 'sem estrutura lida do PDF'));
+    return `<div class="plr" data-plst="P${p.n}"><span class="pdot ${c}"></span><b class="pn">${p.n}</b><span class="po">${oq}${multi ? ` <span class="muted">· folha ${(p.f || 0) + 1}</span>` : ''}</span><span class="ps small muted">${c.includes('fis') ? 'aprovado' : ST[base] || 'a executar'}</span></div>`;
+  }).join('')}</div>
+   ${['gestor', 'fiscal'].includes(papelObra(o)) && o.pdf ? `<div style="margin-top:6px"><button class="btn sm ghost" id="relest" title="Lê de novo o PDF guardado: riscado = retirar, em caixa = instalar, sem marca = existente">Reler as estruturas do PDF</button></div>` : ''}`;
+}
+/** Lê de novo as estruturas de cada poste no PDF guardado (posição e registros não mudam). */
+async function relerEstruturas(o, b) {
+  b.disabled = true;
+  try {
+    b.textContent = 'Baixando o PDF…'; const j = await api(sessObra(o), 'pdfObra', { id: o.id });
+    const R = await lerPaginas(new File([b64Bytes(j.b64)], o.projeto + '.pdf', { type: 'application/pdf' }), t => b.textContent = t.slice(0, 40));
+    R.pags.forEach(p => { try { URL.revokeObjectURL(p.url) } catch (x) { } });
+    const est = {};
+    R.pags.forEach((pg, f) => (pg.R.postes || []).forEach(p => est[f + ':' + p.n] = { estruturas: p.estruturas || [], acao: p.acao || '', nota: p.nota || '' }));
+    if (!Object.keys(est).length) throw new Error('não achei postes no PDF');
+    b.textContent = 'Salvando…'; const r = await api(sessObra(o), 'relerEstruturas', { id: o.id, est });
+    toast(`Estruturas relidas: ${r.n} poste(s) atualizado(s)`); await sincronizar();
+  } catch (err) { b.disabled = false; b.textContent = 'Reler as estruturas do PDF'; toast(msgServidor(err), 1) }
+}
 function estHtml(p) {
   const e = p.estruturas || []; if (!e.length) return '';
-  const ins = e.filter(x => !x.r), ret = e.filter(x => x.r);
-  return `<div class="est">${ins.length ? `<div><span class="lbl ok">Instalar</span>${ins.map(x => `<span class="tag">${esc(x.t)}</span>`).join('')}</div>` : ''}${ret.length ? `<div><span class="lbl bad">Retirar</span>${ret.map(x => `<span class="tag r">${esc(x.t)}</span>`).join('')}</div>` : ''}</div>`;
+  const ins = e.filter(x => !x.r && !x.ex), ret = e.filter(x => x.r), exi = e.filter(x => x.ex);
+  return `<div class="est">${ins.length ? `<div><span class="lbl ok">Instalar</span>${ins.map(x => `<span class="tag">${esc(x.t)}</span>`).join('')}</div>` : ''}${ret.length ? `<div><span class="lbl bad">Retirar</span>${ret.map(x => `<span class="tag r">${esc(x.t)}</span>`).join('')}</div>` : ''}${exi.length ? `<div><span class="lbl">Existente</span>${exi.map(x => `<span class="tag ex">${esc(x.t)}</span>`).join('')}</div>` : ''}</div>`;
 }
 function markersObra(o, sel, f) {
   const L = (o.postes || []).filter(p => f == null || (p.f || 0) === f).map(p => ({ key: 'P' + p.n, label: String(p.n), x: p.x, y: p.y, cls: statusPoste(o, 'P' + p.n) + (p.acao === 'retirar' ? ' ret' : '') + (sel === 'P' + p.n ? ' sel' : '') }));
@@ -905,7 +946,7 @@ function vObra(app) {
   const o = getObra(S.obraId); const hist = S.view === 'hobra';
   if (!o) { app.innerHTML = `<div class="card empty">Obra não encontrada. <a href="#obras">Voltar</a></div>`; return }
   SEL = null; if (S.abaObraDe !== o.id) { ABA_OBRA = 'resumo'; S.abaObraDe = o.id }
-  app.innerHTML = `<div class="toolbar"><a href="#${hist ? 'historico' : 'obras'}" class="btn ghost sm" style="text-decoration:none">← ${hist ? 'Histórico' : 'Obras'}</a><h2 style="margin:0">Projeto ${esc(o.projeto)}</h2>${hist ? `<span class="chip ok">concluída ${dBR((o.concluidaEm || '').slice(0, 10))}</span>` : ''}<span class="muted">${esc(o.descricao || '')}</span><span style="flex:1"></span>
+  app.innerHTML = `<div class="toolbar"><a href="#${hist ? 'historico' : 'obras'}" class="btn ghost sm" style="text-decoration:none">← ${hist ? 'Histórico' : 'Obras'}</a><h2 style="margin:0">Projeto ${esc(o.projeto)}</h2>${!hist && !souCopel() ? `<a href="#campo-${esc(o.id)}" class="btn sm" style="text-decoration:none" title="Registrar postes, vãos, fotos e pedir PDE/PLV">📍 Registrar em campo</a>` : ''}${hist ? `<span class="chip ok">concluída ${dBR((o.concluidaEm || '').slice(0, 10))}</span>` : ''}<span class="muted">${esc(o.descricao || '')}</span><span style="flex:1"></span>
     <div class="legend"><span style="--c:var(--pend)">a executar</span><span style="--c:var(--ok)">conforme</span><span style="--c:var(--alt)">com alteração</span><span style="--c:var(--bad)">não executado</span><span style="--c:var(--novo)">não previsto</span><span class="small">✓ = aprovado pelo fiscal</span><span class="small">▢ quadrado = retirar</span></div></div>
    <div class="det"><div id="vw"></div><div class="grid" id="side"></div></div>`;
   FOLHA = 0;
@@ -929,7 +970,7 @@ function renderObraSide() {
     ${hist && o.encerramento ? `<div class="small muted" style="margin-top:6px">Encerramento: ${esc(o.encerramento)}</div>` : ''}</div>
    <div class="card" data-tab="dados"><h3>Dados do empenho</h3><div class="kv">
     ${S.sess.length > 1 ? `<b>Divisão</b><span>${esc((sessObra(o) || {}).div || '')}</span>` : ''}
-    <b>PEP</b><span>${esc(o.pep || '—')}${simObra(o) && simObra(o).pep_status ? ` <span class="chip ${String(simObra(o).pep_status).toUpperCase() === 'CANC' ? 'bad' : ''}">${esc(simObra(o).pep_status)}</span>` : ''}</span><b>Empreiteira</b><span>${esc(o.empreiteira || '—')}</span><b>Encarregado</b><span>${esc(o.encarregado || 'toda a equipe (sem despacho)')}</span><b>AES</b><span>${esc(o.aes || '—')}</span><b>US</b><span>${fmt(o.us)}</span>
+    ${(() => { const t = tipoRedeObra(o); return t ? `<b>Rede</b><span><span class="chip">${t.tx}</span> <span class="small muted">${t.r ? [t.r.bt && fmt1(t.r.bt * 1000) + ' m BT', t.r.mt && fmt1(t.r.mt * 1000) + ' m MT', t.r.btmt && fmt1(t.r.btmt * 1000) + ' m MT+BT', t.r.tensao, t.r.tipo].filter(Boolean).join(' · ') : 'pelas estruturas do PDF'}</span></span>` : '' })()}<b>PEP</b><span>${esc(o.pep || '—')}${simObra(o) && simObra(o).pep_status ? ` <span class="chip ${String(simObra(o).pep_status).toUpperCase() === 'CANC' ? 'bad' : ''}">${esc(simObra(o).pep_status)}</span>` : ''}</span><b>Empreiteira</b><span>${esc(o.empreiteira || '—')}</span><b>Fiscal</b><span>${esc(o.fiscal || '— (definir em Editar dados)')}</span><b>Encarregado</b><span>${esc(o.encarregado || 'toda a equipe (sem despacho)')}</span><b>AES</b><span>${esc(o.aes || '—')}</span><b>US</b><span>${fmt(o.us)}</span>
     <b>Empenho</b><span>${dBR(o.empenhoEm)}</span><b>Prazo</b><span>${dBR(o.prazo)}${d != null && I.pct < 1 ? ` <span class="chip ${d < 0 ? 'bad' : d <= 10 ? 'alt' : ''}">${d < 0 ? -d + ' d atrasada' : d + ' d'}</span>` : ''}</span>
     <b>Cliente</b><span>${esc(o.cliente || '—')}</span><b>Local</b><span>${esc(o.local || '—')}</span><b>Município</b><span>${esc(o.municipio || '—')}</span><b>Localização</b><span>${esc(LOC_TX[o.locOrigem] || o.locOrigem || '—')}${o.lat && o.lon ? ` · <a href="https://www.google.com/maps?q=${+o.lat},${+o.lon}" target="_blank" rel="noopener">abrir no mapa</a>` : ''}</span>
     <b>OSE</b><span>${esc(o.ose || '—')}</span><b>Projetista</b><span>${esc(o.projetista || '—')}</span><b>Status</b><span>${o.status === 'concluida' ? '<span class="chip ok">concluída</span>' : '<span class="chip or">em andamento</span>'}</span>
@@ -938,9 +979,13 @@ function renderObraSide() {
     ${podeEditarObra(o) ? (hist ? `<button class="btn sm dk" id="reab">Reabrir obra</button>` : `<button class="btn sm ghost" id="edob">Editar dados</button><button class="btn sm ghost" id="addf">+ Adicionar folha</button>${o.pdf ? '<button class="btn sm ghost" id="regp" title="Refaz a imagem da planta a partir do PDF guardado">Refazer imagem da planta</button>' : ''}<button class="btn sm dk" id="conc">Encerrar obra (manual)</button>`) : ''}</div></div>
    <div class="card" data-tab="campo"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">${SEL ? esc(rotuloPoste(o, SEL)) : 'Registros de campo'}</h3>${SEL ? `<button class="btn sm ghost" id="clr">Ver todos</button>` : hist ? '' : `<button class="btn sm ghost" id="fmassa">📷 Fotos em massa</button>`}</div>
    ${SEL && SEL.startsWith('P') ? (() => { const p = o.postes.find(p => 'P' + p.n === SEL); return p && (p.estruturas || []).length ? `<div style="margin:8px 0">${estHtml(p)}</div>` : p && p.nota ? `<div class="small muted" style="margin:6px 0">Previsto: ${esc(p.nota)}</div>` : '' })() : ''}
+   ${SEL ? '' : listaPostesHtml(o)}
    ${fiscalWebHtml(o)}
+   ${SEL ? '' : `<div class="small" style="margin-top:12px;font-weight:700">Registros</div>`}
    <div class="feed" style="margin-top:8px">${regs.length ? regs.map(r => regHtml(o, r)).join('') : `<div class="muted small">${SEL ? 'Nenhum registro para este poste.' : 'Nenhum registro em campo ainda.'}</div>`}</div></div>`;
   $('#clr') && ($('#clr').onclick = () => { SEL = null; VIEWER.refresh(); renderObraSide() });
+  $$('[data-plst]').forEach(r => r.onclick = () => { SEL = r.dataset.plst; const p = (o.postes || []).find(p => 'P' + p.n === SEL); if (p && (p.f || 0) !== FOLHA && o.folhas.length > 1) { FOLHA = p.f || 0; VIEWER = montarPlanta(o, OPTS_OBRA) } VIEWER.refresh(); try { VIEWER.focus(p.x, p.y) } catch (e) { } renderObraSide() });
+  $('#relest') && ($('#relest').onclick = e => relerEstruturas(o, e.currentTarget));
   $('#fmassa') && ($('#fmassa').onclick = () => fotosEmMassa(o));
   $('#edob') && ($('#edob').onclick = () => editarObra(o));
   $('#conc') && ($('#conc').onclick = async e => {
@@ -964,7 +1009,7 @@ function renderObraSide() {
   novoCard('docsobra', 'docs'); cardDocsObra(o);
   if (!hist) cardAnexos(o, novoCard('anxobra', 'docs'));
   if (!hist) cardMods(o, novoCard('modsobra', 'projeto'));
-  if (souCopel() && !o.historico) cardRede(o, novoCard('redeobra', 'projeto'));
+  if (!o.historico) cardRede(o, novoCard('redeobra', 'projeto'));
   if (!hist) cardBdo(o, novoCard('bdoobra', 'bdo'));
   abasObra(o, side, hist, regs.length);
   $('#addf') && ($('#addf').onclick = () => escolherPdf(f => processarPdf(f, o)));
@@ -1043,6 +1088,7 @@ function formCampos(o, emps, divs) {
    <datalist id="dlmun">${PRMAP.c.map(c => `<option value="${esc(c[0])}">`).join('')}</datalist>
    <div style="border-top:1px solid var(--ln);margin:14px 0 2px"></div>
    <label class="f">Empreiteira *</label><div id="empbox">${empCampoHtml(o.pref || (divs && divs[0] && divs[0].pref), o.empreiteira, emps)}</div>
+   <label class="f">Fiscal responsável *</label>${(() => { const F = fiscaisDe(o.pref || (divs && divs[0] && divs[0].pref) || (S.sess[0] || {}).pref); return `<select class="i" name="fiscal"><option value="">Selecione…</option>${[...new Set([...F, o.fiscal].filter(Boolean))].map(f => `<option ${o.fiscal === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select>${F.length ? '' : '<div class="small muted">Nenhum fiscal com chave de acesso ativa na aba de chaves.</div>'}` })()}
    <label class="f">PEP</label><input class="i" name="pep" value="${esc(o.pep || '')}" placeholder="Elemento PEP do projeto no SAP" autocapitalize="characters">
    <div class="row2"><div><label class="f">AES</label><input class="i" name="aes" value="${esc(o.aes || '')}"></div><div><label class="f">US *</label><input class="i" name="us" type="number" min="0" step="any" value="${o.us ?? ''}"></div></div>
    <div class="row2"><div><label class="f">Data do empenho</label><input class="i" name="empenhoEm" type="date" value="${esc(o.empenhoEm || hoje())}"></div><div><label class="f">Prazo de execução</label><input class="i" name="prazo" type="date" value="${esc(o.prazo || '')}"></div></div>`;
@@ -1425,6 +1471,7 @@ async function salvarNova() {
   const N = NOVA; const v = lerForm($('#nf')); const sst = $('#sst');
   if (!v.projeto) { toast('Informe o número do projeto', 1); return }
   if (!v.empreiteira) { toast('Informe a empreiteira', 1); return }
+  if (!v.fiscal) { toast('Escolha o fiscal responsável pela obra', 1); return }
   if (v.us == null) { toast('Informe as US da obra', 1); return }
   if (!N.postes.length) { toast('Marque pelo menos um poste na planta', 1); return }
   const s = sessDe(v.pref || N.campos.pref); delete v.pref;
@@ -1660,10 +1707,10 @@ function vaosObra(o) {
   // 1º: os vãos reais do projeto, que vêm da simulacao_ps (poste inicial → final) pela ponte
   if (SV.length) {
     const pp = n => P.find(p => String(p.n) === String(n));
-    for (const [a, b, m] of SV) {
+    for (const [a, b, m, mat] of SV) {
       const A = pp(a), B = pp(b), [x, y] = +a <= +b ? [A, B] : [B, A];
-      if (!A || !B) { out.push({ key: 'V:' + (+a <= +b ? a + '-' + b : b + '-' + a), a: String(+a <= +b ? a : b), b: String(+a <= +b ? b : a), f: -1, m, sim: true }); continue }
-      out.push({ key: 'V:' + x.n + '-' + y.n, a: String(x.n), b: String(y.n), f: (x.f || 0) === (y.f || 0) ? (x.f || 0) : -1, x1: x.x, y1: x.y, x2: y.x, y2: y.y, m, sim: true });
+      if (!A || !B) { out.push({ key: 'V:' + (+a <= +b ? a + '-' + b : b + '-' + a), a: String(+a <= +b ? a : b), b: String(+a <= +b ? b : a), f: -1, m, mat, sim: true }); continue }
+      out.push({ key: 'V:' + x.n + '-' + y.n, a: String(x.n), b: String(y.n), f: (x.f || 0) === (y.f || 0) ? (x.f || 0) : -1, x1: x.x, y1: x.y, x2: y.x, y2: y.y, m, mat, sim: true });
     }
     CACHE_VAOS.set(ck, out); return out;
   }
@@ -1687,31 +1734,59 @@ function vaosObra(o) {
 }
 function linhasVaos(o, f, sel) {
   const IV = ((S.idx || {})[o.id] || {}).vaos || {};
-  return vaosObra(o).filter(v => v.f === f && v.x1 != null).map(v => Object.assign({}, v, { cls: (IV[v.key] && IV[v.key].tipo === 'cabo' ? 'ok' : '') + (IV[v.key] && IV[v.key].pendente ? ' pend' : '') + (sel === v.key ? ' sel' : '') }));
+  return vaosObra(o).filter(v => v.f === f && v.x1 != null).map(v => Object.assign({}, v, { cls: (IV[v.key] && IV[v.key].tipo === 'cabo' ? 'ok' : IV[v.key] && IV[v.key].tipo === 'cabonao' && (IV[v.key].alt || []).length ? 'nao' : '') + (IV[v.key] && IV[v.key].pendente ? ' pend' : '') + (sel === v.key ? ' sel' : '') }));
 }
 function infoVao(o, k) {
   const IV = ((S.idx || {})[o.id] || {}).vaos || {}, r = IV[k];
-  toast(`Vão ${k.slice(2).replace('-', '–')} · ${r && r.tipo === 'cabo' ? 'cabo lançado em ' + dBR(r.dataExec) + (r.nome ? ' por ' + r.nome : '') : 'cabo ainda não lançado'}`);
+  toast(`Vão ${k.slice(2).replace('-', '–')} · ${r && r.tipo === 'cabo' ? 'cabo lançado em ' + dBR(r.dataExec) + (r.nome ? ' por ' + r.nome : '') + ((r.alt || []).length ? ' · ' + r.alt.join(', ') : '') : r && r.tipo === 'cabonao' && (r.alt || []).length ? 'não lançado: ' + r.alt.join(', ') : 'cabo ainda não lançado'}`);
 }
-/** Campo: toca no vão → marca o cabo lançado (ou desfaz). Vai pela fila, como os postes. */
+/** Campo: toca no vão → cabo previsto lançado, outro cabo lançado, ou não lançado (com motivo). Vai pela fila, como os postes. */
 function abrirVao(o, k) {
-  const I = S.idx[o.id], r = (I.vaos || {})[k], feito = r && r.tipo === 'cabo';
-  openLayer(`<div class="ov"><div class="box" style="max-width:420px"><h2>Vão ${esc(k.slice(2).replace('-', '–'))}</h2>
-    <div class="small muted" style="margin-bottom:10px">${(vaosObra(o).find(v => v.key === k) || {}).m ? `Comprimento no projeto: ${fmt1((vaosObra(o).find(v => v.key === k) || {}).m)} m. ` : ''}${feito ? `Cabo lançado em ${dBR(r.dataExec)}${r.nome ? ' · ' + esc(r.nome) : ''}` : 'Trecho entre os dois postes. Marque quando o cabo estiver lançado.'}</div>
-    ${feito ? '' : `<label class="f">Data do lançamento</label><input class="i" type="date" id="vdt" value="${hoje()}" max="${hoje()}"><label class="f">Observação (opcional)</label><input class="i" id="vobs" placeholder="ex.: cabo 1/0 CAA, 3 fases">`}
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="vx">Fechar</button><button class="btn ${feito ? 'ghost' : 'pri'}" id="vok">${feito ? 'Desmarcar (não lançado)' : '✓ Cabo lançado'}</button></div></div></div>`);
+  const I = S.idx[o.id], r = (I.vaos || {})[k], feito = r && r.tipo === 'cabo', naoFeito = r && r.tipo === 'cabonao' && (r.alt || []).length;
+  const v = vaosObra(o).find(v => v.key === k) || {}, cabo = v.mat ? nomeMaterial(v.mat) : '';
+  const estado = feito ? `<b style="color:var(--ok)">Cabo lançado</b> em ${dBR(r.dataExec)}${r.nome ? ' · ' + esc(r.nome) : ''}${(r.alt || []).length ? ' · ' + esc(r.alt.join(', ')) : ''}`
+    : naoFeito ? `<b style="color:var(--bad)">Não lançado</b>: ${esc(r.alt.join(', '))}${r.obs ? ' · ' + esc(r.obs) : ''}` : '';
+  openLayer(`<div class="ov"><div class="box" style="max-width:460px"><h2>Vão ${esc(k.slice(2).replace('-', '–'))}</h2>
+    <div class="small" style="margin-bottom:10px;display:grid;gap:3px">${cabo ? `<div>Cabo do projeto: <b>${esc(cabo)}</b></div>` : ''}${v.m ? `<div class="muted">Comprimento no projeto: ${fmt1(v.m)} m</div>` : ''}${estado ? `<div>${estado}</div>` : ''}</div>
+    ${feito || naoFeito ? '' : `<div class="vopc">
+      <label><input type="radio" name="vq" value="previsto" checked> ${cabo ? `Lançado o cabo do projeto (${esc(cabo)})` : 'Cabo lançado conforme projeto'}</label>
+      <label><input type="radio" name="vq" value="outro"> Lançado outro cabo</label>
+      <label><input type="radio" name="vq" value="nao"> Não lançado</label></div>
+      <div id="voutro" class="hidden"><label class="f">Qual cabo foi lançado?</label><input class="i" id="vcabo" list="vcabos" placeholder="escolha da lista ou escreva"><datalist id="vcabos">${Object.values(MATERIAIS).map(t => `<option value="${esc(t)}">`).join('')}</datalist></div>
+      <div id="vnao" class="hidden"><label class="f">Motivo</label><select class="i" id="vmot"><option value="">— escolha —</option>${PENDENCIAS.map(t => `<option>${esc(t)}</option>`).join('')}</select></div>
+      <div id="vdata"><label class="f">Data do lançamento</label><input class="i" type="date" id="vdt" value="${hoje()}" max="${hoje()}"></div>
+      <label class="f">Observação (opcional)</label><input class="i" id="vobs">`}
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="vx">Fechar</button><button class="btn ${feito || naoFeito ? 'ghost' : 'pri'}" id="vok">${feito || naoFeito ? 'Desfazer (voltar a pendente)' : 'Salvar'}</button></div></div></div>`);
   $('#vx').onclick = closeLayer;
+  $$('[name=vq]').forEach(x => x.onchange = () => { const q = $('[name=vq]:checked').value; $('#voutro').classList.toggle('hidden', q !== 'outro'); $('#vnao').classList.toggle('hidden', q !== 'nao'); $('#vdata').classList.toggle('hidden', q === 'nao') });
   $('#vok').onclick = async () => {
-    const reg = { id: uid(), obra: o.id, poste: k, tipo: feito ? 'cabonao' : 'cabo', alt: [], obs: feito ? '' : ($('#vobs').value || '').trim(), gps: null,
-      dataExec: feito ? hoje() : ($('#vdt').value || hoje()), marcadoEm: new Date().toISOString(), nome: S.nome, empresa: empresaCampo(o) };
+    let tipo = 'cabonao', alt = [], obs = '', data = hoje();
+    if (!feito && !naoFeito) {
+      const q = $('[name=vq]:checked').value; obs = ($('#vobs').value || '').trim();
+      if (q === 'nao') { const m = $('#vmot').value; if (!m) return toast('Escolha o motivo', 1); alt = [m] }
+      else { tipo = 'cabo'; data = $('#vdt').value || hoje();
+        if (q === 'outro') { const c = ($('#vcabo').value || '').trim(); if (!c) return toast('Diga qual cabo foi lançado', 1); alt = ['Outro cabo: ' + c] } }
+    }
+    const reg = { id: uid(), obra: o.id, poste: k, tipo, alt, obs, gps: null, dataExec: data, marcadoEm: new Date().toISOString(), nome: S.nome, empresa: empresaCampo(o) };
     const item = { pref: o.pref, registro: reg, fotoB64: null, fotoLocal: null };
     try { await IDB.set('fila:' + reg.id, item) } catch (e) { }
     S.fila.push(item); reindex(); closeLayer(); VIEWER && VIEWER.refresh(); updFbot();
-    toast(feito ? 'Vão desmarcado' : 'Cabo lançado no vão ' + k.slice(2).replace('-', '–'));
+    toast(feito || naoFeito ? 'Vão voltou a pendente' : tipo === 'cabo' ? 'Cabo lançado no vão ' + k.slice(2).replace('-', '–') : 'Vão marcado como não lançado');
     enviarFila();
   };
 }
-
+/** Material do cabo (código SAP da simulacao_ps). Os conhecidos ganham nome; o resto aparece pelo código. */
+const MATERIAIS = {"20011002": "Cabo Alum. Coberto (XLPE) 35kV 70 mm²", "20011605": "Cabo de Alum. Quadruplex 35 mm²", "20011624": "Cabo CA 2 AWG", "20011643": "Cabo CA 2/0 AWG", "20011647": "Cabo CA 4/0 AWG", "20011665": "Cabo CA 336,4 MCM", "20011693": "Cabo CAA 4 AWG", "20011712": "Cabo CAA 2/0 AWG", "20011716": "Cabo CAA 4/0 AWG", "20009101": "Cabo CAA 336,4 MCM", "20011725": "Cabo Cobre Nu 35 mm²", "20011733": "Cabo Cobre Nu 70 mm²", "20011737": "Cabo Cobre Nu 120 mm²", "20000064": "Cabo Alum. Coberto (XLPE) 15kV 185 mm²", "20000068": "Cabo Alum. Coberto (XLPE) 15kV 35 mm²", "20000092": "Cabo Alum. Coberto (XLPE) 35kV 185 mm²", "20009375": "Cabo Alum. Coberto (XLPE) 15kV 70 mm²", "20009433": "Cabo Alum. Coberto (XLPE) 35kV 120 mm²", "20009698": "Cabo de Alumínio Triplex 35 mm²", "20009716": "Cabo de Alum. Quadruplex 70 mm²", "20009731": "Cabo de Alum. Quadruplex 120 mm²", "20004043": "Cabo CA 3/0 AWG", "20011621": "Cabo CA 4 AWG", "20011629": "Cabo CA 1/0 AWG", "20011683": "Cabo CA 477 MCM", "20011690": "Cabo CAA 6 AWG", "20011696": "Cabo CAA 2 AWG", "20011699": "Cabo CAA 1/0 AWG", "20011719": "Cabo CAA 266,8 MCM", "20011742": "Cabo CAA 397,5 MCM", "20011760": "Fio Cobre Nu 8 AWG", "20011763": "Fio Cobre Nu 6 AWG", "20011766": "Fio Cobre Nu 4 AWG", "20000018": "Cabo Cobre Nu 2 AWG", "20000022": "Cabo Cobre Nu 1/0 AWG", "20000026": "Cabo Cobre Nu 2/0 AWG", "20000030": "Cabo Cobre Nu 4/0 AWG", "20009123": "Cabo Aço 3x2,25 mm (4,87 mm)", "20010792": "Fio Aço 3,09 mm", "20010913": "Cabo CA 6 AWG", "20011519": "Cabo Aço-Alumínio 3x10 AWG", "20009371": "Fio Cobre Nu 16 mm²", "20013801": "Cabo AT AL 3x1x70+70 (CAL) 12/20 kV", "20009673": "Cabo alumínio monopolar 1x300 mm²", "20009659": "Cabo alumínio monopolar 1x240 mm² 0,6/1 kV"};   // Anexo II: condutores padronizados (A) e não padronizados (B) + cabos vistos no GEO
+const nomeMaterial = c => MATERIAIS[String(c)] || 'material ' + c;
+/** MT, BT ou MT+BT: pela simulacao_ps (km de rede por tensão); sem simulação, pelas estruturas lidas do PDF. */
+function tipoRedeObra(o) {
+  const r = (simObra(o) || {}).rede;
+  if (r && (r.bt || r.mt || r.btmt)) { const mt = r.mt > 0 || r.btmt > 0, bt = r.bt > 0 || r.btmt > 0; return { tx: mt && bt ? 'MT+BT' : mt ? 'MT' : 'BT', de: 'simulação', r } }
+  const E = (o.postes || []).flatMap(p => (p.estruturas || []).filter(e => !e.ex).map(e => String(e.t).toUpperCase()));
+  if (!E.length) return null;
+  const bt = E.some(t => /^S\d/.test(t)), mt = E.some(t => /^(N|B|M|U|T|TT|CE|SI|CF)\d?/.test(t) && !/^S\d/.test(t) || /^TRAFO/.test(t));
+  return bt || mt ? { tx: mt && bt ? 'MT+BT' : mt ? 'MT' : 'BT', de: 'PDF' } : null;
+}
 /* ===================== fotos em massa: o nome do arquivo diz de qual poste é ===================== */
 /** "P12.jpg", "poste 12 (2).jpg", "PS-012_frente.jpg", "12.jpg", "12-1.jpeg", "A1.jpg" → poste do projeto (só aceita poste que existe). */
 function posteDoNome(nome, o) {
@@ -1732,7 +1807,7 @@ function fotosEmMassa(o) {
   const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.multiple = true;
   i.onchange = async () => {
     const fs = [...i.files]; if (!fs.length) return;
-    FM = { obra: o.id, itens: [], tipo: 'foto' };
+    FM = { obra: o.id, itens: [], st: {} };
     openLayer(`<div class="ov"><div class="box" style="max-width:720px"><h2>Fotos em massa · ${esc(o.projeto)}</h2><div class="small muted" id="fmst">Lendo ${fs.length} foto(s)…</div></div></div>`);
     for (const f of fs) {
       try { const p = await prepFoto(f); FM.itens.push({ nome: f.name, key: posteDoNome(f.name, o), blob: p.blob, url: URL.createObjectURL(p.blob), gps: p.gps, data: p.data }) }
@@ -1744,32 +1819,47 @@ function fotosEmMassa(o) {
   i.click();
 }
 function telaFotosMassa(o) {
-  const F = FM, ok = F.itens.filter(x => !x.erro), achou = ok.filter(x => x.key).length;
+  const F = FM, ok = F.itens.filter(x => !x.erro), achou = ok.filter(x => x.key).length, I = S.idx[o.id];
   const opts = sel => `<option value="">— não identificado (não envia)</option>` + o.postes.map(p => `<option value="P${esc(p.n)}" ${sel === 'P' + p.n ? 'selected' : ''}>Poste ${esc(p.n)}</option>`).join('');
-  openLayer(`<div class="ov"><div class="box" style="max-width:720px"><h2>Fotos em massa · ${esc(o.projeto)}</h2>
+  // o que aconteceu em cada poste reconhecido: pergunta uma vez por poste (várias fotos do mesmo poste = um registro)
+  const ks = [...new Set(ok.filter(x => x.key).map(x => x.key))].sort((a, b) => (parseInt(a.slice(1)) || 0) - (parseInt(b.slice(1)) || 0));
+  const jaExec = k => { const st = I.postes.get(k); return !!(st && st.last && EXEC.has(st.last.tipo)) };
+  ks.forEach(k => { if (!F.st[k]) F.st[k] = { tipo: jaExec(k) ? 'foto' : '', alt: '' } });
+  const TP = [['', '— escolha —'], ['conforme', 'Executado conforme projeto'], ['alterado', 'Executado com alteração'], ['nao', 'Não executado'], ['foto', 'Só guardar a foto']];
+  const falta = ks.filter(k => !F.st[k].tipo || (['alterado', 'nao'].includes(F.st[k].tipo) && !F.st[k].alt));
+  const linha = k => { const v = F.st[k], lst = v.tipo === 'alterado' ? ALTERACOES : v.tipo === 'nao' ? PENDENCIAS : null, n = ok.filter(x => x.key === k).length;
+    return `<div class="fmst ${!v.tipo ? 'falta' : ''}"><b>${esc(rotuloPoste(o, k))}</b><span class="small muted">${n} foto(s)${jaExec(k) ? ' · já registrado' : ''}</span>
+      <select class="i" data-fst="${k}">${TP.map(([a, t]) => `<option value="${a}" ${v.tipo === a ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      ${lst ? `<select class="i" data-falt="${k}"><option value="">— ${v.tipo === 'nao' ? 'motivo' : 'o que mudou'} —</option>${lst.map(t => `<option ${v.alt === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : '<span></span>'}</div>` };
+  openLayer(`<div class="ov"><div class="box" style="max-width:760px"><h2>Fotos em massa · ${esc(o.projeto)}</h2>
     <div class="small" style="margin-bottom:8px"><b>${achou} de ${ok.length}</b> foto(s) reconhecida(s) pelo nome do arquivo (ex.: <code>P12.jpg</code>, <code>poste 12.jpg</code>, <code>12-1.jpg</code>). Confira e corrija o poste se precisar.</div>
-    <div class="fmtipo"><label><input type="radio" name="fmt" value="foto" ${F.tipo === 'foto' ? 'checked' : ''}> Só guardar a foto no poste (não muda o status)</label><label><input type="radio" name="fmt" value="conforme" ${F.tipo === 'conforme' ? 'checked' : ''}> Registrar o poste como <b>executado conforme projeto</b> (só os ainda não executados)</label></div>
-    <div class="fmg">${F.itens.map((x, i) => x.erro ? `<div class="fmi bad"><div class="small">${esc(x.nome)}<br>não é uma imagem válida</div></div>` : `<div class="fmi ${x.key ? '' : 'sem'}"><img src="${x.url}"><div class="small" title="${esc(x.nome)}">${esc(x.nome)}</div><select class="i" data-fm="${i}">${opts(x.key)}</select>${x.data ? `<div class="small muted">${dBR(x.data)}${x.gps ? ' · GPS' : ''}</div>` : ''}</div>`).join('')}</div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="fmx">Cancelar</button><button class="btn pri" id="fmok">Enviar ${achou} foto(s)</button></div></div></div>`);
+    ${ks.length ? `<div class="fmq"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="flex:1">Como ficou cada poste?</b><button class="btn sm ghost" id="fmtodos">Todos os não registrados: conforme projeto</button><button class="btn sm ghost" id="fmfoto">Todos: só a foto</button></div>
+      <div class="fmsl">${ks.map(linha).join('')}</div></div>` : ''}
+    <div class="fmg">${F.itens.map((x, i) => x.erro ? `<div class="fmi bad"><div class="small">${esc(x.nome)}<br>não é uma imagem válida</div></div>` : `<div class="fmi ${x.key ? '' : 'sem'}"><img src="${x.url}"><div class="small" title="${esc(x.nome)}">${esc(x.nome)}</div><select class="i" data-fm="${i}">${opts(x.key)}</select></div>`).join('')}</div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:14px">${falta.length ? `<span class="small" style="color:var(--bad);flex:1">Falta dizer como ficou ${falta.length} poste(s)</span>` : ''}<button class="btn ghost" id="fmx">Cancelar</button><button class="btn pri" id="fmok" ${falta.length || !achou ? 'disabled' : ''}>Enviar ${achou} foto(s)</button></div></div></div>`);
   $$('[data-fm]').forEach(s => s.onchange = () => { F.itens[+s.dataset.fm].key = s.value; telaFotosMassa(o) });
-  $$('[name=fmt]').forEach(r => r.onchange = () => { F.tipo = r.value });
+  $$('[data-fst]').forEach(s => s.onchange = () => { F.st[s.dataset.fst] = { tipo: s.value, alt: '' }; telaFotosMassa(o) });
+  $$('[data-falt]').forEach(s => s.onchange = () => { F.st[s.dataset.falt].alt = s.value; telaFotosMassa(o) });
+  $('#fmtodos') && ($('#fmtodos').onclick = () => { ks.forEach(k => { if (!jaExec(k)) F.st[k] = { tipo: 'conforme', alt: '' } }); telaFotosMassa(o) });
+  $('#fmfoto') && ($('#fmfoto').onclick = () => { ks.forEach(k => F.st[k] = { tipo: 'foto', alt: '' }); telaFotosMassa(o) });
   $('#fmx').onclick = () => { FM = null; closeLayer() };
   $('#fmok').onclick = async e => {
     const L = F.itens.filter(x => !x.erro && x.key); if (!L.length) return toast('Nenhuma foto com poste definido', 1);
     const b = e.currentTarget; b.disabled = true; b.textContent = 'Preparando…';
-    const I = S.idx[o.id]; let n = 0, viraFoto = 0;
+    let n = 0; const feito = new Set();
     for (const x of L) {
-      const st = I.postes.get(x.key), jaExec = st && st.last && EXEC.has(st.last.tipo);
-      let tipo = F.tipo; if (tipo === 'conforme' && jaExec) { tipo = 'foto'; viraFoto++ }
-      const reg = { id: uid(), obra: o.id, poste: x.key, tipo, alt: [], obs: 'Foto em massa: ' + x.nome, gps: x.gps ? Object.assign({ origem: 'foto' }, x.gps) : null,
+      // primeira foto do poste leva o status escolhido; as outras entram como foto do mesmo poste
+      const v = F.st[x.key] || { tipo: 'foto', alt: '' }, tipo = feito.has(x.key) ? 'foto' : v.tipo; feito.add(x.key);
+      const reg = { id: uid(), obra: o.id, poste: x.key, tipo, alt: tipo === 'alterado' || tipo === 'nao' ? [v.alt] : [], obs: 'Foto em massa: ' + x.nome, gps: x.gps ? Object.assign({ origem: 'foto' }, x.gps) : null,
         dataExec: x.data && x.data <= hoje() ? x.data : hoje(), marcadoEm: new Date(Date.now() + n).toISOString(), nome: S.nome, empresa: empresaCampo(o) };
       const fotoB64 = await blobB64(x.blob);
       const item = { pref: o.pref, registro: reg, fotoB64, fotoLocal: 'data:image/jpeg;base64,' + fotoB64 };
       try { await IDB.set('fila:' + reg.id, item) } catch (er) { }
       S.fila.push(item); n++;
     }
+    const cont = t => ks.filter(k => F.st[k].tipo === t).length;
     FM = null; closeLayer(); reindex(); render(true);
-    toast(`${n} foto(s) guardada(s) e enviando${viraFoto ? ` · ${viraFoto} de poste já executado entraram só como foto` : ''}`);
+    toast(`${n} foto(s) enviando · ${[cont('conforme') && cont('conforme') + ' conforme', cont('alterado') && cont('alterado') + ' com alteração', cont('nao') && cont('nao') + ' não executado(s)', cont('foto') && cont('foto') + ' só foto'].filter(Boolean).join(' · ')}`);
     enviarFila();
   };
 }
@@ -2041,9 +2131,9 @@ function cardRede(o, el) {
   const r = chaveResumo(o);
   el.innerHTML = `<h3>Rede · chave que desliga o trecho</h3>${r.ok ? chaveHtml(r.c) : `<div class="small muted">${esc(r.tx)}</div>`}
     <div style="display:flex;gap:8px;align-items:center;margin-top:8px">${r.ok && r.c.calcEm ? `<span class="small muted" style="flex:1">calculada em ${dBR(String(r.c.calcEm).slice(0, 10))}${r.c.origem ? ' · ponto: ' + esc({ qr: 'QR code', utm: 'UTM do desenho', coordenada: 'coordenada do desenho', link: 'link informado', gps: 'GPS dos registros' }[r.c.origem] || r.c.origem) : ''}</span>` : '<span style="flex:1"></span>'}
-    ${o.chave ? '<button class="btn sm ghost" id="rcalc">Recalcular</button>' : ''}</div>
+    ${o.chave && souCopel() ? '<button class="btn sm ghost" id="rcalc">Recalcular</button>' : ''}</div>
     <div class="small muted" style="margin-top:6px">Sugestão pela topologia do GEO: confira antes de usar no PDE.</div>
-    <div style="border-top:1px solid var(--line,#e5e7eb);margin-top:10px;padding-top:8px" class="small">${o.projGeo && o.projGeo.postes ? `<b>Projeto no mapa</b> · ${o.projGeo.postes.length} postes encaixados (${esc((o.projGeo.metodo || []).map(m => ({ 'utm-sad69': 'coordenadas do desenho', 'utm-sirgas': 'coordenadas do desenho', equip: 'equipamentos do GEO', gps: 'GPS de campo', geo: 'postes do GEO', manual: 'encaixe à mão' }[m] || m)).filter((x, i, a) => a.indexOf(x) === i).join(' + '))}${o.projGeo.residuo != null ? `, ±${o.projGeo.residuo} m` : ''})` : o.projGeo && o.projGeo.erro ? `Projeto no mapa: ${esc(o.projGeo.erro)}` : o.temDesenho ? 'Projeto no mapa: aguardando a ponte encaixar o desenho.' : 'O desenho do projeto ainda não foi lido para o mapa.'}
+    <div style="border-top:1px solid var(--line,#e5e7eb);margin-top:10px;padding-top:8px" class="small">${o.projGeo && o.projGeo.postes ? `<b>Projeto no mapa</b> · ${o.projGeo.postes.length} poste${o.projGeo.postes.length > 1 ? 's' : ''} encaixado${o.projGeo.postes.length > 1 ? 's' : ''} (${esc((o.projGeo.metodo || []).map(m => ({ 'utm-sad69': 'coordenadas do desenho', 'utm-sirgas': 'coordenadas do desenho', equip: 'equipamentos do GEO', gps: 'GPS de campo', geo: 'postes do GEO', manual: 'encaixe à mão', ponto: 'ponto da obra (projeto de 1 poste)' }[m] || m)).filter((x, i, a) => a.indexOf(x) === i).join(' + '))}${o.projGeo.residuo != null ? `, ±${o.projGeo.residuo} m` : ''})` : o.projGeo && o.projGeo.erro ? `Projeto no mapa: ${esc(o.projGeo.erro)}` : o.temDesenho ? 'Projeto no mapa: aguardando a ponte encaixar o desenho.' : 'O desenho do projeto ainda não foi lido para o mapa.'}
     ${!o.temDesenho && o.pdf && papelObra(o) === 'gestor' ? '<button class="btn sm ghost" id="rdes" style="margin-left:6px">Ler o desenho do PDF</button>' : ''}
     ${(o.postes || []).length >= 2 && (o.folhas || []).length && ['gestor', 'fiscal'].includes(papelObra(o)) ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm ${o.projGeo && o.projGeo.postes ? 'ghost' : ''}" id="renc">📍 ${o.projGeo && o.projGeo.postes ? 'Ajustar à mão' : 'Encaixar à mão (2 postes)'}</button>${o.projGeo && o.projGeo.manual ? '<button class="btn sm ghost" id="rencx">Voltar ao encaixe automático</button>' : ''}</div>` : ''}</div>
     <div class="small" style="margin-top:8px"><b>Localização:</b> ${esc(LOC_TX[o.locOrigem] || o.locOrigem || 'sem localização')}${o.locLink ? ' · link do QR guardado: a ponte abre na próxima rodada' : ''}
@@ -2458,6 +2548,19 @@ function riscado(it, segs) {
   }
   return false;
 }
+/** Texto dentro de uma caixa (retângulo desenhado em volta): no projeto Copel, é o que se instala. */
+function emCaixa(it, segs) {
+  const x0 = it.x, x1 = it.x + it.w, h = it.h, cobre = (ax, bx) => Math.min(x1, Math.max(ax, bx)) - Math.max(x0, Math.min(ax, bx)) >= it.w * 0.85;
+  let cima = false, baixo = false;
+  for (const [ax, ay, bx, by] of segs) {
+    if (Math.abs(ay - by) > 0.8 || !cobre(ax, bx)) continue;
+    const y = (ay + by) / 2;
+    if (y <= it.y - h * 0.55 && y >= it.y - h * 1.5) cima = true;
+    else if (y >= it.y - h * 0.2 && y <= it.y + h * 0.7) baixo = true;
+    if (cima && baixo) return true;
+  }
+  return false;
+}
 /* desenho da folha para georreferenciar no mapa: postes numerados (posição no PDF), coordenadas UTM escritas
    ao lado dos postes ("X:579857 Y:7320588"), códigos de equipamentos existentes (ex.: P0271 = final do nº da chave)
    e a escala do carimbo. A ponte cruza isso com a rede do GEO e devolve cada poste com lat/lon. */
@@ -2512,7 +2615,10 @@ function lerPostes(items, W, H, geo) {
   const CARIMBO = /^(PROJETO|PROJETISTA|FISCAL|CADASTRO|EMPREITEIRA|LOCAL|CLIENTE|OBRA|OSE|ODI|ODD|ODS|DATA|ESCALA|REF|FOLHA|APROVA|CREA|AVISAR|SOLICITAR)/i;
   const ehEstrutura = s => /^[A-Z0-9][A-Z0-9\-()\/.]*$/.test(s) && s.length <= 16 && (/\d/.test(s) || s.length <= 3)
     && !/^[XY][:;]/.test(s) && !/^[A-Z]{1,2}\d{3,}$/.test(s) && !/^\d+$/.test(s) && !/^\d{4,}/.test(s) && !/^\d+-\d+$/.test(s) && !/\d+X\d+/.test(s) && !CARIMBO.test(s);
-  const cand = it.filter(i => !usadosIt.has(i) && i.s !== '(' && i.h < 12 && ehEstrutura(i.s));
+  // trafo no bloco do poste: "1-25 kVA" (instalar) ou "5604866785-1-15 kVA" (nº Copel do que sai)
+  const TRAFO = /^(?:(\d{6,})\s*-\s*)?(\d+)\s*-\s*(\d+(?:[.,]\d+)?)\s*kVA$/i, CAB = /^POSTE\s*-?\s*(\d{1,3})$/i;
+  const rotulo = s => { const m = s.match(TRAFO); return m ? `Trafo ${m[2] !== '1' ? m[2] + 'x' : ''}${m[3].replace(',', '.')} kVA${m[1] ? ' (nº ' + m[1] + ')' : ''}` : s };
+  const cand = it.filter(i => !usadosIt.has(i) && i.s !== '(' && i.h < 12 && (CAB.test(i.s) || TRAFO.test(i.s) || ehEstrutura(i.s)));
   // blocos: pilha vertical de rótulos alinhados à esquerda
   cand.sort((a, b) => a.y - b.y);
   const blocos = [];
@@ -2522,6 +2628,10 @@ function lerPostes(items, W, H, geo) {
   }
   const segs = geo ? geo.segs : [];
   for (const b of blocos) {
+    // bloco com cabeçalho "POSTE-1": é desse poste, esteja onde estiver
+    const cab = b.itens.map(i => i.s.match(CAB)).find(Boolean);
+    const dono = cab && postes.find(p => p.n === +cab[1]);
+    if (dono) { dono.bloco = b; dono.blocoD = -1; continue }
     // ponto do bloco mais próximo do poste
     let best = null, bd = 1e9;
     for (const p of postes) {
@@ -2534,14 +2644,18 @@ function lerPostes(items, W, H, geo) {
     best.bloco = b; best.blocoD = bd;
   }
   for (const p of postes) {
-    const its = p.bloco ? p.bloco.itens : [];
-    const est = its.map(i => ({ t: i.s, r: riscado(i, segs) }));
+    const its = p.bloco ? p.bloco.itens.filter(i => !CAB.test(i.s)) : [];
+    // convenção do projeto: riscado = retirar; em caixa = instalar; sem marca = existente (fica).
+    // Projeto sem nenhuma caixa no bloco (modelo antigo): o que não está riscado é instalar.
+    const marc = its.map(i => ({ t: rotulo(i.s), r: riscado(i, segs), c: emCaixa(i, segs) }));
+    const temCaixa = marc.some(e => e.c);
+    const est = marc.map(e => e.r ? { t: e.t, r: true } : temCaixa && !e.c ? { t: e.t, r: false, ex: true } : { t: e.t, r: false });
     p.estruturas = est;
-    const ri = est.filter(e => e.r).length;
-    p.acao = !est.length ? '' : ri === est.length ? 'retirar' : ri ? 'modificar' : 'instalar';
-    p.nota = est.length ? (p.acao === 'retirar' ? 'Retirar: ' + est.map(e => e.t).join(' · ') :
-      p.acao === 'modificar' ? 'Instalar: ' + est.filter(e => !e.r).map(e => e.t).join(' · ') + ' | Retirar: ' + est.filter(e => e.r).map(e => e.t).join(' · ') :
-      'Instalar: ' + est.map(e => e.t).join(' · ')) : '';
+    const mud = est.filter(e => !e.ex), ri = mud.filter(e => e.r).length;
+    p.acao = !mud.length ? '' : ri === mud.length ? 'retirar' : ri ? 'modificar' : 'instalar';
+    const L = f => mud.filter(f).map(e => e.t).join(' · ');
+    p.nota = mud.length ? (p.acao === 'retirar' ? 'Retirar: ' + L(e => e.r) :
+      p.acao === 'modificar' ? 'Instalar: ' + L(e => !e.r) + ' | Retirar: ' + L(e => e.r) : 'Instalar: ' + L(e => !e.r)) : '';
   }
   return postes.sort((a, b) => a.n - b.n).map(p => ({ n: p.n, x: +(p.px / W).toFixed(5), y: +(p.py / H).toFixed(5), nota: p.nota, acao: p.acao, estruturas: p.estruturas }));
 }
@@ -3093,7 +3207,7 @@ async function cardDocsObra(o) {
 }
 /* Empreiteira: lista para assinar */
 async function vAssinar(app) {
-  app.innerHTML = `<div class="fhead"><div class="who"><div><b>Documentos para assinar</b><div class="small muted">AES, BMD, FF e vistoria enviados pela Copel</div></div><a class="btn sm ghost" href="#campo" style="text-decoration:none">← Obras</a></div></div><div style="padding:0 14px"><a href="#assinatura" class="small">✍️ Assinatura cadastrada da empresa</a></div><div class="flist" id="alist"><div class="fcard empty">Carregando…</div></div>`;
+  app.innerHTML = `<div class="fhead"><div class="who"><div><b>Documentos para assinar</b><div class="small muted">AES, BMD, FF e vistoria enviados pela Copel</div></div><a class="btn sm ghost" href="#${S.mode === 'gestao' ? 'obras' : 'campo'}" style="text-decoration:none">← Obras</a></div></div><div style="padding:0 14px"><a href="#assinatura" class="small">✍️ Assinatura cadastrada da empresa</a></div><div class="flist" id="alist"><div class="fcard empty">Carregando…</div></div>`;
   const { L, erro } = await listarDocsC();
   if (S.view !== 'assinar') return;
   L.sort((a, b) => (a.status === 'assinado') - (b.status === 'assinado') || String(b.enviadoEm).localeCompare(String(a.enviadoEm)));
@@ -3424,6 +3538,49 @@ function pdeTexto(d) {
     `Aprovado: ${d.fiscal}`
   ].filter(Boolean).join('\n');
 }
+/** Tela no formato do "Pedido de Desligamento - Rede de Distribuição": cada campo no mesmo lugar do sistema,
+ *  com o valor pronto e um botão de copiar; o que o sistema preenche sozinho e o que o fiscal escolhe lá ficam marcados. */
+function telaPdeSistema(d) {
+  const o = getObra(d.obra), ch = (o && o.chave) || {}, dia = d.data ? DIAS_SEM[new Date(d.data + 'T12:00:00').getDay()] : '';
+  const postes = d.postes.map(k => o ? rotuloPoste(o, k).replace(/^Poste /, '') : k).join(', ');
+  const serv = d.itens && Object.keys(d.itens).some(k => k[0] !== '_') ? d.postes.map(k => `${o ? rotuloPoste(o, k) : k}: ${(d.itens[k] || []).join('; ')}`).join('\n') : (d.servicos || '');
+  const dh = (data, h) => data ? `${dBR(data)} ${h || ''}`.trim() : '';
+  // c = copiar daqui · s = o sistema preenche · e = escolher/preencher no sistema
+  const F = (rot, val, t = 'c', dica = '', larg = 1) => ({ rot, val: val == null ? '' : String(val), t: t === 'c' && !String(val == null ? '' : val).trim() ? 'e' : t, dica, larg });
+  const G = [
+    ['Cabeçalho', [F('Número PDE', '', 's', 'o sistema gera ao gravar: informe aqui embaixo'), F('Estado / Situação PDE', 'Elaboração', 's'), F('Seccional', '', 's'),
+      F('Data Solicitada (Período)', d.data ? `${dh(d.data, d.horaIni)} a ${dh(d.data, d.horaFim)}` : '', 's', 'sai da data/hora abaixo'), F('Cód. / Localidade / Município', d.municipio || (o && o.municipio)),
+      F('Organograma', '', 's')]],
+    ['Pedido de Desligamento', [F('PDE Vinculado', '', 'e', 'só se for junto com outro PDE'), F('Em Conjunto / Aproveitamento', '', 'e', 'deixe em branco se não for o caso'),
+      F('Fiscal / Solicitante', d.fiscal), F('Órgão Solicitante', '', 's', 'vem do seu usuário')]],
+    ['Itens de classificação (botão ADMS)', [F('Número PS', ch.ps || '', 'c', ch.ps ? 'PS da chave' : 'a ponte ainda não trouxe o PS da chave: busque pela chave'), F('Chave(s) Aberta(s)', d.operacional),
+      F('Alimentador Operacional', ch.alim || ''), F('Equipamento Fonte / E / EF / TC / kVA', '', 's', 'o sistema completa ao incluir a chave')]],
+    ['Simular', [F('Classificação · Prazo · UCs · DEC · Demanda', '', 's', 'clique em Simular depois de incluir a chave', 2)]],
+    ['Relação de serviços', [F('Descrição do Serviço', serv, 'c', '', 2), F('Localidade', d.municipio || (o && o.municipio)),
+      F('Manobra será executada pela Equipe Executora do Serviço?', '', 'e', 'Sim ou Não')]],
+    ['Período', [F('Data/Hora Inicial Solicitada', dh(d.data, d.horaIni)), F('Data/Hora Fim Solicitada', dh(d.data, d.horaFim)),
+      F('Dia da semana', dia, 's', 'confira'), F('Duração dos serviços', duracaoTx(d.horaIni, d.horaFim), 's', 'confira')]],
+    ['Dados da Obra', [F('Nº GFO', '', 'e', 'se houver'), F('Nº Projeto', d.projeto), F('Folha(s)', d.folhas), F('Pessoas', d.pessoas),
+      F('Obra', o ? [o.descricao, o.cliente].filter(Boolean).join(' · ') : '', 'c', '', 2), F('PEP-ODI', d.pep || (o && o.pep)), F('Perc. ODI', d.pep || (o && o.pep) ? '100' : '', 'c', 'confira'),
+      F('PEP-ODD / Perc. ODD', '', 'e', 'só se houver retirada com outro PEP'), F('SS/OS', o && o.ose), F('Serviço Poste', postes), F('Referência Aux.', '', 'e', 'opcional')]],
+    ['Tipo e motivo', [F('Tipo Desligamento', '', 'e', 'escolha na lista do sistema'), F('Motivo Desligamento', '', 'e', 'escolha na lista do sistema')]],
+    ['+Info', [F('Responsável no local', [d.encarregado, d.telefone].filter(Boolean).join(' · ')), F('Empreiteira', d.empreiteira), F('Observações', d.obs, 'c', '', 2)]]
+  ];
+  const TX = { c: 'copiar', s: 'o sistema preenche', e: 'preencher no sistema' };
+  const box = f => `<div class="psf ${f.t}" style="grid-column:span ${f.larg}"><div class="psl">${esc(f.rot)}</div>
+    <div class="psv">${f.val ? `<span>${esc(f.val)}</span>` : `<span class="muted">${esc(f.dica || TX[f.t])}</span>`}${f.t === 'c' && f.val ? `<button type="button" class="pscp" data-v="${esc(f.val)}" title="Copiar">📋</button>` : ''}</div>
+    ${f.val && f.dica ? `<div class="psd">${esc(f.dica)}</div>` : ''}</div>`;
+  const ov = document.createElement('div'); ov.className = 'ov psov'; ov.id = 'psov';
+  ov.innerHTML = `<div class="box pssys"><div class="pshd"><b>Pedido de Desligamento · Rede de Distribuição</b><span class="small">${esc(d.tipo)} · projeto ${esc(d.projeto)}</span><span style="flex:1"></span><button class="btn sm ghost" id="pstx">Copiar tudo em texto</button><button class="btn sm ghost" id="psx">Fechar</button></div>
+    <div class="psleg small"><span class="psf c"><i></i>copiar daqui (📋)</span><span class="psf s"><i></i>o sistema preenche</span><span class="psf e"><i></i>preencher/escolher no sistema</span></div>
+    ${G.map(([t, L]) => `<div class="pssec"><div class="pst">${esc(t)}</div><div class="psg">${L.map(box).join('')}</div></div>`).join('')}
+    ${d.status === 'solicitado' ? `<div class="pssec"><div class="pst">Depois de gravar no sistema</div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label class="small">Nº do ${esc(d.tipo)} gerado</label><input class="i" id="psnum" style="max-width:200px" placeholder="ex.: 2026123456"><span class="small muted">vai para o campo de aprovação ao fechar</span></div></div>` : ''}</div>`;
+  document.body.appendChild(ov);
+  const fecha = () => { const n = $('#psnum') && $('#psnum').value.trim(); if (n && $('#pnum')) $('#pnum').value = n; ov.remove() };
+  $('#psx', ov).onclick = fecha; ov.onclick = e => { if (e.target === ov) fecha() };
+  $('#pstx', ov).onclick = async () => toast(await copiarTexto(pdeTexto(d)) ? 'Texto completo copiado' : 'Não deu para copiar', !1);
+  $$('.pscp', ov).forEach(b => b.onclick = async () => { const ok = await copiarTexto(b.dataset.v); b.textContent = ok ? '✓' : '!'; b.closest('.psf').classList.add('feito'); setTimeout(() => b.textContent = '📋', 1200) });
+}
 const PDE_ST = { solicitado: ['alt', 'aguardando fiscal'], aprovado: ['ok', 'aprovado'], devolvido: ['bad', 'devolvido'], cancelado: ['', 'cancelado'] };
 const pdeChip = d => `<span class="chip ${PDE_ST[d.status] ? PDE_ST[d.status][0] : ''}">${PDE_ST[d.status] ? PDE_ST[d.status][1] : esc(d.status)}</span>`;
 const pdeResumo = () => S.sess.reduce((a, s) => { const r = (S.raw[s.pref] || {}).pde || {}; a.sol += r.solicitados || 0; a.dev += r.devolvidos || 0; a.tot += r.total || 0; return a }, { sol: 0, dev: 0, tot: 0 });
@@ -3442,7 +3599,7 @@ function folhasTx(o, keys) {
 /** Serviços do poste agrupados: retirada e instalação da mesma estrutura (S3 → S4) andam juntas. */
 function gruposPoste(o, key) {
   const p = key.startsWith('P') ? (o.postes || []).find(p => 'P' + p.n === key) : null;
-  const E = p ? p.estruturas || [] : [];
+  const E = p ? (p.estruturas || []).filter(e => !e.ex) : [];   // existente não é serviço
   if (!E.length) return [{ id: '*', rot: p ? (p.nota || (p.acao ? p.acao : 'serviços previstos no projeto')) : 'poste não previsto (descrever no complemento)', fixo: true }];
   const M = new Map();
   for (const e of E) { const pre = (String(e.t).match(/^[A-Za-z]+/) || ['#'])[0].toUpperCase(); if (!M.has(pre)) M.set(pre, { ret: [], ins: [] }); M.get(pre)[e.r ? 'ret' : 'ins'].push(e.t) }
@@ -3478,7 +3635,7 @@ function formPde(o, keys, base) {
   const s = sessObra(o); const fis = fiscaisDe(s.pref); const ult = lsGet('fisc.pdeUlt', {});
   const copel = s.papel !== 'empreiteira';   // Copel (fiscalização/manutenção) só pede DEC voluntário
   const tipos = copel ? ['DEC Voluntário'] : TIPOS_PDE;
-  const v = Object.assign({ tipo: copel ? 'DEC Voluntário' : 'PDE', fiscal: copel ? (s.responsavel || '') : ult.fiscal || '', horaIni: '08:00', horaFim: '17:00', pessoas: '', encarregado: ult.encarregado || (copel ? '' : S.nome) || '', telefone: ult.telefone || (copel ? '' : lsGet('fisc.tel', '')), operacional: '', tensao: 'MT', local: (lsGet('fisc.pdeLocal', {}) || {})[o.id] || '', obs: '' }, base || {});
+  const v = Object.assign({ tipo: copel ? 'DEC Voluntário' : 'PDE', fiscal: copel ? (s.responsavel || '') : o.fiscal || ult.fiscal || '', horaIni: '08:00', horaFim: '17:00', pessoas: '', encarregado: ult.encarregado || (copel ? '' : S.nome) || '', telefone: ult.telefone || (copel ? '' : lsGet('fisc.tel', '')), operacional: '', tensao: 'MT', local: (lsGet('fisc.pdeLocal', {}) || {})[o.id] || '', obs: '' }, base || {});
   if (!v.data || v.data < dataMinimaPde(v.tipo, s.pref)) v.data = dataMinimaPde(v.tipo, s.pref);
   const sugCh = o.chave && o.chave.chave ? o.chave : null;   // chave calculada pela ponte (topologia do GEO)
   if (!v.operacional && sugCh) v.operacional = sugCh.chave;
@@ -3492,7 +3649,7 @@ function formPde(o, keys, base) {
     ${base && base.motivo ? `<div class="note" style="background:#fee2e2;border-color:#fecaca;color:#991b1b">Devolvido pelo fiscal: ${esc(base.motivo)}</div>` : ''}
     <div class="small muted" style="margin:4px 0 8px">${esc(o.descricao || '')} · ${esc(o.municipio || '')} · ${keys.length} poste(s): ${esc(keys.map(k => rotuloPoste(o, k).replace(/^Poste /, '')).join(', '))} · folha ${esc(folhasTx(o, keys))}</div>
     <div class="row2"><div><label class="f">Tipo</label><select class="i" id="ptipo">${opt(tipos, v.tipo)}</select></div>
-      ${copel ? `<div><label class="f">Nº do DEC (se já criado)</label><input class="i" id="pnumc" placeholder="opcional"></div>` : `<div><label class="f">Fiscal</label><select class="i" id="pfis"><option value="">Selecione…</option>${opt(fis, v.fiscal)}</select></div>`}</div>
+      ${copel ? `<div><label class="f">Nº do DEC (se já criado)</label><input class="i" id="pnumc" placeholder="opcional"></div>` : (o.fiscal ? `<div><label class="f">Fiscal</label><select class="i" id="pfis" disabled><option selected>${esc(o.fiscal)}</option></select><div class="small muted">fiscal responsável pela obra</div></div>` : `<div><label class="f">Fiscal</label><select class="i" id="pfis"><option value="">Selecione…</option>${opt(fis, v.fiscal)}</select></div>`)}</div>
     <div class="row2"><div style="flex:0 0 90px"><label class="f">Rede</label><select class="i" id="pten">${opt(['MT', 'BT'], v.tensao)}</select></div><div><label class="f">Chave que desliga o trecho</label><input class="i" id="pop" value="${esc(v.operacional)}" placeholder="nº operacional da chave"></div></div>
     ${sugCh ? `<div class="small" style="background:#eff6ff;border-radius:8px;padding:6px 8px;margin-top:4px">Sugestão pela rede: <b>${esc(sugCh.chave)}</b> (trecho a ${sugCh.dist} m)${sugCh.anel && sugCh.anel.length ? ` · anel: manobra por ${sugCh.anel.map(a => esc(a.chave)).join(', ')}` : ' · radial'}. Confira no projeto.</div>` : ''}
     <label class="f">Local dos serviços (endereço e bairro)</label><input class="i" id="ploc" value="${esc(v.local)}">
@@ -3541,7 +3698,7 @@ function formPde(o, keys, base) {
 }
 /* --- Campo: meus pedidos --- */
 async function vPdesCampo(app) {
-  app.innerHTML = `<div class="fhead"><div class="who"><div><b>PDE / PLV</b><div class="small muted">Pedidos enviados ao fiscal</div></div><a class="btn sm ghost" href="#campo" style="text-decoration:none">← Obras</a></div></div><div class="flist" id="plst"><div class="fcard empty">Carregando…</div></div>`;
+  app.innerHTML = `<div class="fhead"><div class="who"><div><b>PDE / PLV</b><div class="small muted">Pedidos enviados ao fiscal</div></div><a class="btn sm ghost" href="#${S.mode === 'gestao' ? 'obras' : 'campo'}" style="text-decoration:none">← Obras</a></div></div><div class="flist" id="plst"><div class="fcard empty">Carregando…</div></div>`;
   const { L, erro } = await listarPdes(); if (S.view !== 'pdes') return;
   const ord = { devolvido: 0, solicitado: 1, aprovado: 2, cancelado: 3 };
   L.sort((a, b) => (ord[a.status] - ord[b.status]) || String(b.data).localeCompare(String(a.data)));
@@ -3555,7 +3712,7 @@ async function vPdesCampo(app) {
 let PDE_CORRIGIR = null;
 /* --- Gestão: análise do fiscal --- */
 async function vPdes(app) {
-  if (S.mode === 'campo') return vPdesCampo(app);
+  if (S.mode === 'campo' || !souCopel()) return vPdesCampo(app);
   const nomes = S.sess.filter(s => s.papel !== 'empreiteira').map(s => s.responsavel).filter(Boolean);
   app.innerHTML = `<div class="card"><div class="toolbar"><h2 style="margin:0 12px 0 0">PDE / PLV</h2>
     <select class="i" id="pst" style="width:auto"><option value="solicitado">Aguardando análise</option><option value="">Todos</option><option value="aprovado">Aprovados</option><option value="devolvido">Devolvidos</option><option value="cancelado">Cancelados</option></select>
@@ -3587,10 +3744,10 @@ function detalhePde(d) {
       ${kv('Observações', esc(d.obs))}${d.analisadoEm ? kv('Análise', `${dtBR(d.analisadoEm)} · ${esc(d.analisadoPor)}`) : ''}${d.motivo ? kv('Motivo', esc(d.motivo)) : ''}</div>
      <label class="f">Serviços a serem executados</label>${d.itens && Object.keys(d.itens).some(k => k[0] !== '_') ? `<div class="small" style="background:#f4f6f9;border-radius:8px;padding:8px">${d.postes.map(k => `<div style="margin:2px 0"><b>${esc(o ? rotuloPoste(o, k) : k)}</b>: ${esc((d.itens[k] || []).join('; '))}</div>`).join('')}${d.itens._complemento ? `<div style="margin-top:6px;white-space:pre-wrap"><b>Complemento</b>: ${esc(d.itens._complemento)}</div>` : ''}</div>`
        : `<div class="small" style="white-space:pre-wrap;background:#f4f6f9;border-radius:8px;padding:8px">${esc(d.servicos)}</div>`}
-     ${d.status === 'aprovado' ? `<button class="btn sm ghost" id="pcopy" style="width:100%;margin-top:12px">📋 Copiar PDE pronto (modelo do MIT 160806)</button>` : ''}
+     ${d.status === 'aprovado' ? `<button class="btn sm ghost" id="pcopy" style="width:100%;margin-top:12px">📋 Preencher no sistema (campo a campo)</button>` : ''}
      ${d.status === 'devolvido' ? `<div class="small" style="background:#fdf0ee;border-radius:10px;padding:10px;margin-top:12px">Devolvido à empreiteira. Aguardando a correção: quando ela reenviar, o pedido volta para aprovação.</div>` : ''}
      ${d.status === 'solicitado' ? `<div style="background:#f4f6f9;border-radius:10px;padding:10px;margin-top:12px">
-       <button class="btn sm ghost" id="pcopy" style="width:100%;margin-bottom:8px">📋 Copiar PDE pronto (modelo do MIT 160806)</button>
+       <button class="btn sm ghost" id="pcopy" style="width:100%;margin-bottom:8px">📋 Preencher no sistema (campo a campo)</button>
        <label class="f" style="margin-top:0">Nº do ${esc(d.tipo)} criado no sistema *</label><input class="i" id="pnum" placeholder="obrigatório: o encarregado usa para ligar na central">
        ${d.tipo === 'PDE' ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="pcpx"> Desligamento complexo (pede ${prazos(d.pref).prazoComplexo} dias úteis)</label><div id="pcpxn"></div>` : ''}
        <button class="btn pri" id="papr" style="width:100%;margin-top:10px">✔️ Aprovar</button>
@@ -3601,7 +3758,7 @@ function detalhePde(d) {
   if (o) { FOLHA = folhaDe(o, d.postes[0]); const sel = new Set(d.postes); VIEWER = montarPlanta(o, { decorar: L => L.map(m => Object.assign({}, m, { cls: (m.cls || '') + (sel.has(m.key) ? ' pdesel' : ' dim') })), onMarker: () => { } }) }
   const s = sessDe(d.pref);
   const acao = async (b, req) => { b.disabled = true; try { await api(s, 'analisarPde', Object.assign({ id: d.id }, req)); closeLayer(); toast(req.decisao === 'aprovar' ? 'Pedido aprovado' : 'Pedido devolvido à empreiteira'); await sincronizar(); vPdes($('#app')) } catch (e) { toast(msgServidor(e), 1); b.disabled = false } };
-  $('#pcopy') && ($('#pcopy').onclick = async () => toast(await copiarTexto(pdeTexto(d)) ? 'PDE copiado: cole no sistema de programação' : 'Não deu para copiar', !1));
+  $('#pcopy') && ($('#pcopy').onclick = () => telaPdeSistema(d));
   // complexo: 15 dias úteis contados do pedido; fora disso, oferece devolver já pedindo a nova data
   const minCpx = () => somarUteis(String(d.solicitadoEm || '').slice(0, 10) || hoje(), prazos(d.pref).prazoComplexo, prazos(d.pref).feriadosExtras);
   const devNova = m => `<div class="note" style="margin-top:8px;background:#fee2e2;border-color:#fecaca;color:#991b1b">Complexo pede a data a partir de <b>${dBR(m)}</b>; o pedido é para ${dBR(d.data)}.<button class="btn sm" id="pdevn" style="margin-top:8px;width:100%;background:var(--bad);color:#fff">Devolver pedindo nova data a partir de ${dBR(m)}</button></div>`;
