@@ -1,6 +1,8 @@
 {
- "versao": "1.50.2",
+ "versao": "1.51.0",
  "mudancas": [
+  "Fiscal responsável pela obra: o gestor escolhe ao empenhar (obrigatório) e pode trocar em Editar dados. Todo PDE/PLV da obra vai para ele (a empreiteira não escolhe mais). Obras antigas ganham sozinhas o fiscal dos PDEs que já tiveram.",
+  "Ativas: coluna Fiscal e filtro “Só as minhas” (o fiscal já abre assim), por fiscal (férias, substituição) ou “Sem fiscal definido”.",
   "Empreiteira vê a rede de 1 km (MT, BT, chaves, trafos) das obras dela, no mapa e no cartão Rede da obra.",
   "Vão mostra o nome do cabo (tabela do Anexo II: condutores padronizados e não padronizados); em “lançado outro cabo”, a lista já sugere os cabos.",
   "Empreiteira no PC: mesma cara da Copel (menu lateral com Início, Painel, Mapa, Ativas, Histórico, PDE/PLV, Assinaturas e Equipe), só com as obras dela; na obra, botão “📍 Registrar em campo”. No celular continua a tela simples.",

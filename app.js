@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.50.2';
+const VERSAO_APP = '1.51.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -769,24 +769,30 @@ function desenharGrafico(el,obras){
 }
 
 /* ---------- lista de obras ---------- */
-let FILT = { q: '', emp: '', st: 'ativa' };
+let FILT = { q: '', emp: '', st: 'ativa', fis: null };
+const meusNomes = () => S.sess.filter(s => s.papel !== 'empreiteira').map(s => normNome(s.responsavel)).filter(Boolean);
 function vObras(app) {
   const base = obrasVisiveis();
   const emps = [...new Set(base.map(o => o.empreiteira).filter(Boolean))].sort();
+  const fiss = [...new Set(base.map(o => o.fiscal).filter(Boolean))].sort();
+  // fiscal abre já em "Só as minhas" (troca para outro fiscal em férias etc.); a escolha fica guardada
+  if (FILT.fis == null) FILT.fis = lsGet('fisc.filtroFiscal', S.sess.some(s => s.papel === 'fiscal') && meusNomes().length ? '@meus' : '');
   app.innerHTML = `<div class="card"><div class="toolbar"><h2 style="margin:0 12px 0 0">Obras</h2>
     <input class="i" id="fq" placeholder="Buscar projeto, cliente, município…" value="${esc(FILT.q)}" style="min-width:240px">
     ${filtroDivHtml()}
     ${souCopel() ? `<select class="i" id="fe"><option value="">Todas as empreiteiras</option>${emps.map(e => `<option ${FILT.emp === e ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>` : ''}
+    ${souCopel() ? `<select class="i" id="ffis" style="width:auto"><option value="">Todos os fiscais</option>${meusNomes().length ? `<option value="@meus" ${FILT.fis === '@meus' ? 'selected' : ''}>Só as minhas</option>` : ''}${fiss.map(f => `<option ${FILT.fis === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}<option value="@sem" ${FILT.fis === '@sem' ? 'selected' : ''}>Sem fiscal definido</option></select>` : ''}
     <a class="btn ghost sm" href="#historico" style="text-decoration:none">Ver concluídas (histórico)</a>
     <span style="flex:1"></span>${souGestor() ? `<a class="btn pri" href="#nova" style="text-decoration:none">+ Empenhar obra</a>` : ''}</div><div id="tb"></div></div>`;
   ligarFiltroDiv();
   const draw = () => {
     const q = FILT.q.toLowerCase();
-    const L = base.filter(o => (!FILT.emp || o.empreiteira === FILT.emp) && (!FILT.st || (FILT.st === 'ativa' ? (o.status !== 'concluida' && o.status !== 'cancelada') : o.status === FILT.st)) && (!q || [o.projeto, o.pep, o.cliente, o.descricao, o.municipio, o.local, o.aes].join(' ').toLowerCase().includes(q)))
+    const meus = meusNomes(), okFis = o => !FILT.fis || (FILT.fis === '@meus' ? meus.includes(normNome(o.fiscal)) : FILT.fis === '@sem' ? !o.fiscal : o.fiscal === FILT.fis);
+    const L = base.filter(o => okFis(o) && (!FILT.emp || o.empreiteira === FILT.emp) && (!FILT.st || (FILT.st === 'ativa' ? (o.status !== 'concluida' && o.status !== 'cancelada') : o.status === FILT.st)) && (!q || [o.projeto, o.pep, o.cliente, o.descricao, o.municipio, o.local, o.aes].join(' ').toLowerCase().includes(q)))
       .sort((a, b) => (b.criadoEm || '').localeCompare(a.criadoEm || ''));
-    $('#tb').innerHTML = L.length ? `<div style="overflow:auto"><table><thead><tr><th>Projeto</th><th>Obra / cliente</th>${S.sess.length > 1 ? '<th>Divisão</th>' : ''}<th>Município</th><th>Empreiteira</th><th class="n">US</th><th>Etapa</th><th class="n">Postes</th><th style="width:150px">Avanço</th><th class="n">Medido</th><th>Prazo</th><th>Último registro</th></tr></thead><tbody>${L.map(o => {
+    $('#tb').innerHTML = L.length ? `<div style="overflow:auto"><table><thead><tr><th>Projeto</th><th>Obra / cliente</th>${S.sess.length > 1 ? '<th>Divisão</th>' : ''}<th>Município</th><th>Empreiteira</th>${souCopel() ? '<th>Fiscal</th>' : ''}<th class="n">US</th><th>Etapa</th><th class="n">Postes</th><th style="width:150px">Avanço</th><th class="n">Medido</th><th>Prazo</th><th>Último registro</th></tr></thead><tbody>${L.map(o => {
       const I = S.idx[o.id]; const d = diasAte(o.prazo);
-      return `<tr class="cl" data-o="${esc(o.id)}"><td><b>${esc(o.projeto)}</b>${o.pep ? `<div class="small muted">PEP ${esc(o.pep)}</div>` : ''}</td><td>${esc(o.descricao || '')}<div class="small muted">${esc(o.cliente || '')}</div></td>${S.sess.length > 1 ? `<td>${esc((sessObra(o) || {}).div || '')}</td>` : ''}<td>${esc(o.municipio || '—')}</td><td>${esc(o.empreiteira || '—')}</td><td class="n">${fmt(o.us)}</td><td>${etapaChip(I)}</td><td class="n">${I.exec}/${I.tot}</td>
+      return `<tr class="cl" data-o="${esc(o.id)}"><td><b>${esc(o.projeto)}</b>${o.pep ? `<div class="small muted">PEP ${esc(o.pep)}</div>` : ''}</td><td>${esc(o.descricao || '')}<div class="small muted">${esc(o.cliente || '')}</div></td>${S.sess.length > 1 ? `<td>${esc((sessObra(o) || {}).div || '')}</td>` : ''}<td>${esc(o.municipio || '—')}</td><td>${esc(o.empreiteira || '—')}</td>${souCopel() ? `<td>${o.fiscal ? esc(o.fiscal) : '<span class="muted">—</span>'}</td>` : ''}<td class="n">${fmt(o.us)}</td><td>${etapaChip(I)}</td><td class="n">${I.exec}/${I.tot}</td>
       <td><div style="display:flex;gap:8px;align-items:center"><div class="bar" style="flex:1"><i class="b-ok" style="width:${I.ok / (I.tot || 1) * 100}%"></i><i class="b-alt" style="width:${I.alt / (I.tot || 1) * 100}%"></i><i class="b-bad" style="width:${I.bad / (I.tot || 1) * 100}%"></i></div><span class="pct">${fmt1(I.pct * 100)}%</span></div></td><td class="n"><b>${fmt1(I.pctFis * 100)}%</b><div class="small muted">${fmt(I.usMed)} US</div></td>
       <td>${dBR(o.prazo)}${d != null && I.pct < 1 && o.status !== 'concluida' ? (d < 0 ? ` <span class="chip bad">${-d} d atrasada</span>` : d <= 10 ? ` <span class="chip alt">${d} d</span>` : '') : ''}</td><td>${I.ultimo ? dtBR(I.ultimo) : '<span class="muted">—</span>'}</td></tr>`
     }).join('')}</tbody></table></div>`
@@ -794,6 +800,7 @@ function vObras(app) {
     $$('[data-o]', app).forEach(el => el.onclick = () => go('obra-' + el.dataset.o));
   };
   $('#fq').oninput = e => { FILT.q = e.target.value; draw() }; $('#fe') && ($('#fe').onchange = e => { FILT.emp = e.target.value; draw() });
+  $('#ffis') && ($('#ffis').onchange = e => { FILT.fis = e.target.value; lsSet('fisc.filtroFiscal', FILT.fis); draw() });
   draw();
 }
 
@@ -963,7 +970,7 @@ function renderObraSide() {
     ${hist && o.encerramento ? `<div class="small muted" style="margin-top:6px">Encerramento: ${esc(o.encerramento)}</div>` : ''}</div>
    <div class="card" data-tab="dados"><h3>Dados do empenho</h3><div class="kv">
     ${S.sess.length > 1 ? `<b>Divisão</b><span>${esc((sessObra(o) || {}).div || '')}</span>` : ''}
-    ${(() => { const t = tipoRedeObra(o); return t ? `<b>Rede</b><span><span class="chip">${t.tx}</span> <span class="small muted">${t.r ? [t.r.bt && fmt1(t.r.bt * 1000) + ' m BT', t.r.mt && fmt1(t.r.mt * 1000) + ' m MT', t.r.btmt && fmt1(t.r.btmt * 1000) + ' m MT+BT', t.r.tensao, t.r.tipo].filter(Boolean).join(' · ') : 'pelas estruturas do PDF'}</span></span>` : '' })()}<b>PEP</b><span>${esc(o.pep || '—')}${simObra(o) && simObra(o).pep_status ? ` <span class="chip ${String(simObra(o).pep_status).toUpperCase() === 'CANC' ? 'bad' : ''}">${esc(simObra(o).pep_status)}</span>` : ''}</span><b>Empreiteira</b><span>${esc(o.empreiteira || '—')}</span><b>Encarregado</b><span>${esc(o.encarregado || 'toda a equipe (sem despacho)')}</span><b>AES</b><span>${esc(o.aes || '—')}</span><b>US</b><span>${fmt(o.us)}</span>
+    ${(() => { const t = tipoRedeObra(o); return t ? `<b>Rede</b><span><span class="chip">${t.tx}</span> <span class="small muted">${t.r ? [t.r.bt && fmt1(t.r.bt * 1000) + ' m BT', t.r.mt && fmt1(t.r.mt * 1000) + ' m MT', t.r.btmt && fmt1(t.r.btmt * 1000) + ' m MT+BT', t.r.tensao, t.r.tipo].filter(Boolean).join(' · ') : 'pelas estruturas do PDF'}</span></span>` : '' })()}<b>PEP</b><span>${esc(o.pep || '—')}${simObra(o) && simObra(o).pep_status ? ` <span class="chip ${String(simObra(o).pep_status).toUpperCase() === 'CANC' ? 'bad' : ''}">${esc(simObra(o).pep_status)}</span>` : ''}</span><b>Empreiteira</b><span>${esc(o.empreiteira || '—')}</span><b>Fiscal</b><span>${esc(o.fiscal || '— (definir em Editar dados)')}</span><b>Encarregado</b><span>${esc(o.encarregado || 'toda a equipe (sem despacho)')}</span><b>AES</b><span>${esc(o.aes || '—')}</span><b>US</b><span>${fmt(o.us)}</span>
     <b>Empenho</b><span>${dBR(o.empenhoEm)}</span><b>Prazo</b><span>${dBR(o.prazo)}${d != null && I.pct < 1 ? ` <span class="chip ${d < 0 ? 'bad' : d <= 10 ? 'alt' : ''}">${d < 0 ? -d + ' d atrasada' : d + ' d'}</span>` : ''}</span>
     <b>Cliente</b><span>${esc(o.cliente || '—')}</span><b>Local</b><span>${esc(o.local || '—')}</span><b>Município</b><span>${esc(o.municipio || '—')}</span><b>Localização</b><span>${esc(LOC_TX[o.locOrigem] || o.locOrigem || '—')}${o.lat && o.lon ? ` · <a href="https://www.google.com/maps?q=${+o.lat},${+o.lon}" target="_blank" rel="noopener">abrir no mapa</a>` : ''}</span>
     <b>OSE</b><span>${esc(o.ose || '—')}</span><b>Projetista</b><span>${esc(o.projetista || '—')}</span><b>Status</b><span>${o.status === 'concluida' ? '<span class="chip ok">concluída</span>' : '<span class="chip or">em andamento</span>'}</span>
@@ -1081,6 +1088,7 @@ function formCampos(o, emps, divs) {
    <datalist id="dlmun">${PRMAP.c.map(c => `<option value="${esc(c[0])}">`).join('')}</datalist>
    <div style="border-top:1px solid var(--ln);margin:14px 0 2px"></div>
    <label class="f">Empreiteira *</label><div id="empbox">${empCampoHtml(o.pref || (divs && divs[0] && divs[0].pref), o.empreiteira, emps)}</div>
+   <label class="f">Fiscal responsável *</label>${(() => { const F = fiscaisDe(o.pref || (divs && divs[0] && divs[0].pref) || (S.sess[0] || {}).pref); return `<select class="i" name="fiscal"><option value="">Selecione…</option>${[...new Set([...F, o.fiscal].filter(Boolean))].map(f => `<option ${o.fiscal === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select>${F.length ? '' : '<div class="small muted">Nenhum fiscal com chave de acesso ativa na aba de chaves.</div>'}` })()}
    <label class="f">PEP</label><input class="i" name="pep" value="${esc(o.pep || '')}" placeholder="Elemento PEP do projeto no SAP" autocapitalize="characters">
    <div class="row2"><div><label class="f">AES</label><input class="i" name="aes" value="${esc(o.aes || '')}"></div><div><label class="f">US *</label><input class="i" name="us" type="number" min="0" step="any" value="${o.us ?? ''}"></div></div>
    <div class="row2"><div><label class="f">Data do empenho</label><input class="i" name="empenhoEm" type="date" value="${esc(o.empenhoEm || hoje())}"></div><div><label class="f">Prazo de execução</label><input class="i" name="prazo" type="date" value="${esc(o.prazo || '')}"></div></div>`;
@@ -1463,6 +1471,7 @@ async function salvarNova() {
   const N = NOVA; const v = lerForm($('#nf')); const sst = $('#sst');
   if (!v.projeto) { toast('Informe o número do projeto', 1); return }
   if (!v.empreiteira) { toast('Informe a empreiteira', 1); return }
+  if (!v.fiscal) { toast('Escolha o fiscal responsável pela obra', 1); return }
   if (v.us == null) { toast('Informe as US da obra', 1); return }
   if (!N.postes.length) { toast('Marque pelo menos um poste na planta', 1); return }
   const s = sessDe(v.pref || N.campos.pref); delete v.pref;
@@ -3583,7 +3592,7 @@ function formPde(o, keys, base) {
   const s = sessObra(o); const fis = fiscaisDe(s.pref); const ult = lsGet('fisc.pdeUlt', {});
   const copel = s.papel !== 'empreiteira';   // Copel (fiscalização/manutenção) só pede DEC voluntário
   const tipos = copel ? ['DEC Voluntário'] : TIPOS_PDE;
-  const v = Object.assign({ tipo: copel ? 'DEC Voluntário' : 'PDE', fiscal: copel ? (s.responsavel || '') : ult.fiscal || '', horaIni: '08:00', horaFim: '17:00', pessoas: '', encarregado: ult.encarregado || (copel ? '' : S.nome) || '', telefone: ult.telefone || (copel ? '' : lsGet('fisc.tel', '')), operacional: '', tensao: 'MT', local: (lsGet('fisc.pdeLocal', {}) || {})[o.id] || '', obs: '' }, base || {});
+  const v = Object.assign({ tipo: copel ? 'DEC Voluntário' : 'PDE', fiscal: copel ? (s.responsavel || '') : o.fiscal || ult.fiscal || '', horaIni: '08:00', horaFim: '17:00', pessoas: '', encarregado: ult.encarregado || (copel ? '' : S.nome) || '', telefone: ult.telefone || (copel ? '' : lsGet('fisc.tel', '')), operacional: '', tensao: 'MT', local: (lsGet('fisc.pdeLocal', {}) || {})[o.id] || '', obs: '' }, base || {});
   if (!v.data || v.data < dataMinimaPde(v.tipo, s.pref)) v.data = dataMinimaPde(v.tipo, s.pref);
   const sugCh = o.chave && o.chave.chave ? o.chave : null;   // chave calculada pela ponte (topologia do GEO)
   if (!v.operacional && sugCh) v.operacional = sugCh.chave;
@@ -3597,7 +3606,7 @@ function formPde(o, keys, base) {
     ${base && base.motivo ? `<div class="note" style="background:#fee2e2;border-color:#fecaca;color:#991b1b">Devolvido pelo fiscal: ${esc(base.motivo)}</div>` : ''}
     <div class="small muted" style="margin:4px 0 8px">${esc(o.descricao || '')} · ${esc(o.municipio || '')} · ${keys.length} poste(s): ${esc(keys.map(k => rotuloPoste(o, k).replace(/^Poste /, '')).join(', '))} · folha ${esc(folhasTx(o, keys))}</div>
     <div class="row2"><div><label class="f">Tipo</label><select class="i" id="ptipo">${opt(tipos, v.tipo)}</select></div>
-      ${copel ? `<div><label class="f">Nº do DEC (se já criado)</label><input class="i" id="pnumc" placeholder="opcional"></div>` : `<div><label class="f">Fiscal</label><select class="i" id="pfis"><option value="">Selecione…</option>${opt(fis, v.fiscal)}</select></div>`}</div>
+      ${copel ? `<div><label class="f">Nº do DEC (se já criado)</label><input class="i" id="pnumc" placeholder="opcional"></div>` : (o.fiscal ? `<div><label class="f">Fiscal</label><select class="i" id="pfis" disabled><option selected>${esc(o.fiscal)}</option></select><div class="small muted">fiscal responsável pela obra</div></div>` : `<div><label class="f">Fiscal</label><select class="i" id="pfis"><option value="">Selecione…</option>${opt(fis, v.fiscal)}</select></div>`)}</div>
     <div class="row2"><div style="flex:0 0 90px"><label class="f">Rede</label><select class="i" id="pten">${opt(['MT', 'BT'], v.tensao)}</select></div><div><label class="f">Chave que desliga o trecho</label><input class="i" id="pop" value="${esc(v.operacional)}" placeholder="nº operacional da chave"></div></div>
     ${sugCh ? `<div class="small" style="background:#eff6ff;border-radius:8px;padding:6px 8px;margin-top:4px">Sugestão pela rede: <b>${esc(sugCh.chave)}</b> (trecho a ${sugCh.dist} m)${sugCh.anel && sugCh.anel.length ? ` · anel: manobra por ${sugCh.anel.map(a => esc(a.chave)).join(', ')}` : ' · radial'}. Confira no projeto.</div>` : ''}
     <label class="f">Local dos serviços (endereço e bairro)</label><input class="i" id="ploc" value="${esc(v.local)}">

@@ -7,11 +7,11 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.38';
+const VERSAO_SERVIDOR = '1.39';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
-  'postes', 'criadoPor', 'criadoEm', 'atualizadoEm', 'concluidaEm', 'resumo', 'pep', 'encerramento', 'folhas', 'chave', 'rede', 'desenho', 'projGeo', 'locLink', 'encarregado'];
+  'postes', 'criadoPor', 'criadoEm', 'atualizadoEm', 'concluidaEm', 'resumo', 'pep', 'encerramento', 'folhas', 'chave', 'rede', 'desenho', 'projGeo', 'locLink', 'encarregado', 'fiscal'];
 const COLS_REGS = ['id', 'obra', 'poste', 'tipo', 'alt', 'obs', 'fotoId', 'lat', 'lon', 'gpsOrigem', 'precisao', 'dataExec',
   'marcadoEm', 'recebidoEm', 'nome', 'empresa', 'x', 'y', 'invalido', 'invalidadoPor', 'alteradoEm', 'folha'];
 const COLS_DOCS = ['id', 'obra', 'projeto', 'pep', 'empreiteira', 'tipo', 'nome', 'pdfId', 'hash', 'enviadoPor', 'enviadoEm', 'status',
@@ -121,7 +121,7 @@ function normFuncao(v, empresa) {
 /** Grupo de permissão (gestor / fiscal / empreiteira) — é o que as regras do servidor checam. */
 function normPapel(v, empresa) { return GRUPO_FUNCAO[normFuncao(v, empresa)]; }
 const EDITAVEIS_OBRA = ['ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us', 'empenhoEm',
-  'prazo', 'lat', 'lon', 'locOrigem', 'postes', 'pep', 'desenho', 'locLink'];
+  'prazo', 'lat', 'lon', 'locOrigem', 'postes', 'pep', 'desenho', 'locLink', 'fiscal'];
 const TIPOS_EXEC = ['conforme', 'alterado', 'nao', 'novo'];
 const TIPOS_FISC = ['aprovado', 'reprovado'];
 const TIPOS_FOTO = ['foto', 'cabo', 'cabonao'];   // só foto do poste / cabo lançado no vão (V:a-b): não mudam o status do poste
@@ -204,6 +204,9 @@ function garantirEstrutura() {
   if (cfg.feriadosExtras === undefined) salvarConfig('feriadosExtras', '');
   // nº de projeto lido com letra grudada (ex.: 1756608I) volta aos 7 dígitos: senão a ponte não acha na simulação
   ler('obras').forEach(function (o) { const n = numProjeto(o.projeto); if (n !== String(o.projeto || '')) atualizarLinha('obras', o.id, { projeto: n }); });
+  // fiscal responsável: obra antiga sem fiscal recebe o fiscal que mais aparece nos PDE/PLV dela
+  const fisPde = {}; ler('pde').forEach(function (d) { if (d.obra && d.fiscal) { const m = fisPde[d.obra] = fisPde[d.obra] || {}; m[d.fiscal] = (m[d.fiscal] || 0) + 1; } });
+  ler('obras').forEach(function (o) { const m = fisPde[o.id]; if (!String(o.fiscal || '').trim() && m) atualizarLinha('obras', o.id, { fiscal: Object.keys(m).sort(function (a, b) { return m[b] - m[a]; })[0] }); });
   PropertiesService.getScriptProperties().setProperty('estrutura', VERSAO_SERVIDOR);
 }
 function estruturaEmDia() {
@@ -1314,6 +1317,7 @@ function solicitarPde(p, req) {
   if (!o) return { ok: false, erro: 'obra não encontrada ou já encerrada' };
   if (!copel && norm(o.empreiteira) !== norm(p.empresa)) return { ok: false, erro: 'esta obra não é da sua empresa' };
   if (copel && !d.fiscal) d.fiscal = p.responsavel || '';
+  if (!copel && String(o.fiscal || '').trim()) d.fiscal = o.fiscal;   // obra com fiscal responsável: o pedido vai sempre para ele
   const falta = [];
   if (TIPOS_PDE.indexOf(d.tipo) < 0) falta.push('tipo');
   if (!d.postes || !d.postes.length) falta.push('postes');
