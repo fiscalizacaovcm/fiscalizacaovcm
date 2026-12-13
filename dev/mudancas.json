@@ -1,12 +1,13 @@
 {
- "versao": "1.44.1",
+ "versao": "1.45.0",
  "mudancas": [
-  "Aba Dados da obra: nova linha “Localização” (de onde veio o ponto e link para abrir no Google Maps).",
-  "Página da obra mais simples: o painel da direita virou abas — Resumo, Campo, Projeto, Docs, BDO e Dados — sem precisar rolar a tela toda. A planta fica sempre à esquerda.",
-  "Resumo: avanço, fiscalização, empreiteira, prazo, local, chave e uma lista do que pede ação (modificações aguardando, postes para fiscalizar, não executados, prazo vencido, falta o ponto do projeto). Clicar leva direto à aba certa.",
-  "Clicar num poste da planta abre a aba Campo com os registros dele; os números nas abas mostram quantos itens há em cada uma.",
-  "Rede “perdida”: quando o PDF não teve o QR lido no empenho, a obra ficava só com o município e a ponte usava o GPS dos registros de campo — que podiam ter sido feitos longe da obra (teste no escritório). A rede e a chave saíam no lugar errado.",
-  "Agora o GPS dos registros só vale se estiver a menos de 30 km do município da obra.",
-  "Cartão Rede (página da obra): mostra de onde vem a localização e, se não for o ponto do projeto, o botão “Ler a localização do QR code do PDF”. Gravou, a ponte refaz a rede e a chave na próxima rodada."
+  "Projeto → cartão Rede: novo botão “📍 Encaixar à mão (2 postes)”. Toque num poste da planta, depois onde ele fica no satélite; repita com um poste da outra ponta. O app posiciona o projeto inteiro, mostra o vão médio para conferir e deixa arrastar os marcadores. Vale até alguém refazer (“Voltar ao encaixe automático”).",
+  "Encaixe automático que jogou poste a mais de 5 km da obra (ex.: GPS de registros de teste) não aparece mais no mapa: a ponte refaz. GPS de poste a mais de 5 km do ponto da obra não entra no encaixe.",
+  "Rede gigante gravada por ponte antiga (mais de 25 mil postes) volta para a fila e é refeita só com 1 km.",
+  "PDE/PLV devolvido não pode mais ser aprovado pelo fiscal: aguarda a empreiteira corrigir e reenviar (antes dava para aprovar por cima da devolução).",
+  "Nº do projeto lido do PDF com letra grudada (ex.: 1756608I) volta para os 7 dígitos, nas obras novas e nas que já existem; a ponte passa a achar a simulação dessas obras.",
+  "PEP cancelado no SAP (CANC): sai da fila da ponte e a obra mostra o aviso no Resumo para conferir se deve ser encerrada.",
+  "Login mais rápido: o servidor já devolve os dados junto com o login (1 ida a menos) e cada aba da planilha é lida uma vez só por pedido.",
+  "Ponte: base semanal da rede no PC (domingo 02h), recorte de 1 km sai dela sem consultar o Denodo; corrigido erro que marcava ERRO em toda obra com projeto encaixado."
  ]
 }

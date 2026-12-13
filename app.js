@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.44.1';
+const VERSAO_APP = '1.45.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -153,6 +153,7 @@ function montar() {
 }
 const qtdHistorico = () => S.sess.filter(s => !S.divFiltro || s.pref === S.divFiltro).reduce((n, s) => n + ((S.raw[s.pref] || {}).qtdHistorico || 0), 0);
 
+const PRE_DADOS = {};   // dados que já vieram junto com o login
 async function sincronizar(op) {
   if (!S.sess.length) return;
   if (S.carregando) { S.denovo = true; return }
@@ -165,7 +166,7 @@ async function sincronizar(op) {
     if (raw.dono && raw.dono !== s.chave) { raw = S.raw[s.pref] = cacheVazio() }
     raw.dono = s.chave;
     try {
-      const d = await api(s, 'dados', raw.desde && !completo ? { desde: raw.desde } : {});
+      const d = PRE_DADOS[s.pref] || await api(s, 'dados', raw.desde && !completo ? { desde: raw.desde } : {}); delete PRE_DADOS[s.pref];
       if (d.docs && JSON.stringify(d.docs) !== JSON.stringify(raw.docs)) { raw.docs = d.docs; mudou = true; docsMudaram() }
       if (d.pde && JSON.stringify(d.pde) !== JSON.stringify(raw.pde)) { raw.pde = d.pde; mudou = true }
       if (d.sim && JSON.stringify(d.sim) !== JSON.stringify(raw.sim)) { raw.sim = d.sim; mudou = true }
@@ -359,7 +360,8 @@ function vLogin(app, adicionando) {
     if (sessDe(d.pref)) { msg.textContent = `Você já está conectado à ${d.sigla}.`; return }
     $('#entrar').disabled = true; msg.textContent = 'Verificando…';
     try {
-      const j = await api({ url: d.url, chave: c }, 'login');
+      const j = await api({ url: d.url, chave: c }, 'login', { comDados: 1 });
+      if (j.dados && j.dados.ok !== false) PRE_DADOS[d.pref] = j.dados;
       S.sess.push({ pref: d.pref, div: j.perfil.divisao || d.sigla, url: d.url, chave: c, papel: j.perfil.papel, funcao: j.perfil.funcao, empresa: j.perfil.empresa, responsavel: j.perfil.responsavel });
       salvarSess();
       garantirNome();
@@ -924,7 +926,7 @@ function renderObraSide() {
     ${hist && o.encerramento ? `<div class="small muted" style="margin-top:6px">Encerramento: ${esc(o.encerramento)}</div>` : ''}</div>
    <div class="card" data-tab="dados"><h3>Dados do empenho</h3><div class="kv">
     ${S.sess.length > 1 ? `<b>Divisão</b><span>${esc((sessObra(o) || {}).div || '')}</span>` : ''}
-    <b>PEP</b><span>${esc(o.pep || '—')}</span><b>Empreiteira</b><span>${esc(o.empreiteira || '—')}</span><b>Encarregado</b><span>${esc(o.encarregado || 'toda a equipe (sem despacho)')}</span><b>AES</b><span>${esc(o.aes || '—')}</span><b>US</b><span>${fmt(o.us)}</span>
+    <b>PEP</b><span>${esc(o.pep || '—')}${simObra(o) && simObra(o).pep_status ? ` <span class="chip ${String(simObra(o).pep_status).toUpperCase() === 'CANC' ? 'bad' : ''}">${esc(simObra(o).pep_status)}</span>` : ''}</span><b>Empreiteira</b><span>${esc(o.empreiteira || '—')}</span><b>Encarregado</b><span>${esc(o.encarregado || 'toda a equipe (sem despacho)')}</span><b>AES</b><span>${esc(o.aes || '—')}</span><b>US</b><span>${fmt(o.us)}</span>
     <b>Empenho</b><span>${dBR(o.empenhoEm)}</span><b>Prazo</b><span>${dBR(o.prazo)}${d != null && I.pct < 1 ? ` <span class="chip ${d < 0 ? 'bad' : d <= 10 ? 'alt' : ''}">${d < 0 ? -d + ' d atrasada' : d + ' d'}</span>` : ''}</span>
     <b>Cliente</b><span>${esc(o.cliente || '—')}</span><b>Local</b><span>${esc(o.local || '—')}</span><b>Município</b><span>${esc(o.municipio || '—')}</span><b>Localização</b><span>${esc(LOC_TX[o.locOrigem] || o.locOrigem || '—')}${o.lat && o.lon ? ` · <a href="https://www.google.com/maps?q=${+o.lat},${+o.lon}" target="_blank" rel="noopener">abrir no mapa</a>` : ''}</span>
     <b>OSE</b><span>${esc(o.ose || '—')}</span><b>Projetista</b><span>${esc(o.projetista || '—')}</span><b>Status</b><span>${o.status === 'concluida' ? '<span class="chip ok">concluída</span>' : '<span class="chip or">em andamento</span>'}</span>
@@ -979,6 +981,8 @@ function abasObra(o, side, hist, nRegs) {
   if (!hist && podeFiscalizar(o) && aFiscalizar(o).length) pend.push(['resumo', `${aFiscalizar(o).length} poste(s) executado(s) para fiscalizar`]);
   if (I.bad) pend.push(['campo', `${I.bad} poste(s) não executado(s)`]);
   if (d != null && d < 0 && I.pct < 1) pend.push(['dados', `prazo vencido há ${-d} dia(s)`]);
+  const pepSt = String((simObra(o) || {}).pep_status || '').toUpperCase();
+  if (pepSt === 'CANC' && !hist && souCopel()) pend.push(['dados', 'PEP cancelado no SAP: confira se a obra deve ser encerrada']);
   if (!['qr', 'link', 'utm', 'coordenada'].includes(o.locOrigem) && souCopel() && !hist) pend.push(['projeto', 'sem o ponto do projeto: rede e chave podem estar no lugar errado']);
   const res = $('[data-tab="resumo"]', side);
   res.insertAdjacentHTML('beforeend', `<div class="oresumo">
@@ -1941,6 +1945,94 @@ function infoMarcaMod(k) {
   return true;
 }
 
+/* ---------- encaixe do projeto no mapa à mão: 2 postes da planta marcados no satélite ---------- */
+async function encaixeManual(o) {
+  const Lf = await carregarLeaflet();
+  const cont = {}; (o.postes || []).forEach(p => cont[p.f || 0] = (cont[p.f || 0] || 0) + 1);
+  let fe = +Object.keys(cont).sort((a, b) => cont[b] - cont[a])[0] || 0, pares = [], esperando = null, vw = null;
+  openLayer(`<div class="ov enc" id="encov"><div class="encbox">
+    <div class="enchd"><b>Encaixar o projeto ${esc(o.projeto)} no mapa</b><span style="flex:1"></span><button class="btn sm ghost" id="encx">Fechar</button></div>
+    <div class="encpasso" id="encpasso"></div>
+    <div class="encgrid"><div id="encvw"></div><div id="encmap"></div></div>
+    <div class="encft"><span id="encinfo" class="small muted" style="flex:1"></span><button class="btn sm ghost" id="encre">Recomeçar</button><button class="btn sm pri" id="encok" disabled>Salvar encaixe</button></div></div></div>`);
+  const fecha = () => { try { mp.remove() } catch (e) { } closeLayer() };
+  $('#encx').onclick = fecha;
+  // mapa (satélite por padrão; a rede de 1 km por cima ajuda a achar o poste certo)
+  const mp = Lf.map('encmap', { zoomControl: false, zoomSnap: .5, maxZoom: 20 }); Lf.control.zoom({ position: 'bottomright' }).addTo(mp);
+  const sat = Lf.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 17, attribution: 'Esri World Imagery' }).addTo(mp);
+  const ruas = Lf.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 19, attribution: '© OpenStreetMap' });
+  Lf.control.layers({ 'Satélite': sat, 'Mapa': ruas }, null, { position: 'topright' }).addTo(mp);
+  const pt = posObra(o), PG = o.projGeo && o.projGeo.postes ? o.projGeo.postes : null;
+  if (PG) mp.fitBounds(PG.map(q => [q[1], q[2]]), { padding: [40, 40], maxZoom: 18 }); else if (pt) mp.setView([+pt.lat, +pt.lon], 17); else mp.setView([-24.9, -51.5], 7);
+  const cv = Lf.canvas({ padding: .5 }), prev = Lf.layerGroup().addTo(mp);
+  if (o.rede) redeDaObra(o).then(R => {
+    (R.t || []).forEach(t => Lf.polyline(t[3], { renderer: cv, color: '#e2e8f0', weight: 2, opacity: .9, interactive: false }).addTo(mp));
+    (R.p || []).forEach(([la, lo]) => Lf.circleMarker([la, lo], { renderer: cv, radius: 2.5, color: '#0f172a', weight: 1, fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(mp));
+  }).catch(() => { });
+  // planta da folha escolhida
+  const fo = () => o.folhas[fe] || o.folhas[0];
+  const postesF = () => (o.postes || []).filter(p => (p.f || 0) === fe && p.x != null);
+  const montar = () => {
+    const F = fo(), W = Math.max(F.w, F.h), host = $('#encvw'), nw = document.createElement('div'); nw.id = 'encvw'; host.replaceWith(nw);
+    vw = Viewer(nw, { img: driveImg(F.id, W), imgAlt: driveImg2(F.id, W), iw: F.w, ih: F.h, fitMarkers: true,
+      getMarkers: () => markersObra(o, null, fe).filter(m => m.key.startsWith('P')).map(m => { const n = m.key.slice(1), i = pares.findIndex(p => String(p.n) === n); return Object.assign({}, m, { cls: (i >= 0 ? 'fis encsel' : String(esperando) === n ? 'alt encsel' : 'pend') }) }),
+      onMarker: k => {
+        if (!k.startsWith('P')) return; const n = k.slice(1);
+        if (pares.length >= 2) return toast('Já tem os 2 postes. Arraste os marcadores no mapa ou clique em Recomeçar.');
+        if (pares.some(p => String(p.n) === n)) return toast('Esse poste já foi marcado: escolha outro, de preferência na outra ponta.');
+        esperando = n; vw.refresh(); passo();
+      } });
+    abasFolhas(nw, o.folhas.length, fe, i => `Folha ${i + 1} · ${(o.postes || []).filter(p => (p.f || 0) === i).length}`, i => { if (pares.length) return toast('Recomece para trocar de folha'); fe = i; montar(); passo() });
+  };
+  const mkIcon = n => Lf.divIcon({ className: 'encmk', html: `<b>${esc(n)}</b>`, iconSize: [26, 26], iconAnchor: [13, 13] });
+  mp.on('click', e => {
+    if (esperando == null) return toast(pares.length >= 2 ? 'Arraste os marcadores azuis para ajustar.' : 'Primeiro toque no poste na planta.');
+    const par = { n: esperando, la: e.latlng.lat, lo: e.latlng.lng };
+    par.mk = Lf.marker(e.latlng, { icon: mkIcon(par.n), draggable: true }).addTo(mp).on('dragend', ev => { const q = ev.target.getLatLng(); par.la = q.lat; par.lo = q.lng; previa() });
+    pares.push(par); esperando = null; vw.refresh(); passo(); previa();
+  });
+  let res = null;
+  const calcula = () => {
+    if (pares.length < 2) return null;
+    const F = fo(), la0 = pares[0].la, lo0 = pares[0].lo, ck = Math.cos(la0 * Math.PI / 180) * 111320;
+    const P = n => { const p = postesF().find(p => String(p.n) === String(n)); return [p.x * F.w, -p.y * F.h] };
+    const Q = p => [(p.lo - lo0) * ck, (p.la - la0) * 111320];
+    const [p1, p2] = [P(pares[0].n), P(pares[1].n)], [q1, q2] = [Q(pares[0]), Q(pares[1])];
+    const dp = [p2[0] - p1[0], p2[1] - p1[1]], dq = [q2[0] - q1[0], q2[1] - q1[1]], d2 = dp[0] ** 2 + dp[1] ** 2;
+    if (!d2) return null;
+    const a = [(dq[0] * dp[0] + dq[1] * dp[1]) / d2, (dq[1] * dp[0] - dq[0] * dp[1]) / d2];
+    const pos = postesF().map(p => { const v = [p.x * F.w - p1[0], -p.y * F.h - p1[1]], e = q1[0] + a[0] * v[0] - a[1] * v[1], nn = q1[1] + a[1] * v[0] + a[0] * v[1]; return [p.n, +(la0 + nn / 111320).toFixed(7), +(lo0 + e / ck).toFixed(7)] });
+    const ix = {}; pos.forEach(q => ix[q[0]] = q);
+    let V = vaosObra(o).map(v => [v.a, v.b]).filter(([x, y]) => ix[x] && ix[y]); if (!V.length) V = vaosProjeto(pos);
+    const comp = V.map(([x, y]) => Math.hypot((ix[x][1] - ix[y][1]) * 111320, (ix[x][2] - ix[y][2]) * ck));
+    return { pos, ix, V, medio: comp.length ? comp.reduce((s, c) => s + c, 0) / comp.length : 0, maior: comp.length ? Math.max(...comp) : 0 };
+  };
+  const previa = () => {
+    prev.clearLayers(); res = calcula(); $('#encok').disabled = !res;
+    if (!res) return;
+    res.V.forEach(([x, y]) => Lf.polyline([[res.ix[x][1], res.ix[x][2]], [res.ix[y][1], res.ix[y][2]]], { color: '#f97316', weight: 3, dashArray: '7 6', interactive: false }).addTo(prev));
+    res.pos.forEach(([n, la, lo]) => Lf.circleMarker([la, lo], { radius: 6, color: '#f97316', weight: 2.5, fillColor: '#fff', fillOpacity: 1, interactive: false }).bindTooltip(String(n), { permanent: true, direction: 'right', offset: [7, 0], className: 'ptlbl' }).addTo(prev));
+    const estranho = res.medio > 120 || res.medio < 8;
+    $('#encinfo').innerHTML = `${res.pos.length} postes da folha ${fe + 1} · vão médio <b${estranho ? ' style="color:var(--bad)"' : ''}>${fmt(Math.round(res.medio))} m</b> (maior ${fmt(Math.round(res.maior))} m)${estranho ? ' · <b style="color:var(--bad)">confira: vão fora do normal, talvez um dos postes esteja no lugar errado</b>' : ''}`;
+  };
+  const passo = () => {
+    const t = esperando != null ? `<b>Agora toque no mapa</b> onde fica o poste <b>${esc(esperando)}</b> (use o satélite e a rede em cinza como referência).`
+      : !pares.length ? '<b>1.</b> Toque num poste da planta, de preferência numa <b>ponta</b> do projeto, que você consiga achar no satélite.'
+      : pares.length === 1 ? '<b>2.</b> Toque num <b>segundo poste</b> da planta, longe do primeiro (a outra ponta). Quanto mais longe, melhor.'
+      : 'Confira no mapa: os postes laranja devem cair sobre os postes reais. Se precisar, <b>arraste os marcadores azuis</b>. Depois clique em <b>Salvar encaixe</b>.';
+    $('#encpasso').innerHTML = t;
+  };
+  $('#encre').onclick = () => { pares.forEach(p => mp.removeLayer(p.mk)); pares = []; esperando = null; prev.clearLayers(); res = null; $('#encok').disabled = true; $('#encinfo').textContent = ''; vw.refresh(); passo() };
+  $('#encok').onclick = async e => {
+    if (!res) return; const b = e.currentTarget; b.disabled = true; b.textContent = 'Salvando…';
+    // outras folhas já encaixadas continuam (cada folha se encaixa separada)
+    const nesta = new Set(res.pos.map(q => String(q[0])));
+    const outras = (PG || []).filter(q => !nesta.has(String(q[0])) && (o.postes || []).some(p => String(p.n) === String(q[0]) && (p.f || 0) !== fe)).map(q => q.slice(0, 3));
+    try { await api(sessObra(o), 'encaixarProjeto', { id: o.id, postes: res.pos.concat(outras), vaos: res.V }); fecha(); toast('Projeto encaixado no mapa. A ponte refaz a rede de 1 km em volta, se precisar.'); await sincronizar() }
+    catch (err) { b.disabled = false; b.textContent = 'Salvar encaixe'; toast(msgServidor(err), 1) }
+  };
+  montar(); passo(); setTimeout(() => mp.invalidateSize(), 60);
+}
 const LOC_TX = { qr: 'QR code do projeto', link: 'link do Google Maps', utm: 'UTM do carimbo', coordenada: 'coordenada do desenho', desenho: 'encaixe do desenho na rede', gps: 'GPS dos registros de campo', municipio: 'só o município (centro da cidade)' };
 function cardRede(o, el) {
   const r = chaveResumo(o);
@@ -1948,10 +2040,13 @@ function cardRede(o, el) {
     <div style="display:flex;gap:8px;align-items:center;margin-top:8px">${r.ok && r.c.calcEm ? `<span class="small muted" style="flex:1">calculada em ${dBR(String(r.c.calcEm).slice(0, 10))}${r.c.origem ? ' · ponto: ' + esc({ qr: 'QR code', utm: 'UTM do desenho', coordenada: 'coordenada do desenho', link: 'link informado', gps: 'GPS dos registros' }[r.c.origem] || r.c.origem) : ''}</span>` : '<span style="flex:1"></span>'}
     ${o.chave ? '<button class="btn sm ghost" id="rcalc">Recalcular</button>' : ''}</div>
     <div class="small muted" style="margin-top:6px">Sugestão pela topologia do GEO: confira antes de usar no PDE.</div>
-    <div style="border-top:1px solid var(--line,#e5e7eb);margin-top:10px;padding-top:8px" class="small">${o.projGeo && o.projGeo.postes ? `<b>Projeto no mapa</b> · ${o.projGeo.postes.length} postes encaixados (${esc((o.projGeo.metodo || []).map(m => ({ 'utm-sad69': 'coordenadas do desenho', 'utm-sirgas': 'coordenadas do desenho', equip: 'equipamentos do GEO', gps: 'GPS de campo', geo: 'postes do GEO' }[m] || m)).filter((x, i, a) => a.indexOf(x) === i).join(' + '))}${o.projGeo.residuo != null ? `, ±${o.projGeo.residuo} m` : ''})` : o.projGeo && o.projGeo.erro ? `Projeto no mapa: ${esc(o.projGeo.erro)}` : o.temDesenho ? 'Projeto no mapa: aguardando a ponte encaixar o desenho.' : 'O desenho do projeto ainda não foi lido para o mapa.'}
-    ${!o.temDesenho && o.pdf && papelObra(o) === 'gestor' ? '<button class="btn sm ghost" id="rdes" style="margin-left:6px">Ler o desenho do PDF</button>' : ''}</div>
+    <div style="border-top:1px solid var(--line,#e5e7eb);margin-top:10px;padding-top:8px" class="small">${o.projGeo && o.projGeo.postes ? `<b>Projeto no mapa</b> · ${o.projGeo.postes.length} postes encaixados (${esc((o.projGeo.metodo || []).map(m => ({ 'utm-sad69': 'coordenadas do desenho', 'utm-sirgas': 'coordenadas do desenho', equip: 'equipamentos do GEO', gps: 'GPS de campo', geo: 'postes do GEO', manual: 'encaixe à mão' }[m] || m)).filter((x, i, a) => a.indexOf(x) === i).join(' + '))}${o.projGeo.residuo != null ? `, ±${o.projGeo.residuo} m` : ''})` : o.projGeo && o.projGeo.erro ? `Projeto no mapa: ${esc(o.projGeo.erro)}` : o.temDesenho ? 'Projeto no mapa: aguardando a ponte encaixar o desenho.' : 'O desenho do projeto ainda não foi lido para o mapa.'}
+    ${!o.temDesenho && o.pdf && papelObra(o) === 'gestor' ? '<button class="btn sm ghost" id="rdes" style="margin-left:6px">Ler o desenho do PDF</button>' : ''}
+    ${(o.postes || []).length >= 2 && (o.folhas || []).length && ['gestor', 'fiscal'].includes(papelObra(o)) ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm ${o.projGeo && o.projGeo.postes ? 'ghost' : ''}" id="renc">📍 ${o.projGeo && o.projGeo.postes ? 'Ajustar à mão' : 'Encaixar à mão (2 postes)'}</button>${o.projGeo && o.projGeo.manual ? '<button class="btn sm ghost" id="rencx">Voltar ao encaixe automático</button>' : ''}</div>` : ''}</div>
     <div class="small" style="margin-top:8px"><b>Localização:</b> ${esc(LOC_TX[o.locOrigem] || o.locOrigem || 'sem localização')}${o.locLink ? ' · link do QR guardado: a ponte abre na próxima rodada' : ''}
     ${!['qr', 'link', 'utm', 'coordenada'].includes(o.locOrigem) && o.pdf && papelObra(o) === 'gestor' ? `<div style="margin-top:6px;padding:8px 10px;border-radius:8px;background:#fff7ed;border:1px solid #fed7aa">Sem o ponto do projeto, a rede e a chave podem estar no lugar errado (centro da cidade ou GPS de registros feitos fora da obra).<br><button class="btn sm" id="rqr" style="margin-top:6px">Ler a localização do QR code do PDF</button></div>` : ''}</div>`;
+  $('#renc', el) && ($('#renc', el).onclick = () => encaixeManual(o).catch(err => toast(msgServidor(err), 1)));
+  $('#rencx', el) && ($('#rencx', el).onclick = async e => { const b = e.currentTarget; b.disabled = true; try { await api(sessObra(o), 'encaixarProjeto', { id: o.id, desfazer: 1 }); toast('Encaixe à mão desfeito: a ponte encaixa de novo pelo desenho'); await sincronizar() } catch (err) { b.disabled = false; toast(msgServidor(err), 1) } });
   $('#rqr', el) && ($('#rqr', el).onclick = async e => {
     const b = e.currentTarget; b.disabled = true;
     try {
@@ -2463,7 +2558,7 @@ function analisarTexto(items,W,H,MUN,geo){
     return '';
   }
   const f={projeto:campo('PROJETO:'),cliente:campo('CLIENTE:'),descricao:campo('OBRA:'),local:campo('LOCAL:'),ose:campo('OSE:'),projetista:campo('PROJETISTA:'),dataProjeto:campo('DATA:')};
-  f.projeto=(f.projeto.match(/\d{5,8}[A-Z]?/)||[f.projeto])[0];
+  f.projeto=(f.projeto.match(/(?<!\d)\d{7}(?!\d)/)||f.projeto.match(/\d{5,8}/)||[f.projeto])[0];   // nº Copel = 7 dígitos (sem letra grudada do PDF)
   const txt=norm(f.local+' '+f.cliente+' '+f.descricao);let mun='';
   for(const m of MUN){const k=norm(m);if(k.length>3&&new RegExp('(^|[^A-Z])'+k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'([^A-Z]|$)').test(txt)&&k.length>norm(mun).length)mun=m}
   const all=it.map(i=>i.s).join(' ');
@@ -3490,7 +3585,8 @@ function detalhePde(d) {
      <label class="f">Serviços a serem executados</label>${d.itens && Object.keys(d.itens).some(k => k[0] !== '_') ? `<div class="small" style="background:#f4f6f9;border-radius:8px;padding:8px">${d.postes.map(k => `<div style="margin:2px 0"><b>${esc(o ? rotuloPoste(o, k) : k)}</b>: ${esc((d.itens[k] || []).join('; '))}</div>`).join('')}${d.itens._complemento ? `<div style="margin-top:6px;white-space:pre-wrap"><b>Complemento</b>: ${esc(d.itens._complemento)}</div>` : ''}</div>`
        : `<div class="small" style="white-space:pre-wrap;background:#f4f6f9;border-radius:8px;padding:8px">${esc(d.servicos)}</div>`}
      ${d.status === 'aprovado' ? `<button class="btn sm ghost" id="pcopy" style="width:100%;margin-top:12px">📋 Copiar PDE pronto (modelo do MIT 160806)</button>` : ''}
-     ${d.status === 'solicitado' || d.status === 'devolvido' ? `<div style="background:#f4f6f9;border-radius:10px;padding:10px;margin-top:12px">
+     ${d.status === 'devolvido' ? `<div class="small" style="background:#fdf0ee;border-radius:10px;padding:10px;margin-top:12px">Devolvido à empreiteira. Aguardando a correção: quando ela reenviar, o pedido volta para aprovação.</div>` : ''}
+     ${d.status === 'solicitado' ? `<div style="background:#f4f6f9;border-radius:10px;padding:10px;margin-top:12px">
        <button class="btn sm ghost" id="pcopy" style="width:100%;margin-bottom:8px">📋 Copiar PDE pronto (modelo do MIT 160806)</button>
        <label class="f" style="margin-top:0">Nº do ${esc(d.tipo)} criado no sistema *</label><input class="i" id="pnum" placeholder="obrigatório: o encarregado usa para ligar na central">
        ${d.tipo === 'PDE' ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="pcpx"> Desligamento complexo (pede ${prazos(d.pref).prazoComplexo} dias úteis)</label><div id="pcpxn"></div>` : ''}

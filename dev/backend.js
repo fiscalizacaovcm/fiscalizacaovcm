@@ -41,7 +41,7 @@
       ensure(r, c) { while (this.data.length < r) this.data.push([]); for (let i = 0; i < r; i++) while (this.data[i].length < c) this.data[i].push('') },
       getRange(r, c, nr = 1, nc = 1) {
         const s = this; return {
-          getValues() { s.ensure(r + nr - 1, c + nc - 1); return s.data.slice(r - 1, r - 1 + nr).map(row => row.slice(c - 1, c - 1 + nc)) },
+          getValues() { window.__LEITURAS = (window.__LEITURAS || 0) + 1; s.ensure(r + nr - 1, c + nc - 1); return s.data.slice(r - 1, r - 1 + nr).map(row => row.slice(c - 1, c - 1 + nc)) },
           setValues(v) { s.ensure(r + nr - 1, c + nc - 1); v.forEach((row, i) => row.forEach((x, j) => s.data[r - 1 + i][c - 1 + j] = x instanceof Date ? x.toISOString() : x)); return this },
           setValue(x) { s.ensure(r, c); s.data[r - 1][c - 1] = x instanceof Date ? x.toISOString() : x; return this },
           setNumberFormat() { return this }, setDataValidation() { return this }, setFontWeight() { return this }, setBackground() { return this }, setFontColor() { return this },
