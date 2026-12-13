@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.39';
+const VERSAO_SERVIDOR = '1.40';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -1478,7 +1478,7 @@ function redePendentes(p, req) {
     const redeVelha = !r || !r.id || String(r.em) < lim || longe || (r.v || 1) < 3 || gigante;   // v2: até 1 km de cada poste do projeto · v3: com a rede BT
     // encaixe com poste a mais de 5 km do ponto da obra está errado (ex.: GPS de teste): refaz
     const projLonge = pg && lat && (pg.postes || []).some(function (q) { return q[3] !== 'manual' && distM(q[1], q[2], lat, lon) > 5000; });
-    const projVelho = des && (!pg || ((pg.ngps || 0) !== Object.keys(g).length && !pg.manual) || projLonge);
+    const projVelho = des && (!pg || ((pg.ngps || 0) !== Object.keys(g).length && !pg.manual) || projLonge || (pg.erro && (pg.pv || 1) < 2));   // pv2: projeto de 1 poste vai para o ponto da obra
     if (redeVelha || projVelho) L.push({ id: o.id, projeto: o.projeto, lat: x ? lat : null, lon: x ? lon : null, origem: x ? x.origem : (o.locOrigem || ''), desenho: des, gps: g, link: link || '',
       manual: pg && pg.manual ? pg.postes : null });
   });
