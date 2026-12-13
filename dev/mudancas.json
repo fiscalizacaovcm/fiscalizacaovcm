@@ -1,6 +1,7 @@
 {
- "versao": "1.47.0",
+ "versao": "1.47.1",
  "mudancas": [
+  "Login: Enter + clique em Entrar não loga mais duas vezes (aparecia tudo em dobro); o app guarda uma conta por divisão e limpa sozinho se já tiver duas.",
   "Aba Campo da obra: já abre com a lista de todos os postes do projeto (o que instalar/retirar e a situação de cada um); tocar numa linha abre o poste.",
   "Leitura do PDF: o bloco “POSTE-1” vai para o poste 1 mesmo longe do símbolo; em caixa = instalar, riscado = retirar, sem marca = existente (ex.: 1758863: instala U4-SPCF-TMPR e trafo 25 kVA, retira U4-TMPRCF e trafo 15 kVA, S3C fica). Trafo lido como “Trafo 25 kVA”.",
   "Botão “Reler as estruturas do PDF” (aba Campo, Copel) para corrigir obras já empenhadas sem mexer em posição nem registros.",

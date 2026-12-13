@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.47.0';
+const VERSAO_APP = '1.47.1';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -26,7 +26,7 @@ const PRMAP = window.PRMAP;
 
 /* ================= estado ================= */
 const S = {
-  sess: lsGet('fisc.sess', []), obras: [], regs: [], emps: {}, raw: {}, hist: null, histLista: null, ultimaTentativa: 0, fila: [], idx: {}, carregado: false, carregando: false, ultimaSync: null,
+  sess: lsGet('fisc.sess', []).filter((s, i, L) => L.findIndex(x => x.pref === s.pref) === i), obras: [], regs: [], emps: {}, raw: {}, hist: null, histLista: null, ultimaTentativa: 0, fila: [], idx: {}, carregado: false, carregando: false, ultimaSync: null,
   mode: null, view: 'painel', obraId: null, nome: lsGet('fisc.nome', ''), verTodas: lsGet('fisc.todas', false), mapZoom: 'obras', divFiltro: ''
 };
 function lsGet(k, d) { try { const v = localStorage.getItem(NS + k); return v == null ? d : JSON.parse(v) } catch (e) { return d } }
@@ -352,23 +352,26 @@ function vLogin(app, adicionando) {
     ${adicionando ? '<button class="btn ghost" id="canc" style="width:100%;margin-top:8px">Cancelar</button>' : ''}
     <div class="small muted" id="lmsg" style="margin-top:10px;min-height:18px"></div>
   </div><div class="small muted" style="text-align:center;margin-top:12px">v${VERSAO_APP}</div></div>`;
+  let entrando = false;   // Enter + clique no Entrar não pode logar duas vezes (aparecia tudo em dobro)
   const go_ = async () => {
+    if (entrando) return;
     const c = $('#cod').value.trim().toUpperCase(); const msg = $('#lmsg');
     const d = divisaoDoCodigo(c);
     if (!d) { msg.textContent = 'Código não reconhecido. Confira as letras do início.'; return }
     if (!d.url) { msg.textContent = `A divisão ${d.sigla} ainda não está ligada ao app.`; return }
     if (sessDe(d.pref)) { msg.textContent = `Você já está conectado à ${d.sigla}.`; return }
-    $('#entrar').disabled = true; msg.textContent = 'Verificando…';
+    entrando = true; $('#entrar').disabled = true; msg.textContent = 'Verificando…';
     try {
       const j = await api({ url: d.url, chave: c }, 'login', { comDados: 1 });
       if (j.dados && j.dados.ok !== false) PRE_DADOS[d.pref] = j.dados;
+      S.sess = S.sess.filter(x => x.pref !== d.pref);   // uma conta por divisão
       S.sess.push({ pref: d.pref, div: j.perfil.divisao || d.sigla, url: d.url, chave: c, papel: j.perfil.papel, funcao: j.perfil.funcao, empresa: j.perfil.empresa, responsavel: j.perfil.responsavel });
       salvarSess();
       garantirNome();
       if (j.perfil.papel === 'empreiteira') lsSet('fisc.modo', 'campo');
       location.hash = 'inicio';
       await sincronizar(); route();
-    } catch (e) { $('#entrar').disabled = false; msg.textContent = e.rede ? 'Sem conexão com o servidor. Tente de novo com sinal.' : e.message }
+    } catch (e) { entrando = false; $('#entrar').disabled = false; msg.textContent = e.rede ? 'Sem conexão com o servidor. Tente de novo com sinal.' : e.message }
   };
   $('#entrar').onclick = go_;
   // o traço entra sozinho: CEP-XXXX-XXXX
