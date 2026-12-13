@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.42';
+const VERSAO_SERVIDOR = '1.43';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -1738,6 +1738,16 @@ function linkDO(x, prof) {
   for (let i = 0; i < ks.length; i++) { const v = x[ks[i]]; if (v && typeof v === 'object' && !Array.isArray(v) && !/foto|galeria|imagem/i.test(ks[i])) { const l = linkDO(v, prof + 1); if (l) return l; } }
   return '';
 }
+/** Valores que não são informação: marcadores true/false, tipo de lista (padrao/personalizada). */
+const lixoDO = function (v) { return v === '' || typeof v === 'boolean' || /^(true|false|padr[aã]o|personalizad[ao]|null|undefined)$/i.test(String(v).trim()); };
+/** Horário do relatório: 07:30–18:30 (intervalo 11:30–13:00). */
+function horarioDO(v) {
+  if (!v || typeof v !== 'object') return String(v || '');
+  const h = function (re) { const k = Object.keys(v).filter(function (k) { return re.test(k); })[0]; return k && v[k] ? String(v[k]).slice(0, 5) : ''; };
+  const ei = h(/expediente.*ini|^inicio|entrada/i), ef = h(/expediente.*fim|^fim|saida/i), ii = h(/intervalo.*ini/i), iff = h(/intervalo.*fim/i);
+  if (!ei && !ef) return JSON.stringify(v).replace(/[{}"\[\]]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  return (ei || '?') + '–' + (ef || '?') + (ii || iff ? ' (intervalo ' + (ii || '?') + '–' + (iff || '?') + ')' : '');
+}
 const statusDO = function (x) { return x == null ? '' : typeof x === 'object' ? String(x.descricao || x.nome || x.titulo || x.status || txtDO(x) || '') : String(x); };
 /** Resumo do relatório, sem depender dos nomes exatos dos campos: agrupa as listas pelo nome da chave. */
 function resumoBdo(d) {
@@ -1746,16 +1756,16 @@ function resumoBdo(d) {
   // junta os itens de uma seção, mesmo quando vêm dentro de sublistas (ex.: maoDeObra: { personalizada: [...] })
   const coleta = function (alvo, v, prof) {
     if (v == null || prof > 3) return;
-    if (Array.isArray(v)) { v.slice(0, 30).forEach(function (it) { if (it && typeof it === 'object' && !txtDO(it)) coleta(alvo, it, prof + 1); else { const t = txtDO(it); if (t) R[alvo].push(qtd(it) != null ? t + ' (' + qtd(it) + ')' : t); } }); return; }
-    if (typeof v !== 'object') { if (v !== '') R[alvo].push(String(v)); return; }
-    const t = txtDO(v); if (t) { R[alvo].push(qtd(v) != null ? t + ' (' + qtd(v) + ')' : t); return; }
+    if (Array.isArray(v)) { v.slice(0, 30).forEach(function (it) { if (it && typeof it === 'object' && !txtDO(it)) coleta(alvo, it, prof + 1); else { const t = txtDO(it); if (t && !lixoDO(t)) R[alvo].push(qtd(it) != null ? t + ' (' + qtd(it) + ')' : t); } }); return; }
+    if (typeof v !== 'object') { if (lixoDO(v)) return; R[alvo].push(String(v)); return; }
+    const t = txtDO(v); if (t && !lixoDO(t)) { R[alvo].push(qtd(v) != null ? t + ' (' + qtd(v) + ')' : t); return; }
     Object.keys(v).forEach(function (k) { coleta(alvo, v[k], prof + 1); });
   };
   const visita = function (obj, prof) {
     if (!obj || typeof obj !== 'object' || prof > 3) return;
     Object.keys(obj).forEach(function (k) {
       const v = obj[k], kk = k.toLowerCase();
-      if (/hor[aá]rio|expediente|jornada/.test(kk) && !R.horario) { R.horario = typeof v === 'object' ? JSON.stringify(v).replace(/[{}"\[\]]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) : String(v); return; }
+      if (/hor[aá]rio|expediente|jornada/.test(kk) && !R.horario) { R.horario = horarioDO(v); return; }
       if (/foto|galeria|imagem|midia|video/.test(kk)) { R.fotos += Array.isArray(v) ? v.length : 0; return; }
       let alvo = /clima|tempo|condic/.test(kk) ? 'clima' : /m[aã]o.?de.?obra|maodeobra|equipe|funcion|colaborador|pessoa/.test(kk) ? 'maoDeObra' :
         /equipamento|maquina/.test(kk) ? 'equipamentos' : /ativid|tarefa|servi[cç]o/.test(kk) ? 'atividades' : /ocorr/.test(kk) ? 'ocorrencias' : /coment|observ/.test(kk) ? 'comentarios' : '';
@@ -1766,7 +1776,9 @@ function resumoBdo(d) {
     });
   };
   visita(d, 0);
-  R.link = linkDO(d, 0) || ''; R.v = 2;
+  R.link = linkDO(d, 0) || ''; R.v = 3;
+  R.clima = R.clima.filter(function (t, i, L) { return L.indexOf(t) === i; });   // manhã/tarde/noite repetem o mesmo tempo
+  R.ocorrencias = R.ocorrencias.filter(function (t) { return !/nada\s*consta|^sem\s*ocorr/i.test(t); });
   Object.keys(R).forEach(function (k) { if (Array.isArray(R[k])) R[k] = R[k].map(function (t) { return String(t).slice(0, 200); }).slice(0, 25); });
   return R;
 }
@@ -1801,7 +1813,7 @@ function buscarBdo() {
         const idRel = idDO(r); if (!idRel) return;
         const id = 'DO-' + idRel, ant = ja[id];
         const st = statusDO(r.status || r.situacao);
-        if (ant && ant.status === st && String(ant.resumo).indexOf('"v":2') >= 0) { if (ant.obra) ligadasSet[ant.obra] = 1; return; }   // já guardado e sem mudança
+        if (ant && ant.status === st && String(ant.resumo).indexOf('"v":3') >= 0) { if (ant.obra) ligadasSet[ant.obra] = 1; return; }   // já guardado e sem mudança
         let det = r;
         try { det = getDO(t.token, 'obras/' + idObra + '/relatorios/' + idRel) || r; } catch (e) { erros.push('relatório ' + idRel + ': ' + e.message); }
         if (det && det.data && typeof det.data === 'object' && !Array.isArray(det.data)) det = det.data;

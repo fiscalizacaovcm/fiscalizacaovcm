@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.52.2';
+const VERSAO_APP = '1.52.3';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -1629,11 +1629,15 @@ function bdoDiaHtml(b, o) {
   const vazio = !['clima', 'maoDeObra', 'equipamentos', 'atividades', 'ocorrencias', 'comentarios'].some(k => (r[k] || []).length);
   const st = typeof b.status === 'string' && !/object/i.test(b.status) ? b.status : '';
   const proj = String((o && o.projeto) || '').replace(/\D/g, ''), num = String(b.numero || '');
-  const dia = b.data ? ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][new Date(b.data + 'T12:00').getDay()] : '';
+  const d10 = String(b.data || '').slice(0, 10), dt = /^\d{4}-\d\d-\d\d$/.test(d10) ? new Date(d10 + 'T12:00') : null;
+  const dia = dt && !isNaN(dt) ? ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][dt.getDay()] : '';
+  const lixo = t => /^(true|false|padr[aã]o|personalizad[ao]|null|undefined)$/i.test(String(t).trim());   // BDO buscado pelo servidor antigo
+  ['clima', 'maoDeObra', 'equipamentos', 'atividades', 'ocorrencias', 'comentarios'].forEach(k => { if (Array.isArray(r[k])) r[k] = r[k].filter((t, i, L) => !lixo(t) && L.indexOf(t) === i && !(k === 'ocorrencias' && /nada\s*consta|^sem\s*ocorr/i.test(t))) });
   const corta = (L, n) => (L || []).slice(0, n).map(t => esc(String(t).length > 90 ? String(t).slice(0, 88) + '…' : t)).join(' · ') + ((L || []).length > n ? ` <span class="muted">+${L.length - n}</span>` : '');
   const ativ = (r.atividades || []).length ? corta(r.atividades, 2) : '<span class="muted">sem atividade lançada</span>';
   const oc = (r.ocorrencias || []).length ? `<div class="bdol bad">⚠ ${corta(r.ocorrencias, 1)}</div>` : '';
-  const meta = [(r.maoDeObra || []).length ? (r.maoDeObra || []).length + ' na equipe' : '', r.fotos ? r.fotos + ' foto(s)' : '', (r.clima || []).length ? esc(r.clima[0]) : ''].filter(Boolean).join(' · ');
+  const nEq = (r.maoDeObra || []).reduce((n, t) => n + (Number((String(t).match(/\((\d+)\)\s*$/) || [])[1]) || 1), 0);
+  const meta = [nEq ? nEq + ' na equipe' : '', r.fotos ? r.fotos + ' foto(s)' : '', (r.clima || []).length ? esc(r.clima[0]) : ''].filter(Boolean).join(' · ');
   return `<div class="bdod"><div class="bdoh"><b>${dBR(b.data)}</b><span class="muted small">${dia}</span>${num && num !== proj ? `<span class="muted small">nº ${esc(num)}</span>` : ''}${st ? `<span class="chip">${esc(st)}</span>` : ''}<span style="flex:1"></span>${r.link ? `<a class="btn sm ghost" href="${esc(r.link)}" target="_blank" rel="noopener">Abrir ↗</a>` : ''}</div>
     <div class="bdol">${ativ}</div>${oc}${meta ? `<div class="bdol small muted">${meta}</div>` : ''}
     ${vazio ? '' : `<details><summary class="small">ver tudo</summary>${r.horario ? `<div class="bdos"><span class="lbl">Horário</span> ${esc(r.horario)}</div>` : ''}${sec('Clima', r.clima)}${sec('Mão de obra', r.maoDeObra)}${sec('Equipamentos', r.equipamentos)}${sec('Atividades', r.atividades)}${sec('Ocorrências', r.ocorrencias)}${sec('Comentários', r.comentarios)}</details>`}</div>`;
