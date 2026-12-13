@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '1.46.1';
+const VERSAO_APP = '1.47.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -843,10 +843,39 @@ function Viewer(host,{img,imgAlt,iw,ih,getMarkers,onMarker,onPlace,editable,onMo
   draw();
   return {refresh:draw,fit,focus,setPlacing(v,hint){placing=v;host.classList.toggle('placing',v);$('.hint',host)?.remove();if(v&&hint){const h=document.createElement('div');h.className='hint';h.textContent=hint;host.appendChild(h)}},get placing(){return placing}};
 }
+/** Campo sem poste escolhido: todos os postes do projeto com o que fazer e a situação, para não ter de clicar um a um. */
+function listaPostesHtml(o) {
+  const P = (o.postes || []).slice().sort((a, b) => (a.f || 0) - (b.f || 0) || a.n - b.n);
+  if (!P.length) return '';
+  const ST = { ok: 'executado', alt: 'executado c/ alteração', bad: 'não executado', novo: 'não previsto' };
+  const multi = (o.folhas || []).length > 1;
+  return `<div class="plst-h small" style="margin-top:10px;font-weight:700">Postes do projeto (${P.length}) <span class="muted" style="font-weight:400">· toque para ver o poste</span></div>
+   <div class="plst">${P.map(p => {
+    const c = statusPoste(o, 'P' + p.n), base = c.split(' ')[0], e = p.estruturas || [];
+    const ins = e.filter(x => !x.r && !x.ex).map(x => x.t), ret = e.filter(x => x.r).map(x => x.t);
+    const oq = ins.length || ret.length ? [ins.length && '<b>Instalar</b> ' + esc(ins.join(', ')), ret.length && '<b>Retirar</b> ' + esc(ret.join(', '))].filter(Boolean).join(' · ') : esc(p.nota || (p.acao === 'retirar' ? 'Retirar o poste' : 'sem estrutura lida do PDF'));
+    return `<div class="plr" data-plst="P${p.n}"><span class="pdot ${c}"></span><b class="pn">${p.n}</b><span class="po">${oq}${multi ? ` <span class="muted">· folha ${(p.f || 0) + 1}</span>` : ''}</span><span class="ps small muted">${c.includes('fis') ? 'aprovado' : ST[base] || 'a executar'}</span></div>`;
+  }).join('')}</div>
+   ${['gestor', 'fiscal'].includes(papelObra(o)) && o.pdf ? `<div style="margin-top:6px"><button class="btn sm ghost" id="relest" title="Lê de novo o PDF guardado: riscado = retirar, em caixa = instalar, sem marca = existente">Reler as estruturas do PDF</button></div>` : ''}`;
+}
+/** Lê de novo as estruturas de cada poste no PDF guardado (posição e registros não mudam). */
+async function relerEstruturas(o, b) {
+  b.disabled = true;
+  try {
+    b.textContent = 'Baixando o PDF…'; const j = await api(sessObra(o), 'pdfObra', { id: o.id });
+    const R = await lerPaginas(new File([b64Bytes(j.b64)], o.projeto + '.pdf', { type: 'application/pdf' }), t => b.textContent = t.slice(0, 40));
+    R.pags.forEach(p => { try { URL.revokeObjectURL(p.url) } catch (x) { } });
+    const est = {};
+    R.pags.forEach((pg, f) => (pg.R.postes || []).forEach(p => est[f + ':' + p.n] = { estruturas: p.estruturas || [], acao: p.acao || '', nota: p.nota || '' }));
+    if (!Object.keys(est).length) throw new Error('não achei postes no PDF');
+    b.textContent = 'Salvando…'; const r = await api(sessObra(o), 'relerEstruturas', { id: o.id, est });
+    toast(`Estruturas relidas: ${r.n} poste(s) atualizado(s)`); await sincronizar();
+  } catch (err) { b.disabled = false; b.textContent = 'Reler as estruturas do PDF'; toast(msgServidor(err), 1) }
+}
 function estHtml(p) {
   const e = p.estruturas || []; if (!e.length) return '';
-  const ins = e.filter(x => !x.r), ret = e.filter(x => x.r);
-  return `<div class="est">${ins.length ? `<div><span class="lbl ok">Instalar</span>${ins.map(x => `<span class="tag">${esc(x.t)}</span>`).join('')}</div>` : ''}${ret.length ? `<div><span class="lbl bad">Retirar</span>${ret.map(x => `<span class="tag r">${esc(x.t)}</span>`).join('')}</div>` : ''}</div>`;
+  const ins = e.filter(x => !x.r && !x.ex), ret = e.filter(x => x.r), exi = e.filter(x => x.ex);
+  return `<div class="est">${ins.length ? `<div><span class="lbl ok">Instalar</span>${ins.map(x => `<span class="tag">${esc(x.t)}</span>`).join('')}</div>` : ''}${ret.length ? `<div><span class="lbl bad">Retirar</span>${ret.map(x => `<span class="tag r">${esc(x.t)}</span>`).join('')}</div>` : ''}${exi.length ? `<div><span class="lbl">Existente</span>${exi.map(x => `<span class="tag ex">${esc(x.t)}</span>`).join('')}</div>` : ''}</div>`;
 }
 function markersObra(o, sel, f) {
   const L = (o.postes || []).filter(p => f == null || (p.f || 0) === f).map(p => ({ key: 'P' + p.n, label: String(p.n), x: p.x, y: p.y, cls: statusPoste(o, 'P' + p.n) + (p.acao === 'retirar' ? ' ret' : '') + (sel === 'P' + p.n ? ' sel' : '') }));
@@ -938,9 +967,13 @@ function renderObraSide() {
     ${podeEditarObra(o) ? (hist ? `<button class="btn sm dk" id="reab">Reabrir obra</button>` : `<button class="btn sm ghost" id="edob">Editar dados</button><button class="btn sm ghost" id="addf">+ Adicionar folha</button>${o.pdf ? '<button class="btn sm ghost" id="regp" title="Refaz a imagem da planta a partir do PDF guardado">Refazer imagem da planta</button>' : ''}<button class="btn sm dk" id="conc">Encerrar obra (manual)</button>`) : ''}</div></div>
    <div class="card" data-tab="campo"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">${SEL ? esc(rotuloPoste(o, SEL)) : 'Registros de campo'}</h3>${SEL ? `<button class="btn sm ghost" id="clr">Ver todos</button>` : hist ? '' : `<button class="btn sm ghost" id="fmassa">📷 Fotos em massa</button>`}</div>
    ${SEL && SEL.startsWith('P') ? (() => { const p = o.postes.find(p => 'P' + p.n === SEL); return p && (p.estruturas || []).length ? `<div style="margin:8px 0">${estHtml(p)}</div>` : p && p.nota ? `<div class="small muted" style="margin:6px 0">Previsto: ${esc(p.nota)}</div>` : '' })() : ''}
+   ${SEL ? '' : listaPostesHtml(o)}
    ${fiscalWebHtml(o)}
+   ${SEL ? '' : `<div class="small" style="margin-top:12px;font-weight:700">Registros</div>`}
    <div class="feed" style="margin-top:8px">${regs.length ? regs.map(r => regHtml(o, r)).join('') : `<div class="muted small">${SEL ? 'Nenhum registro para este poste.' : 'Nenhum registro em campo ainda.'}</div>`}</div></div>`;
   $('#clr') && ($('#clr').onclick = () => { SEL = null; VIEWER.refresh(); renderObraSide() });
+  $$('[data-plst]').forEach(r => r.onclick = () => { SEL = r.dataset.plst; const p = (o.postes || []).find(p => 'P' + p.n === SEL); if (p && (p.f || 0) !== FOLHA && o.folhas.length > 1) { FOLHA = p.f || 0; VIEWER = montarPlanta(o, OPTS_OBRA) } VIEWER.refresh(); try { VIEWER.focus(p.x, p.y) } catch (e) { } renderObraSide() });
+  $('#relest') && ($('#relest').onclick = e => relerEstruturas(o, e.currentTarget));
   $('#fmassa') && ($('#fmassa').onclick = () => fotosEmMassa(o));
   $('#edob') && ($('#edob').onclick = () => editarObra(o));
   $('#conc') && ($('#conc').onclick = async e => {
@@ -2458,6 +2491,19 @@ function riscado(it, segs) {
   }
   return false;
 }
+/** Texto dentro de uma caixa (retângulo desenhado em volta): no projeto Copel, é o que se instala. */
+function emCaixa(it, segs) {
+  const x0 = it.x, x1 = it.x + it.w, h = it.h, cobre = (ax, bx) => Math.min(x1, Math.max(ax, bx)) - Math.max(x0, Math.min(ax, bx)) >= it.w * 0.85;
+  let cima = false, baixo = false;
+  for (const [ax, ay, bx, by] of segs) {
+    if (Math.abs(ay - by) > 0.8 || !cobre(ax, bx)) continue;
+    const y = (ay + by) / 2;
+    if (y <= it.y - h * 0.55 && y >= it.y - h * 1.5) cima = true;
+    else if (y >= it.y - h * 0.2 && y <= it.y + h * 0.7) baixo = true;
+    if (cima && baixo) return true;
+  }
+  return false;
+}
 /* desenho da folha para georreferenciar no mapa: postes numerados (posição no PDF), coordenadas UTM escritas
    ao lado dos postes ("X:579857 Y:7320588"), códigos de equipamentos existentes (ex.: P0271 = final do nº da chave)
    e a escala do carimbo. A ponte cruza isso com a rede do GEO e devolve cada poste com lat/lon. */
@@ -2512,7 +2558,10 @@ function lerPostes(items, W, H, geo) {
   const CARIMBO = /^(PROJETO|PROJETISTA|FISCAL|CADASTRO|EMPREITEIRA|LOCAL|CLIENTE|OBRA|OSE|ODI|ODD|ODS|DATA|ESCALA|REF|FOLHA|APROVA|CREA|AVISAR|SOLICITAR)/i;
   const ehEstrutura = s => /^[A-Z0-9][A-Z0-9\-()\/.]*$/.test(s) && s.length <= 16 && (/\d/.test(s) || s.length <= 3)
     && !/^[XY][:;]/.test(s) && !/^[A-Z]{1,2}\d{3,}$/.test(s) && !/^\d+$/.test(s) && !/^\d{4,}/.test(s) && !/^\d+-\d+$/.test(s) && !/\d+X\d+/.test(s) && !CARIMBO.test(s);
-  const cand = it.filter(i => !usadosIt.has(i) && i.s !== '(' && i.h < 12 && ehEstrutura(i.s));
+  // trafo no bloco do poste: "1-25 kVA" (instalar) ou "5604866785-1-15 kVA" (nº Copel do que sai)
+  const TRAFO = /^(?:(\d{6,})\s*-\s*)?(\d+)\s*-\s*(\d+(?:[.,]\d+)?)\s*kVA$/i, CAB = /^POSTE\s*-?\s*(\d{1,3})$/i;
+  const rotulo = s => { const m = s.match(TRAFO); return m ? `Trafo ${m[2] !== '1' ? m[2] + 'x' : ''}${m[3].replace(',', '.')} kVA${m[1] ? ' (nº ' + m[1] + ')' : ''}` : s };
+  const cand = it.filter(i => !usadosIt.has(i) && i.s !== '(' && i.h < 12 && (CAB.test(i.s) || TRAFO.test(i.s) || ehEstrutura(i.s)));
   // blocos: pilha vertical de rótulos alinhados à esquerda
   cand.sort((a, b) => a.y - b.y);
   const blocos = [];
@@ -2522,6 +2571,10 @@ function lerPostes(items, W, H, geo) {
   }
   const segs = geo ? geo.segs : [];
   for (const b of blocos) {
+    // bloco com cabeçalho "POSTE-1": é desse poste, esteja onde estiver
+    const cab = b.itens.map(i => i.s.match(CAB)).find(Boolean);
+    const dono = cab && postes.find(p => p.n === +cab[1]);
+    if (dono) { dono.bloco = b; dono.blocoD = -1; continue }
     // ponto do bloco mais próximo do poste
     let best = null, bd = 1e9;
     for (const p of postes) {
@@ -2534,14 +2587,18 @@ function lerPostes(items, W, H, geo) {
     best.bloco = b; best.blocoD = bd;
   }
   for (const p of postes) {
-    const its = p.bloco ? p.bloco.itens : [];
-    const est = its.map(i => ({ t: i.s, r: riscado(i, segs) }));
+    const its = p.bloco ? p.bloco.itens.filter(i => !CAB.test(i.s)) : [];
+    // convenção do projeto: riscado = retirar; em caixa = instalar; sem marca = existente (fica).
+    // Projeto sem nenhuma caixa no bloco (modelo antigo): o que não está riscado é instalar.
+    const marc = its.map(i => ({ t: rotulo(i.s), r: riscado(i, segs), c: emCaixa(i, segs) }));
+    const temCaixa = marc.some(e => e.c);
+    const est = marc.map(e => e.r ? { t: e.t, r: true } : temCaixa && !e.c ? { t: e.t, r: false, ex: true } : { t: e.t, r: false });
     p.estruturas = est;
-    const ri = est.filter(e => e.r).length;
-    p.acao = !est.length ? '' : ri === est.length ? 'retirar' : ri ? 'modificar' : 'instalar';
-    p.nota = est.length ? (p.acao === 'retirar' ? 'Retirar: ' + est.map(e => e.t).join(' · ') :
-      p.acao === 'modificar' ? 'Instalar: ' + est.filter(e => !e.r).map(e => e.t).join(' · ') + ' | Retirar: ' + est.filter(e => e.r).map(e => e.t).join(' · ') :
-      'Instalar: ' + est.map(e => e.t).join(' · ')) : '';
+    const mud = est.filter(e => !e.ex), ri = mud.filter(e => e.r).length;
+    p.acao = !mud.length ? '' : ri === mud.length ? 'retirar' : ri ? 'modificar' : 'instalar';
+    const L = f => mud.filter(f).map(e => e.t).join(' · ');
+    p.nota = mud.length ? (p.acao === 'retirar' ? 'Retirar: ' + L(e => e.r) :
+      p.acao === 'modificar' ? 'Instalar: ' + L(e => !e.r) + ' | Retirar: ' + L(e => e.r) : 'Instalar: ' + L(e => !e.r)) : '';
   }
   return postes.sort((a, b) => a.n - b.n).map(p => ({ n: p.n, x: +(p.px / W).toFixed(5), y: +(p.py / H).toFixed(5), nota: p.nota, acao: p.acao, estruturas: p.estruturas }));
 }
@@ -3442,7 +3499,7 @@ function folhasTx(o, keys) {
 /** Serviços do poste agrupados: retirada e instalação da mesma estrutura (S3 → S4) andam juntas. */
 function gruposPoste(o, key) {
   const p = key.startsWith('P') ? (o.postes || []).find(p => 'P' + p.n === key) : null;
-  const E = p ? p.estruturas || [] : [];
+  const E = p ? (p.estruturas || []).filter(e => !e.ex) : [];   // existente não é serviço
   if (!E.length) return [{ id: '*', rot: p ? (p.nota || (p.acao ? p.acao : 'serviços previstos no projeto')) : 'poste não previsto (descrever no complemento)', fixo: true }];
   const M = new Map();
   for (const e of E) { const pre = (String(e.t).match(/^[A-Za-z]+/) || ['#'])[0].toUpperCase(); if (!M.has(pre)) M.set(pre, { ret: [], ins: [] }); M.get(pre)[e.r ? 'ret' : 'ins'].push(e.t) }

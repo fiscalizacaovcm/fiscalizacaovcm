@@ -1,6 +1,10 @@
 {
- "versao": "1.46.1",
+ "versao": "1.47.0",
  "mudancas": [
+  "Aba Campo da obra: já abre com a lista de todos os postes do projeto (o que instalar/retirar e a situação de cada um); tocar numa linha abre o poste.",
+  "Leitura do PDF: o bloco “POSTE-1” vai para o poste 1 mesmo longe do símbolo; em caixa = instalar, riscado = retirar, sem marca = existente (ex.: 1758863: instala U4-SPCF-TMPR e trafo 25 kVA, retira U4-TMPRCF e trafo 15 kVA, S3C fica). Trafo lido como “Trafo 25 kVA”.",
+  "Botão “Reler as estruturas do PDF” (aba Campo, Copel) para corrigir obras já empenhadas sem mexer em posição nem registros.",
+  "Servidor 1.36: item de AES se liga sozinho à obra do mesmo projeto (não fica “aguardando PDF” obra que já existe).",
   "Mapa: nova camada “Rede BT” (trecho secundário do GEO), fina e azul-petróleo; aérea (A) em linha contínua, subterrânea (S, e o código U que vem com duto) tracejada, bitola no tooltip. Aparece a partir do zoom 15.",
   "Ponte: busca a BT junto com a MT (view trecho_secundario), na consulta direta e na base de domingo. As redes já gravadas são refeitas uma vez na próxima rodada para ganhar a BT.",
   "Projeto → cartão Rede: novo botão “📍 Encaixar à mão (2 postes)”. Toque num poste da planta, depois onde ele fica no satélite; repita com um poste da outra ponta. O app posiciona o projeto inteiro, mostra o vão médio para conferir e deixa arrastar os marcadores. Vale até alguém refazer (“Voltar ao encaixe automático”).",

@@ -166,6 +166,7 @@ textarea.i{min-height:64px;resize:vertical}
 .est .lbl.ok{background:#dcfce7;color:#166534}.est .lbl.bad{background:#fee2e2;color:#991b1b}
 .est .tag{font-size:12.5px;font-weight:700;background:#eef0f3;border-radius:6px;padding:2px 8px}
 .est .tag.r{text-decoration:line-through;color:#991b1b;background:#fff1f1}
+.est .tag.ex{font-weight:500;color:#64748b;background:#f8fafc;border:1px dashed #cbd5e1}
 .sigpad{width:100%;height:170px;border:1.5px dashed #94a3b8;border-radius:10px;background:#fff;touch-action:none;display:block}
 .sigmini{width:96px;height:40px;object-fit:contain;background:#fff;border:1px solid var(--ln);border-radius:6px;flex:none}
 .pgw{position:relative;line-height:0}
@@ -395,6 +396,15 @@ body{padding-top:env(safe-area-inset-top)}
 .encmk{background:#2563eb;color:#fff;border:2px solid #fff;border-radius:50%;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px #0008;font-size:12px}
 .viewer .mk.encsel{transform:scale(calc(var(--inv,1)*1.4));z-index:3;outline:3px solid #f97316}
 @media (max-width:760px){.encgrid{grid-template-columns:1fr;grid-template-rows:1fr 1fr}#encmap{border-left:0;border-top:1px solid #e5e7eb}.ov.enc{padding:0}.encbox{border-radius:0}}
+
+/* Campo: lista de postes do projeto */
+.plst{margin-top:6px;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden}
+.plr{display:grid;grid-template-columns:14px 26px 1fr auto;gap:8px;align-items:center;padding:7px 10px;border-top:1px solid #f1f5f9;cursor:pointer;font-size:13px}
+.plr:first-child{border-top:0}.plr:hover{background:#fff7ed}
+.plr .pn{text-align:right}.plr .po{min-width:0}.plr .ps{white-space:nowrap}
+.pdot{width:12px;height:12px;border-radius:50%;border:2.5px solid #94a3b8;background:#fff;box-sizing:border-box}
+.pdot.ok{background:#16a34a;border-color:#16a34a}.pdot.alt{background:#eab308;border-color:#eab308}.pdot.bad{background:#dc2626;border-color:#dc2626}
+.pdot.novo{background:#7c3aed;border-color:#7c3aed}.pdot.fis{background:#2563eb;border-color:#2563eb}
 </style>
 </head>
 <body>

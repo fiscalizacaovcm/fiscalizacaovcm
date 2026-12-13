@@ -295,6 +295,7 @@ function doPost(e) {
       case 'gravarRede': return json(gravarRede(p, req));
       case 'redeObra': return json(redeObra(p, req));
       case 'encaixarProjeto': return json(encaixarProjeto(p, req));
+      case 'relerEstruturas': return json(relerEstruturas(p, req));
       case 'areaRede': return json(areaRede(p, req));
       case 'criarEncarregado': return json(criarEncarregado(p, req));
       case 'ativarEncarregado': return json(ativarEncarregado(p, req));
@@ -1513,6 +1514,22 @@ function encaixarProjeto(p, req) {
   }
   comTrava(function () { atualizarLinha('obras', o.id, campos); marcarAlteracao(); });
   return { ok: true };
+}
+/** Estruturas de cada poste lidas de novo do PDF (riscado = retirar, em caixa = instalar, sem marca = existente).
+ *  Só troca o que o poste diz que é para fazer: posição, modificações e registros ficam como estão. */
+function relerEstruturas(p, req) {
+  if (p.papel === 'empreiteira') return { ok: false, erro: 'só a Copel relê o projeto' };
+  const o = ler('obras').filter(function (x) { return x.id === req.id; })[0];
+  if (!o) return { ok: false, erro: 'obra não encontrada' };
+  let postes = []; try { postes = JSON.parse(o.postes || '[]'); } catch (e) { }
+  const E = req.est || {}; let n = 0;
+  postes.forEach(function (pp) {
+    const e = E[(Number(pp.f) || 0) + ':' + pp.n]; if (!e) return;
+    pp.estruturas = (e.estruturas || []).slice(0, 30).map(function (x) { const r = { t: String(x.t || '').slice(0, 60), r: !!x.r }; if (x.ex) r.ex = true; return r; });
+    pp.acao = String(e.acao || ''); pp.nota = String(e.nota || '').slice(0, 300); n++;
+  });
+  comTrava(function () { atualizarLinha('obras', o.id, { postes: JSON.stringify(postes), atualizadoEm: agoraIso() }); marcarAlteracao(); });
+  return { ok: true, n: n };
 }
 /** Para a ponte (base semanal da rede): onde estão as obras ativas, para saber quais municípios baixar. */
 function areaRede(p, req) {
