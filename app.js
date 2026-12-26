@@ -203,7 +203,7 @@ async function sincronizar(op) {
   if (!falhou) S.ultimaSync = new Date();
   await carregarFila();
   reindex();
-  setSt(falhou ? 'sem conexão · dados salvos no aparelho' : '', !!falhou);
+  setSt(falhou ? 'sem conexão, dados salvos no aparelho' : '', !!falhou);
   if (!S.sess.length) { route(); return }
   if (mudou) render(true);
   contadoresMenu();
@@ -241,7 +241,7 @@ async function enviarFila() {
     }
   }
   enviando = false;
-  if (adiados) { toast(plural(adiados, 'registro', 'registros') + ' não entraram agora (servidor ocupado). Ficam guardados no celular e serão reenviados.'); setSt('servidor ocupado · ' + adiados + ' a enviar', true) }
+  if (adiados) { toast(plural(adiados, 'registro', 'registros') + ' não entraram agora (servidor ocupado). Ficam guardados no celular e serão reenviados.'); setSt('servidor ocupado, ' + adiados + ' a enviar', true) }
   await carregarFila();
   if (enviados) { toast(plural(enviados, 'registro pendente enviado', 'registros pendentes enviados') + ''); sincronizar() } else { reindex(); render(true) }
 }
@@ -327,7 +327,7 @@ function fiscPoste(I, key) {
   const st = I && I.postes.get(key); if (!st || !st.fisc || !st.last || !EXEC.has(st.last.tipo)) return '';
   return (st.fisc.em || '') >= (st.last.em || '') ? st.fisc.tipo : '';
 }
-const ETAPA_TX = { empenhada: 'Empenhada', execucao: 'Em execução', executada: 'Executada · aguardando fiscalização', medida: 'Medida · aguardando FF' };
+const ETAPA_TX = { empenhada: 'Empenhada', execucao: 'Em execução', executada: 'Executada, aguardando fiscalização', medida: 'Medida, aguardando FF' };
 const ETAPA_CH = { empenhada: '', execucao: 'or', executada: 'alt', medida: 'ok' };
 const etapaChip = I => `<span class="chip ${ETAPA_CH[I.etapa]}">${ETAPA_TX[I.etapa]}</span>`;
 function statusPoste(o, key) {
@@ -347,7 +347,7 @@ const obrasVisiveis = () => S.divFiltro ? S.obras.filter(o => o.pref === S.divFi
 
 function setSt(t, err) {
   const el = $('#dbst'); if (!el) return;
-  const pend = S.fila.length ? ` · ${S.fila.length} a enviar` : '';
+  const pend = S.fila.length ? `, ${S.fila.length} a enviar` : '';
   el.textContent = (t || (S.ultimaSync ? 'atualizado ' + S.ultimaSync.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '')) + pend;
   el.className = 'dbst' + (err ? ' err' : '');
 }
@@ -672,7 +672,7 @@ function desenharMapa(el,obras){
   const maxUS=Math.max(1,...pts.map(x=>x.o.us||0));
   const circ=pts.map(({o,p})=>{const [x,y]=P(p.lat,p.lon);const I=S.idx[o.id];const r=(5+9*Math.sqrt((o.us||0)/maxUS))*sc;
     const c=I.pct>=1?'var(--ok)':I.exec>0?'var(--or)':'var(--pend)';
-    return `<circle class="pt" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="${c}" style="stroke-width:${1.5*sc}" data-o="${esc(o.id)}" data-t="${esc(o.projeto+' · '+(o.empreiteira||'')+' · '+fmt(o.us)+' US · '+fmt1(I.pct*100)+'%')}"/>`}).join('');
+    return `<circle class="pt" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="${c}" style="stroke-width:${1.5*sc}" data-o="${esc(o.id)}" data-t="${esc(o.projeto+', '+(o.empreiteira||'')+', '+fmt(o.us)+' US, '+fmt1(I.pct*100)+'%')}"/>`}).join('');
   // nomes dos municípios das obras
   const muns=[...new Set(obras.map(o=>o.municipio).filter(Boolean))];
   const lbl=muns.map(n=>{const c=M.c.find(z=>z[0]===n);if(!c)return '';const [x,y]=P(c[1],c[2]);return `<text x="${x}" y="${y-12*sc}" text-anchor="middle" font-size="${11*sc}" fill="#5d6676" font-weight="600">${esc(n)}</text>`}).join('');
@@ -808,7 +808,7 @@ function montarPlanta(o, opts) {
   const host = hostLimpo('#vw');
   const v = Viewer(host, { img: driveImg(fo.id, W), imgAlt: driveImg2(fo.id, W), iw: fo.w, ih: fo.h, fitMarkers: true, getMarkers: () => { const L = markersObra(getObra(o.id) || o, opts.getSel ? opts.getSel() : null, FOLHA); return opts.decorar ? opts.decorar(L) : L }, onMarker: opts.onMarker, onPlace: opts.onPlace, getLines: () => linhasVaos(getObra(o.id) || o, FOLHA, opts.getVaoSel ? opts.getVaoSel() : null), onLine: k => opts.onLine ? opts.onLine(k) : infoVao(getObra(o.id) || o, k) });
   v.obraId = o.id;
-  abasFolhas(host, o.folhas.length, FOLHA, opts.rotulo || (i => `Folha ${i + 1} · ${markersObra(o, null, i).length}`), i => { FOLHA = i; VIEWER = montarPlanta(o, opts) });
+  abasFolhas(host, o.folhas.length, FOLHA, opts.rotulo || (i => `Folha ${i + 1} (${markersObra(o, null, i).length})`), i => { FOLHA = i; VIEWER = montarPlanta(o, opts) });
   return v;
 }
 /** Leva a planta até o poste (troca de folha se precisar). */
@@ -870,7 +870,7 @@ function editarObra(o) {
   const emps = [...new Set(S.obras.map(x => x.empreiteira).filter(Boolean))];
   const locTx = { qr: 'QR code do projeto', utm: 'coordenada UTM do desenho', coordenada: 'coordenada do desenho', link: 'link informado', gps: 'GPS dos registros', municipio: 'centro do município (imprecisa)' }[o.locOrigem] || 'não informada';
   openLayer(`<div class="ov"><div class="box" style="max-width:560px"><h2>Editar a obra ${esc(o.projeto)}</h2><div id="ef">${formCampos(o, emps)}</div>
-    <label class="f">Localização da obra <span class="muted">· hoje: ${esc(locTx)}${o.lat != null ? ` (${o.lat}, ${o.lon})` : ''}</span></label><input class="i" id="eloc" placeholder="cole o link do Google Maps ou “-24.2271, -50.2168” para trocar">
+    <label class="f">Localização da obra <span class="muted">hoje: ${esc(locTx)}${o.lat != null ? ` (${o.lat}, ${o.lon})` : ''}</span></label><input class="i" id="eloc" placeholder="cole o link do Google Maps ou “-24.2271, -50.2168” para trocar">
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn ghost" id="x">Cancelar</button><button class="btn pri" id="ok">Salvar</button></div></div></div>`);
   $('#x').onclick = closeLayer;
   $('#ok').onclick = async () => {
@@ -977,7 +977,7 @@ async function processarAes(file) {
   const empSel = () => { const lista = S.emps[pref] || []; const casa = casarEmpreiteira(A.empreiteiraAes, lista); return `<select class="i" id="aemp"><option value="">Selecione…</option>${lista.map(e => `<option ${e === casa ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>${casa ? '' : `<div class="small" style="color:var(--bad);margin-top:4px">Não achei “${esc(A.empreiteiraAes || '?')}” na aba chaves. Escolha a empresa correspondente ou cadastre um código para ela.</div>`}` };
   const ja = aesPendentes(pref).filter(x => x.aes === A.numero).length;
   openLayer(`<div class="ov"><div class="box" style="max-width:820px"><h2>AES ${esc(A.numero)}, ${esc(A.empreiteiraAes || '')}</h2>
-    <div class="small muted">Emitida em ${A.data ? dBR(A.data) : '—'} · ${esc(A.orgao || '')} · contrato ${esc(A.contrato || '—')} · CNPJ ${esc(A.cnpj || '—')}</div>
+    <div class="small muted">${esc([A.data && 'Emitida em ' + dBR(A.data), A.orgao, A.contrato && 'contrato ' + A.contrato, A.cnpj && 'CNPJ ' + A.cnpj].filter(Boolean).join(', '))}</div>
     ${divs.length > 1 ? `<label class="f">Divisão</label><select class="i" id="adiv">${divs.map(s => `<option value="${esc(s.pref)}" ${s.pref === pref ? 'selected' : ''}>${esc(s.div)}</option>`).join('')}</select>` : ''}
     <label class="f">Empreiteira no app</label><div id="aempbox">${empSel()}</div>
     <div style="overflow:auto;margin-top:12px"><table><thead><tr><th>Item</th><th>Projeto</th><th>PEP</th><th>Tipo</th><th>Prazo</th><th style="text-align:right">US</th><th style="text-align:right">Custo</th></tr></thead><tbody>
@@ -985,7 +985,7 @@ async function processarAes(file) {
     </tbody>${A.totalUs != null ? `<tfoot><tr><td colspan="5"><b>Total</b></td><td style="text-align:right"><b>${fmtUs(A.totalUs)}</b></td><td style="text-align:right"><b>R$ ${(A.totalCusto || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</b></td></tr></tfoot>` : ''}</table></div>
     ${ja ? `<div class="note" style="margin-top:10px">Esta AES já foi registrada. Registrar de novo atualiza os itens (sem duplicar).</div>` : ''}
     <label style="display:flex;gap:8px;align-items:center;margin-top:12px"${mod('medicao') ? '' : ' class="hidden"'}><input type="checkbox" id="aass" ${mod('medicao') ? 'checked' : ''} style="width:20px;height:20px">Enviar a AES para a empreiteira assinar no app</label>
-    <div class="note ok-note" style="margin-top:10px">Depois de registrar, suba os PDFs dos projetos: o app reconhece cada um pelo número e já preenche empreiteira, AES, PEP, US e prazo.</div>
+    <div class="note ok-note" style="margin-top:10px">${FILA_PDF.length ? `Em seguida ${FILA_PDF.length === 1 ? 'vem o projeto que você soltou' : 'vêm os ' + FILA_PDF.length + ' projetos que você soltou'} junto, já com os dados desta AES.` : 'Quando você soltar os PDFs destes projetos, o app preenche empreiteira, AES, PEP, US e prazo.'}</div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn ghost" id="ax">Cancelar</button><button class="btn pri" id="aok">Registrar AES (${A.itens.length} projeto${A.itens.length > 1 ? 's' : ''})</button></div></div></div>`);
   $('#adiv') && ($('#adiv').onchange = e => { pref = e.target.value; $('#aempbox').innerHTML = empSel() });
   $('#ax').onclick = () => { closeLayer(); seguirFila() };
@@ -994,7 +994,7 @@ async function processarAes(file) {
     const b = e.currentTarget; b.disabled = true; b.textContent = 'Registrando…';
     try {
       const j = await api(sessDe(pref), 'registrarAes', { aes: Object.assign({}, A, { empreiteira: emp }), assinar: $('#aass').checked, pdf: file.size < 15e6 ? { b64: await blobB64(file) } : null });
-      closeLayer(); toast(`AES ${A.numero} registrada: ${plural(j.novos, 'novo', 'novos')}${j.atualizados ? ', ' + plural(j.atualizados, 'atualizado', 'atualizados') : ''}${j.vinculados ? ', ' + plural(j.vinculados, 'ligado', 'ligados') + ' a obras já empenhadas' : ''}${j.docAes ? ' · enviada para a empreiteira assinar' : ''}`);
+      closeLayer(); toast(`AES ${A.numero} registrada: ${plural(j.novos, 'novo', 'novos')}${j.atualizados ? ', ' + plural(j.atualizados, 'atualizado', 'atualizados') : ''}${j.vinculados ? ', ' + plural(j.vinculados, 'ligado', 'ligados') + ' a obras já empenhadas' : ''}${j.docAes ? ', enviada para a empreiteira assinar' : ''}`);
       await sincronizar(); if (S.view === 'nova') { vNova($('#app')); seguirFila() }
     } catch (err) { toast(msgServidor(err), 1); b.disabled = false; b.textContent = 'Registrar AES' }
   };
@@ -1147,7 +1147,7 @@ function aplicarAes(N) {
 }
 function aesNotaHtml(N) {
   const a = N.aesItem;
-  if (a) return `<div class="note ok-note" style="margin-top:10px">Dados puxados da <b>AES ${esc(a.aes)}</b> (item ${esc(a.item)}): ${esc(a.empreiteira)} · PEP ${esc(a.pep || '—')} · ${fmtUs(a.us)} US · prazo ${a.prazo ? dBR(a.prazo) : '—'}. É só conferir os postes e empenhar.</div>`;
+  if (a) return `<div class="note ok-note" style="margin-top:10px">Dados puxados da <b>AES ${esc(a.aes)}</b> (item ${esc(a.item)}): ${esc(a.empreiteira)}, PEP ${esc(a.pep || '—')}, ${fmtUs(a.us)} US, prazo ${a.prazo ? dBR(a.prazo) : '—'}. É só conferir os postes e empenhar.</div>`;
   return `<div class="note" style="margin-top:10px">O projeto ${esc(N.campos.projeto || '(sem número)')} não está em nenhuma AES registrada. Preencha os dados abaixo ou volte e suba a AES primeiro.</div>`;
 }
 function editorNova() {
@@ -1183,22 +1183,22 @@ function editorNova() {
       onMove: (k, p) => { const q = N.postes.find(x => x.n === +k); q.x = +p.x.toFixed(5); q.y = +p.y.toFixed(5); N.sel = +k; ed.refresh(); side() },
       onPlace: p => { const n = Math.max(0, ...N.postes.map(x => x.n), ...usadosObra) + 1; N.postes.push({ n, x: +p.x.toFixed(5), y: +p.y.toFixed(5), nota: '', acao: '', estruturas: [], f: N.f }); N.sel = n; ed.setPlacing(false); ed.refresh(); side() }
     });
-    abasFolhas(host, N.folhas.length, N.f, i => `Folha ${i + 1} · ${N.postes.filter(p => (p.f || 0) === i).length}`, i => { N.f = i; N.sel = null; mount(); side() });
+    abasFolhas(host, N.folhas.length, N.f, i => `Folha ${i + 1} (${N.postes.filter(p => (p.f || 0) === i).length})`, i => { N.f = i; N.sel = null; mount(); side() });
     $('#remf').classList.toggle('hidden', N.folhas.length < 2);
   }
   function side() {
     N.postes.sort((a, b) => a.n - b.n);
     const nf = N.folhas.length;
-    $('#pnote').innerHTML = (N.postes.length ? `<b>${N.postes.length} postes</b> marcados${nf > 1 ? ` em <b>${nf} folhas</b>` : ' na planta'}${N.postes.some(p => p.acao === 'retirar') ? ` (${N.postes.filter(p => p.acao === 'retirar').length} a retirar, em quadrado)` : ''}. Confira: arraste um número para corrigir a posição, clique para editar ou excluir, e use “+ Adicionar poste” para algum que faltou.` : `<b>Nenhum poste numerado foi encontrado.</b> Use “+ Adicionar poste” e clique na planta sobre cada poste a executar.`)
+    $('#pnote').innerHTML = (N.postes.length ? `<b>${plural(N.postes.length, 'poste', 'postes')}</b> ${N.postes.length === 1 ? 'marcado' : 'marcados'}${nf > 1 ? ` em <b>${nf} folhas</b>` : ' na planta'}${N.postes.some(p => p.acao === 'retirar') ? ` (${N.postes.filter(p => p.acao === 'retirar').length} a retirar, em quadrado)` : ''}. Confira: arraste um número para corrigir a posição, clique para editar ou excluir, e use “+ Adicionar poste” para algum que faltou.` : `<b>Nenhum poste numerado foi encontrado.</b> Use “+ Adicionar poste” e clique na planta sobre cada poste a executar.`)
       + (N.total > MAX_FOLHAS ? `<br>O PDF tem ${N.total} páginas; foram lidas as ${MAX_FOLHAS} primeiras.` : '')
       + (N.rep && N.rep.length ? `<br><span class="small">${N.rep.length === 1 ? 'Poste' : 'Postes'} ${[...new Set(N.rep)].join(', ')} aparece(m) em mais de uma folha (ou já existe(m) na obra): ficou só a primeira marcação.</span>` : '');
-    $('#plist').innerHTML = N.postes.map(p => `<span data-n="${p.n}" class="${N.sel === p.n ? 'sel' : ''}" title="${esc((nf > 1 ? 'Folha ' + ((p.f || 0) + 1) + ' · ' : '') + (p.nota || ''))}">${p.n}${p.acao === 'retirar' ? ' retirar' : p.acao === 'modificar' ? ' modificar' : ''}</span>`).join('');
+    $('#plist').innerHTML = N.postes.map(p => `<span data-n="${p.n}" class="${N.sel === p.n ? 'sel' : ''}" title="${esc((nf > 1 ? 'Folha ' + ((p.f || 0) + 1) + ', ' : '') + (p.nota || ''))}">${p.n}${p.acao === 'retirar' ? ' retirar' : p.acao === 'modificar' ? ' modificar' : ''}</span>`).join('');
     $$('#plist span').forEach(s => s.onclick = () => { N.sel = +s.dataset.n; const p = N.postes.find(x => x.n === N.sel); if ((p.f || 0) !== N.f) { N.f = p.f || 0; mount() } ed.focus(p.x, p.y); ed.refresh(); side() });
     const p = N.postes.find(x => x.n === N.sel);
-    $('#psel').innerHTML = p ? `<div style="background:var(--zona);border-radius:10px;padding:10px;margin-top:10px"><div class="row2"><div><label class="f" style="margin-top:0">Número${nf > 1 ? ` <span class="muted">· folha ${(p.f || 0) + 1}</span>` : ''}</label><input class="i" id="pn" type="number" value="${p.n}"></div><div style="display:flex;align-items:flex-end;justify-content:flex-end"><button class="btn sm" id="pdel" style="background:#fee2e2;color:#991b1b">Excluir poste</button></div></div>
+    $('#psel').innerHTML = p ? `<div style="background:var(--zona);border-radius:10px;padding:10px;margin-top:10px"><div class="row2"><div><label class="f" style="margin-top:0">Número${nf > 1 ? ` <span class="muted">folha ${(p.f || 0) + 1}</span>` : ''}</label><input class="i" id="pn" type="number" value="${p.n}"></div><div style="display:flex;align-items:flex-end;justify-content:flex-end"><button class="btn sm" id="pdel" style="background:#fee2e2;color:#991b1b">Excluir poste</button></div></div>
       ${(p.estruturas || []).length ? `<label class="f">Estruturas lidas do PDF</label>${estHtml(p)}` : ''}
       <label class="f">Ação no poste</label><select class="i" id="pacao">${[['', '—'], ['instalar', 'Instalar'], ['retirar', 'Retirar'], ['modificar', 'Modificar (instalar e retirar)']].map(([v, t]) => `<option value="${v}" ${(p.acao || '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
-      <label class="f">O que deve ser feito</label><input class="i" id="pnota" value="${esc(p.nota || '')}" placeholder="Ex.: Instalar: B1 · SI-3"></div>` : '';
+      <label class="f">O que deve ser feito</label><input class="i" id="pnota" value="${esc(p.nota || '')}" placeholder="Ex.: Instalar: B1, SI-3"></div>` : '';
     if (p) {
       $('#pn').onchange = e => { const v = parseInt(e.target.value, 10); if (!v || numUsado(v, p)) { toast('Número inválido ou repetido', 1); e.target.value = p.n; return } p.n = v; N.sel = v; ed.refresh(); side() };
       $('#pnota').oninput = e => { p.nota = e.target.value };
@@ -1218,7 +1218,7 @@ function editorNova() {
       const J = juntarPostes(r.pags, N.postes.map(p => p.n).concat(usadosObra), base);
       r.pags.forEach(pg => N.folhas.push({ png: pg.png, url: pg.url, w: pg.w, h: pg.h }));
       N.postes.push(...J.postes); N.rep = (N.rep || []).concat(J.rep); N.f = base; N.sel = null;
-      sst.textContent = ''; mount(); side(); toast(`${plural(r.pags.length, 'folha incluída', 'folhas incluídas')} · ${plural(J.postes.length, 'poste lido', 'postes lidos')}`);
+      sst.textContent = ''; mount(); side(); toast(`${plural(r.pags.length, 'folha incluída', 'folhas incluídas')}, ${plural(J.postes.length, 'poste lido', 'postes lidos')}`);
     } catch (e) { console.error(e); sst.textContent = ''; toast('Não consegui ler este PDF: ' + (e.message || e), 1) }
     b.disabled = false;
   });
@@ -1305,7 +1305,7 @@ function pendFinalTxt(o) {
   const p = pendFinal(o); if (p.pronta) return '';
   return [p.rep.length && `<b style="color:var(--bad)">${plural(p.rep.length, 'reprovado', 'reprovados')} aguardando correção</b> (${nomePostes(p.rep)})`,
     p.semAp.length && `${plural(p.semAp.length, 'executado', 'executados')} sem aprovação (${nomePostes(p.semAp)})`,
-    p.naoExec.length && `${plural(p.naoExec.length, 'não executado', 'não executados')}`].filter(Boolean).join(' · ');
+    p.naoExec.length && `${plural(p.naoExec.length, 'não executado', 'não executados')}`].filter(Boolean).join(', ');
 }
 /** Resumo do que mudou em campo (postes novos, alterados e não executados), para o fiscal escrever a
  *  justificativa no BMD do SAP quando a medição passa do autorizado (MIT 163101, seção 9). Só lê os registros da equipe. */
@@ -1378,7 +1378,7 @@ function vEquipe(app) {
   $('#encadd').onclick = async e => {
     const nome = $('#encnome').value.trim(); if (nome.length < 3) return toast('Escreva o nome do encarregado', 1);
     const b = e.currentTarget; b.disabled = true;
-    try { const j = await api(s, 'criarEncarregado', { nome }); toast(`Acesso criado: ${j.nome} · ${j.chave}`); await sincronizar(); render() } catch (er) { b.disabled = false; toast(msgServidor(er), 1) }
+    try { const j = await api(s, 'criarEncarregado', { nome }); toast(`Acesso criado: ${j.nome}, ${j.chave}`); await sincronizar(); render() } catch (er) { b.disabled = false; toast(msgServidor(er), 1) }
   };
   $$('[data-cp]', app).forEach(b => b.onclick = async () => { await copiarTexto(b.dataset.cp); toast('Código copiado') });
   $$('[data-at]', app).forEach(b => b.onclick = async () => {
@@ -1413,7 +1413,7 @@ function bdoDiaHtml(b, o) {
   const st = typeof b.status === 'string' && !/object/i.test(b.status) ? b.status : '';
   const sec = (t, L) => L && L.length ? `<div class="bdx"><span>${t}</span><ul>${L.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '';
   const oc = r.ocorrencias.length;
-  const chips = [r.equipe ? `<span title="Equipe">${ic('equipe', 17)}${r.equipe}</span>` : '', r.fotos ? `<span title="Fotos">${ic('camera', 17)}${r.fotos}</span>` : '', r.clima.length ? `<span title="Clima">${ICO_CLIMA(r.clima[0])}${esc(r.clima[0])}</span>` : '', r.horario ? `<span title="Horário">${ic('relogio', 17)}${esc(r.horario)}</span>` : '', r.equipamentos.length ? `<span title="${esc(r.equipamentos.join(' · '))}">${ic('caminhao', 17)}${r.equipamentos.length}</span>` : ''].filter(Boolean).join('');
+  const chips = [r.equipe ? `<span title="Equipe">${ic('equipe', 17)}${r.equipe}</span>` : '', r.fotos ? `<span title="Fotos">${ic('camera', 17)}${r.fotos}</span>` : '', r.clima.length ? `<span title="Clima">${ICO_CLIMA(r.clima[0])}${esc(r.clima[0])}</span>` : '', r.horario ? `<span title="Horário">${ic('relogio', 17)}${esc(r.horario)}</span>` : '', r.equipamentos.length ? `<span title="${esc(r.equipamentos.join(', '))}">${ic('caminhao', 17)}${r.equipamentos.length}</span>` : ''].filter(Boolean).join('');
   const temMais = [r.maoDeObra, r.equipamentos, r.atividades, r.comentarios, r.ocorrencias].some(L => L.length);
   return `<details class="bdi${oc ? ' oc' : ''}"><summary>
     <div class="bdd">${r.dt ? `<b>${String(r.dt.getDate()).padStart(2, '0')}</b><i>${MES[r.dt.getMonth()]}</i><i>${SEM[r.dt.getDay()]}</i>` : `<b>?</b>`}</div>
@@ -1437,7 +1437,7 @@ function cardBdo(o, el) {
   $('#bdoat', el) && ($('#bdoat', el).onclick = async e => {
     const b = e.currentTarget; if (CFG.dev) return toast('No desenvolvimento a busca no Diário de Obra não roda (aqui não há internet para a API). Os BDOs mostrados são de exemplo.');
     b.disabled = true; b.textContent = 'Buscando…';
-    try { const j = await api(sessObra(o), 'bdoAtualizar', {}); toast(`Diário de Obra: ${plural(j.ligadas, 'obra ligada', 'obras ligadas')}, ${plural(j.novos, 'relatório novo', 'relatórios novos')}${j.erros && j.erros.length ? ' · ' + j.erros[0] : ''}`, j.erros && j.erros.length && !j.novos); await sincronizar() }
+    try { const j = await api(sessObra(o), 'bdoAtualizar', {}); toast(`Diário de Obra: ${plural(j.ligadas, 'obra ligada', 'obras ligadas')}, ${plural(j.novos, 'relatório novo', 'relatórios novos')}${j.erros && j.erros.length ? '. ' + j.erros[0] : ''}`, j.erros && j.erros.length && !j.novos); await sincronizar() }
     catch (er) { toast('BDO: ' + msgServidor(er), 1) }
     const c = $('#bdoobra'); c && cardBdo(getObra(o.id), c);
   });
@@ -1539,14 +1539,14 @@ function linhasVaos(o, f, sel) {
 }
 function infoVao(o, k) {
   const IV = ((S.idx || {})[o.id] || {}).vaos || {}, r = IV[k];
-  toast(`Vão ${k.slice(2).replace('-', '–')} · ${r && r.tipo === 'cabo' ? 'cabo lançado em ' + dBR(r.dataExec) + (r.nome ? ' por ' + r.nome : '') + ((r.alt || []).length ? ' · ' + r.alt.join(', ') : '') : r && r.tipo === 'cabonao' && (r.alt || []).length ? 'não lançado: ' + r.alt.join(', ') : 'cabo ainda não lançado'}`);
+  toast(`Vão ${k.slice(2).replace('-', '–')}, ${r && r.tipo === 'cabo' ? 'cabo lançado em ' + dBR(r.dataExec) + (r.nome ? ' por ' + r.nome : '') + ((r.alt || []).length ? ', ' + r.alt.join(', ') : '') : r && r.tipo === 'cabonao' && (r.alt || []).length ? 'não lançado: ' + r.alt.join(', ') : 'cabo ainda não lançado'}`);
 }
 /** Campo: toca no vão → cabo previsto lançado, outro cabo lançado, ou não lançado (com motivo). Vai pela fila, como os postes. */
 function abrirVao(o, k) {
   const I = S.idx[o.id], r = (I.vaos || {})[k], feito = r && r.tipo === 'cabo', naoFeito = r && r.tipo === 'cabonao' && (r.alt || []).length;
   const v = vaosObra(o).find(v => v.key === k) || {}, cabo = v.mat ? nomeMaterial(v.mat) : '';
-  const estado = feito ? `<b style="color:var(--ok)">Cabo lançado</b> em ${dBR(r.dataExec)}${r.nome ? ' · ' + esc(r.nome) : ''}${(r.alt || []).length ? ' · ' + esc(r.alt.join(', ')) : ''}`
-    : naoFeito ? `<b style="color:var(--bad)">Não lançado</b>: ${esc(r.alt.join(', '))}${r.obs ? ' · ' + esc(r.obs) : ''}` : '';
+  const estado = feito ? `<b style="color:var(--ok)">Cabo lançado</b> em ${dBR(r.dataExec)}${r.nome ? ', ' + esc(r.nome) : ''}${(r.alt || []).length ? ', ' + esc(r.alt.join(', ')) : ''}`
+    : naoFeito ? `<b style="color:var(--bad)">Não lançado</b>: ${esc(r.alt.join(', '))}${r.obs ? ', ' + esc(r.obs) : ''}` : '';
   openLayer(`<div class="ov"><div class="box" style="max-width:460px"><h2>Vão ${esc(k.slice(2).replace('-', '–'))}</h2>
     <div class="small" style="margin-bottom:10px;display:grid;gap:3px">${cabo ? `<div>Cabo do projeto: <b>${esc(cabo)}</b></div>` : ''}${v.m ? `<div class="muted">Comprimento no projeto: ${fmt1(v.m)} m</div>` : ''}${estado ? `<div>${estado}</div>` : ''}</div>
     ${feito || naoFeito ? '' : `<div class="vopc">
@@ -1629,10 +1629,10 @@ function telaFotosMassa(o) {
   const TP = [['', '— escolha —'], ['conforme', 'Executado conforme projeto'], ['alterado', 'Executado com alteração'], ['nao', 'Não executado'], ['foto', 'Só guardar a foto']];
   const falta = ks.filter(k => !F.st[k].tipo || (['alterado', 'nao'].includes(F.st[k].tipo) && !F.st[k].alt));
   const linha = k => { const v = F.st[k], lst = v.tipo === 'alterado' ? ALTERACOES : v.tipo === 'nao' ? PENDENCIAS : null, n = ok.filter(x => x.key === k).length;
-    return `<div class="fmst ${!v.tipo ? 'falta' : ''}"><b>${esc(rotuloPoste(o, k))}</b><span class="small muted">${plural(n, 'foto', 'fotos')}${jaExec(k) ? ' · já registrado' : ''}</span>
+    return `<div class="fmst ${!v.tipo ? 'falta' : ''}"><b>${esc(rotuloPoste(o, k))}</b><span class="small muted">${plural(n, 'foto', 'fotos')}${jaExec(k) ? ', já registrado' : ''}</span>
       <select class="i" data-fst="${k}">${TP.map(([a, t]) => `<option value="${a}" ${v.tipo === a ? 'selected' : ''}>${t}</option>`).join('')}</select>
       ${lst ? `<select class="i" data-falt="${k}"><option value="">— ${v.tipo === 'nao' ? 'motivo' : 'o que mudou'} —</option>${lst.map(t => `<option ${v.alt === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : '<span></span>'}</div>` };
-  openLayer(`<div class="ov"><div class="box" style="max-width:760px"><h2>Fotos em massa · ${esc(o.projeto)}</h2>
+  openLayer(`<div class="ov"><div class="box" style="max-width:760px"><h2>Fotos em massa da ${esc(o.projeto)}</h2>
     <div class="small" style="margin-bottom:8px"><b>${achou} de ${ok.length}</b> fotos reconhecidas pelo nome do arquivo (ex.: <code>P12.jpg</code>, <code>poste 12.jpg</code>, <code>12-1.jpg</code>). Confira e corrija o poste se precisar.</div>
     ${ks.length ? `<div class="fmq"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="flex:1">Como ficou cada poste?</b><button class="btn sm ghost" id="fmtodos">Todos os não registrados: conforme projeto</button><button class="btn sm ghost" id="fmfoto">Todos: só a foto</button></div>
       <div class="fmsl">${ks.map(linha).join('')}</div></div>` : ''}
@@ -1660,7 +1660,7 @@ function telaFotosMassa(o) {
     }
     const cont = t => ks.filter(k => F.st[k].tipo === t).length;
     FM = null; closeLayer(); reindex(); render(true);
-    toast(`${plural(n, 'foto', 'fotos')} enviando · ${[cont('conforme') && cont('conforme') + ' conforme', cont('alterado') && cont('alterado') + ' com alteração', cont('nao') && plural(cont('nao'), 'não executado', 'não executados'), cont('foto') && cont('foto') + ' só foto'].filter(Boolean).join(' · ')}`);
+    toast(`${plural(n, 'foto', 'fotos')} enviando: ${[cont('conforme') && cont('conforme') + ' conforme', cont('alterado') && cont('alterado') + ' com alteração', cont('nao') && plural(cont('nao'), 'não executado', 'não executados'), cont('foto') && cont('foto') + ' só foto'].filter(Boolean).join(', ')}`);
     enviarFila();
   };
 }
@@ -1674,7 +1674,7 @@ function anexosHtml(o) {
   const L = anexosObra(o), s = sessObra(o) || {};
   const pode = a => s.papel === 'gestor' || (s.papel === 'empreiteira' ? norm(a.empresa) === norm(s.empresa) : a.empresa === 'Copel');
   if (!L.length) return '<div class="small muted" style="margin-top:6px">Nenhum anexo. Guarde aqui licença, autorização de passagem, ART, croqui e o que mais a obra precisar: a Copel e a empreiteira veem.</div>';
-  return `<div class="anxl">${L.map(a => `<div class="anx"><button class="anxa" data-ab="${esc(a.id)}" title="Abrir"><span class="ic">${iconeAnx(a.mime)}</span><span style="min-width:0"><b>${esc(a.nome)}</b><span class="small muted">${esc(a.tipo)} · ${tamTx(a.tamanho)} · ${dBR(a.enviadoEm)} · ${esc(a.enviadoPor || a.empresa)}${a.empresa && a.enviadoPor ? ' (' + esc(a.empresa) + ')' : ''}</span>${a.obs ? `<span class="small">${esc(a.obs)}</span>` : ''}</span></button>${pode(a) ? `<button class="btn sm ghost" data-ar="${esc(a.id)}" title="Remover" aria-label="Remover">${ic('lixo', 18)}</button>` : ''}</div>`).join('')}</div>`;
+  return `<div class="anxl">${L.map(a => `<div class="anx"><button class="anxa" data-ab="${esc(a.id)}" title="Abrir"><span class="ic">${iconeAnx(a.mime)}</span><span style="min-width:0"><b>${esc(a.nome)}</b><span class="small muted">${esc(a.tipo)}, ${tamTx(a.tamanho)}, ${dBR(a.enviadoEm)}, ${esc(a.enviadoPor || a.empresa)}${a.empresa && a.enviadoPor ? ' (' + esc(a.empresa) + ')' : ''}</span>${a.obs ? `<span class="small">${esc(a.obs)}</span>` : ''}</span></button>${pode(a) ? `<button class="btn sm ghost" data-ar="${esc(a.id)}" title="Remover" aria-label="Remover">${ic('lixo', 18)}</button>` : ''}</div>`).join('')}</div>`;
 }
 function formAnexoHtml() {
   return `<div class="anxf"><select class="i" id="anxtp">${TIPOS_ANX.map(t => `<option>${esc(t)}</option>`).join('')}</select><input class="i" id="anxobs" placeholder="observação (opcional): nº da licença, validade…"><label class="btn sm pri" style="text-align:center;cursor:pointer">${ic('subir', 18)}Escolher arquivos<input type="file" id="anxfile" multiple hidden></label><div class="small muted" id="anxst"></div></div>`;
@@ -1712,7 +1712,7 @@ function ligarAnexos(o, root, depois) {
 }
 function cardAnexos(o, el) {
   const n = anexosObra(o).length;
-  el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">Anexos da obra${n ? ' · ' + n : ''}</h3><button class="btn sm ghost" id="anxadd">+ Anexar</button></div>
+  el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">Anexos da obra${n ? ` <span class="muted">${n}</span>` : ''}</h3><button class="btn sm ghost" id="anxadd">+ Anexar</button></div>
     <div id="anxfw" hidden>${formAnexoHtml()}</div>${anexosHtml(o)}`;
   $('#anxadd', el).onclick = () => { $('#anxfw', el).hidden = !$('#anxfw', el).hidden };
   ligarAnexos(o, el, () => { const c = $('#anxobra'); c && cardAnexos(getObra(o.id), c) });
@@ -1732,15 +1732,15 @@ const modsPendentes = () => todasMods().filter(m => m.status === 'proposta' && g
 const MOD_TIPO = { suprimir: 'Suprimir poste', deslocar: 'Deslocar poste', acrescentar: 'Acrescentar poste', alterar: 'Alterar estrutura / material' };
 const MOD_ST = { proposta: ['aguardando a Copel', '#7e22ce', '#f3e8ff'], aprovada: ['aprovada', '#15803d', '#dcfce7'], reprovada: ['reprovada', '#b91c1c', '#fee2e2'] };
 function modItemTx(it) {
-  const onde = it.x != null ? ' · marcado na planta' + (it.folha ? ' (folha ' + (it.folha + 1) + ')' : '') : '';
-  const gps = it.gps ? ' · GPS ±' + (it.gps.precisao || '?') + ' m' : '';
+  const onde = it.x != null ? ', marcado na planta' + (it.folha ? ' (folha ' + (it.folha + 1) + ')' : '') : '';
+  const gps = it.gps ? ', GPS ±' + (it.gps.precisao || '?') + ' m' : '';
   return `<b>${esc(MOD_TIPO[it.tipo] || it.tipo)}</b>${it.poste ? ' ' + esc(it.poste) : ''}${it.desc ? ' — ' + esc(it.desc) : ''}<span class="muted">${onde}${gps}</span>`;
 }
 function modHtml(o, m) {
   const st = MOD_ST[m.status] || [m.status, '#334155', '#f1f5f9'];
   const sess = sessObra(o) || {}, analisa = m.status === 'proposta' && ['gestor', 'fiscal'].includes(sess.papel);
   const cancela = m.status === 'proposta' && sess.papel === 'empreiteira';
-  return `<div class="modc" data-mod="${esc(m.id)}"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><span class="small muted">${dBR(m.propostoEm)} · ${esc(m.propostoPor || '')}${m.empresa ? ' · ' + esc(m.empresa) : ''}</span><span class="chip" style="background:${st[2]};color:${st[1]}">${st[0]}</span></div>
+  return `<div class="modc" data-mod="${esc(m.id)}"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><span class="small muted">${dBR(m.propostoEm)}, ${esc(m.propostoPor || '')}${m.empresa ? ', ' + esc(m.empresa) : ''}</span><span class="chip" style="background:${st[2]};color:${st[1]}">${st[0]}</span></div>
    <ul class="modl">${m.itens.map(it => `<li>${modItemTx(it)}</li>`).join('')}</ul>
    <div class="small"><b>Justificativa:</b> ${esc(m.justificativa || '')}</div>
    ${m.fotos.length ? `<div class="modf">${m.fotos.map(id => `<img loading="lazy" data-id="${esc(id)}" data-full="${esc(driveImg(id, 1600))}" src="${esc(driveImg(id, 240))}">`).join('')}</div>` : ''}
@@ -1835,7 +1835,7 @@ function formMod(o, manter) {
 function infoMarcaMod(k) {
   if (!k || !/^(S|M):/.test(k)) return false;
   if (k.startsWith('S:')) toast('Poste ' + k.slice(2) + ' suprimido por modificação de projeto aprovada');
-  else { const [, id, i] = k.split(':'); const m = todasMods().find(x => x.id === id); const it = m && m.itens[+i]; toast(it ? (MOD_TIPO[it.tipo] + (it.poste ? ' ' + it.poste : '') + ' · aguardando a Copel') : 'Modificação aguardando a Copel') }
+  else { const [, id, i] = k.split(':'); const m = todasMods().find(x => x.id === id); const it = m && m.itens[+i]; toast(it ? (MOD_TIPO[it.tipo] + (it.poste ? ' ' + it.poste : '') + ', aguardando a Copel') : 'Modificação aguardando a Copel') }
   return true;
 }
 
@@ -1876,7 +1876,7 @@ async function encaixeManual(o) {
         if (pares.some(p => String(p.n) === n)) return toast('Esse poste já foi marcado: escolha outro, de preferência na outra ponta.');
         esperando = n; vw.refresh(); passo();
       } });
-    abasFolhas(nw, o.folhas.length, fe, i => `Folha ${i + 1} · ${(o.postes || []).filter(p => (p.f || 0) === i).length}`, i => { if (pares.length) return toast('Recomece para trocar de folha'); fe = i; montar(); passo() });
+    abasFolhas(nw, o.folhas.length, fe, i => `Folha ${i + 1} (${(o.postes || []).filter(p => (p.f || 0) === i).length})`, i => { if (pares.length) return toast('Recomece para trocar de folha'); fe = i; montar(); passo() });
   };
   const mkIcon = n => Lf.divIcon({ className: 'encmk', html: `<b>${esc(n)}</b>`, iconSize: [26, 26], iconAnchor: [13, 13] });
   mp.on('click', e => {
@@ -1907,7 +1907,7 @@ async function encaixeManual(o) {
     res.V.forEach(([x, y]) => Lf.polyline([[res.ix[x][1], res.ix[x][2]], [res.ix[y][1], res.ix[y][2]]], { color: '#f97316', weight: 3, dashArray: '7 6', interactive: false }).addTo(prev));
     res.pos.forEach(([n, la, lo]) => Lf.circleMarker([la, lo], { radius: 6, color: '#f97316', weight: 2.5, fillColor: '#fff', fillOpacity: 1, interactive: false }).bindTooltip(String(n), { permanent: true, direction: 'right', offset: [7, 0], className: 'ptlbl' }).addTo(prev));
     const estranho = res.medio > 120 || res.medio < 8;
-    $('#encinfo').innerHTML = `${res.pos.length} postes da folha ${fe + 1} · vão médio <b${estranho ? ' style="color:var(--bad)"' : ''}>${fmt(Math.round(res.medio))} m</b> (maior ${fmt(Math.round(res.maior))} m)${estranho ? ' · <b style="color:var(--bad)">confira: vão fora do normal, talvez um dos postes esteja no lugar errado</b>' : ''}`;
+    $('#encinfo').innerHTML = `${res.pos.length} postes da folha ${fe + 1}, vão médio <b${estranho ? ' style="color:var(--bad)"' : ''}>${fmt(Math.round(res.medio))} m</b> (maior ${fmt(Math.round(res.maior))} m)${estranho ? ', <b style="color:var(--bad)">confira: vão fora do normal, talvez um dos postes esteja no lugar errado</b>' : ''}`;
   };
   const passo = () => {
     const t = esperando != null ? `<b>Agora toque no mapa</b> onde fica o poste <b>${esc(esperando)}</b> (use o satélite e a rede em cinza como referência).`
@@ -2150,7 +2150,7 @@ function abrirPoste(o, key, novoPos, rasc) {
     <div class="small muted" id="fgps2" style="margin-top:6px">Buscando GPS do celular…</div>
     <button class="btn pri" id="shok" style="width:100%;margin-top:16px;min-height:58px;font-size:18px" disabled>Salvar registro</button>
     </div>
-    ${st && st.hist.length ? `<div class="hist"><b class="small">Histórico</b>${[...st.hist].reverse().map(r => `<div>${dtBR(r.em)} · ${esc(tipoTx(o, r))} · ${esc(r.equipe || '')}${r.alt && r.alt.length ? ' · ' + esc(r.alt.join(', ')) : ''}</div>`).join('')}</div>` : ''}
+    ${st && st.hist.length ? `<div class="hist"><b class="small">Histórico</b>${[...st.hist].reverse().map(r => `<div>${dtBR(r.em)}, ${esc(tipoTx(o, r))}, ${esc(r.equipe || '')}${r.alt && r.alt.length ? ', ' + esc(r.alt.join(', ')) : ''}</div>`).join('')}</div>` : ''}
   </div></div>`);
   const fechar = () => { descartar(); closeLayer() };
   $('#shx').onclick = fechar; $('#shov').onclick = e => { if (e.target.id === 'shov') fechar() };
@@ -2430,7 +2430,7 @@ function lerPostes(items, W, H, geo) {
     const mud = est.filter(e => !e.ex), ri = mud.filter(e => e.r).length;
     // só retirada e nada fica = retirar o poste; se alguma estrutura fica (existente), é modificação
     p.acao = !mud.length ? '' : ri === mud.length ? (est.some(e => e.ex) ? 'modificar' : 'retirar') : ri ? 'modificar' : 'instalar';
-    const L = f => mud.filter(f).map(e => e.t).join(' · ');
+    const L = f => mud.filter(f).map(e => e.t).join(', ');
     p.nota = [ri < mud.length && 'Instalar: ' + L(e => !e.r), ri && 'Retirar: ' + L(e => e.r)].filter(Boolean).join(' | ');
   }
   return postes.sort((a, b) => a.n - b.n).map(p => ({ n: p.n, x: +(p.px / W).toFixed(5), y: +(p.py / H).toFixed(5), nota: p.nota, acao: p.acao, estruturas: p.estruturas }));
@@ -2600,7 +2600,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 /* ================= documentos para assinatura (BMD, FF, vistoria) ================= */
 const TIPOS_DOC = ['BMD parcial', 'BMD final', 'FF', 'Vistoria', 'TCO', 'Outro'];
 const nomeDoc = d => d.tipo + (d.parcial ? ' nº ' + d.parcial : '') + (d.tipo === 'AES' && d.aes ? ' ' + d.aes : '');
-const medTx = d => d.medicao ? ` · ${plural(d.medicao.qtd, 'poste', 'postes')} · ${fmtUs(d.medicao.us)} US${d.medicao.novos != null ? ` (+${d.medicao.novos} desde a anterior)` : ''}` : '';
+const medTx = d => d.medicao ? `, ${plural(d.medicao.qtd, 'poste', 'postes')}, ${fmtUs(d.medicao.us)} US${d.medicao.novos != null ? ` (+${d.medicao.novos} desde a anterior)` : ''}` : '';
 const docsPend = () => !mod('medicao') ? 0 : S.sess.reduce((n, s) => n + (((S.raw[s.pref] || {}).docs || {}).pendentes || 0), 0);
 const docsTotal = () => !mod('medicao') ? 0 : S.sess.reduce((n, s) => n + (((S.raw[s.pref] || {}).docs || {}).total || 0), 0);
 async function pdfLibA() { if (window.PDFLib) return window.PDFLib; await loadScript(LIB.pdflib); return window.PDFLib }
@@ -2661,7 +2661,7 @@ async function vDocs(app) {
   const AS = []; for (const s of S.sess.filter(s => s.papel !== 'empreiteira')) { try { ((await api(s, 'assinantes', {})).assinantes || []).forEach(a => AS.push(Object.assign(a, { pref: s.pref }))) } catch (e) { } }
   if (S.view !== 'docs') return;
   const al = $('#aslst'); al.classList.toggle('muted', !AS.length);
-  al.innerHTML = AS.length ? `<table><thead><tr><th>Empreiteira</th><th>Responsável</th><th>Cadastrada</th><th>Último uso</th><th></th></tr></thead><tbody>${AS.map(a => `<tr><td>${esc(a.empresa)}</td><td><b>${esc(a.nome)}</b><div class="small muted">${esc(a.cargo || '')}</div></td><td>${dtBR(a.criadoEm)}</td><td>${a.ultimoUso ? dtBR(a.ultimoUso) : '—'}${a.bloqueado ? ' · <b style="color:var(--bad)">bloqueada</b>' : ''}</td><td>${sessDe(a.pref).papel === 'gestor' ? `<button class="btn sm ghost" data-rva="${esc(a.id)}">Revogar</button>` : ''}</td></tr>`).join('')}</tbody></table>` : 'Nenhuma empreiteira cadastrou assinatura ainda. O cadastro é feito pelo responsável da empresa, no app, com o código da empreiteira.';
+  al.innerHTML = AS.length ? `<table><thead><tr><th>Empreiteira</th><th>Responsável</th><th>Cadastrada</th><th>Último uso</th><th></th></tr></thead><tbody>${AS.map(a => `<tr><td>${esc(a.empresa)}</td><td><b>${esc(a.nome)}</b><div class="small muted">${esc(a.cargo || '')}</div></td><td>${dtBR(a.criadoEm)}</td><td>${a.ultimoUso ? dtBR(a.ultimoUso) : '—'}${a.bloqueado ? ', <b style="color:var(--bad)">bloqueada</b>' : ''}</td><td>${sessDe(a.pref).papel === 'gestor' ? `<button class="btn sm ghost" data-rva="${esc(a.id)}">Revogar</button>` : ''}</td></tr>`).join('')}</tbody></table>` : 'Nenhuma empreiteira cadastrou assinatura ainda. O cadastro é feito pelo responsável da empresa, no app, com o código da empreiteira.';
   $$('[data-rva]', al).forEach(b => b.onclick = async () => { if (!b.dataset.conf) { b.dataset.conf = 1; b.textContent = 'Confirmar'; return } const a = AS.find(x => x.id === b.dataset.rva); b.disabled = true; try { await api(sessDe(a.pref), 'revogarAssinante', { id: a.id }); delete ASS_CACHE[a.pref]; toast('Assinatura revogada'); b.closest('tr').remove() } catch (e) { toast(msgServidor(e), 1); b.disabled = false } });
 }
 /* card na tela da obra (Histórico): enviar e acompanhar */
@@ -2687,12 +2687,12 @@ async function cardDocsObra(o) {
   const avisoFinal = !hist && pode && !pf.naoExec.length && !pf.pronta ? `<div class="note" style="margin-bottom:8px"><b>Pendências para a medição final:</b> ${pendFinalTxt(o)}.</div>` : '';
   // o que mudou em campo, pronto para copiar para as OBSERVAÇÕES do BMD no SAP
   const ra = pode ? resumoAlteracoes(o) : '';
-  const boxAlt = ra ? `<details style="background:var(--zona);border-radius:10px;padding:8px 10px;margin-bottom:8px"><summary class="small" style="cursor:pointer"><b>Alterações de campo</b> · para a justificativa do BMD no SAP</summary>
+  const boxAlt = ra ? `<details style="background:var(--zona);border-radius:10px;padding:8px 10px;margin-bottom:8px"><summary class="small" style="cursor:pointer"><b>Alterações de campo</b> para a justificativa do BMD no SAP</summary>
      <div id="ralt" class="small" style="white-space:pre-wrap;margin-top:6px">${esc(ra)}</div><button class="btn sm ghost" id="ralc" style="margin-top:8px">Copiar texto</button></details>` : '';
   // coordenadas dos postes executados, para o levantamento GEO (CSV/KML/DXF)
   const CP = coordPostes(o), cpG = CP.filter(p => p.lat != null), cpR = cpG.filter(p => p.prec != null && p.prec > 5), cpD = cpG.filter(p => p.deslocado);
-  const boxCoord = CP.length ? `<details style="background:var(--zona);border-radius:10px;padding:8px 10px;margin-bottom:8px"><summary class="small" style="cursor:pointer"><b>Coordenadas dos postes</b> · para o levantamento GEO</summary>
-     <div class="small" style="margin-top:6px"><b>${cpG.length}</b> de ${plural(CP.length, 'poste executado', 'postes executados')} com GPS${cpR.length ? ` · <b style="color:var(--or3)">${cpR.length} acima de 5 m</b>` : ''}${CP.length - cpG.length ? ` · ${CP.length - cpG.length} sem GPS` : ''}.</div>
+  const boxCoord = CP.length ? `<details style="background:var(--zona);border-radius:10px;padding:8px 10px;margin-bottom:8px"><summary class="small" style="cursor:pointer"><b>Coordenadas dos postes</b> para o levantamento GEO</summary>
+     <div class="small" style="margin-top:6px"><b>${cpG.length}</b> de ${plural(CP.length, 'poste executado', 'postes executados')} com GPS${cpR.length ? `, <b style="color:var(--or3)">${cpR.length} acima de 5 m</b>` : ''}${CP.length - cpG.length ? `, ${CP.length - cpG.length} sem GPS` : ''}.</div>
      <div class="small muted" style="margin-top:4px">GPS do celular convertido para SAD69/96 e SIRGAS 2000 (UTM). É referência da fiscalização: não substitui receptor geodésico nem gera o arquivo RINEX.</div>
      ${cpD.length ? `<label class="small" style="display:flex;gap:6px;align-items:center;margin-top:8px"><input type="checkbox" id="cpdes"> Só postes deslocados e fora do projeto (${cpD.length})</label>` : ''}
      <div style="display:flex;gap:6px;margin-top:8px"><button class="btn sm ghost" data-cp="csv" style="flex:1">CSV</button><button class="btn sm ghost" data-cp="kml" style="flex:1">KML</button><button class="btn sm ghost" data-cp="dxf" style="flex:1">DXF</button></div></details>` : '';
@@ -2710,7 +2710,7 @@ async function cardDocsObra(o) {
   if (!hist && I) $('#dresumo').innerHTML = parciais.length || novos.length
     ? `${parciais.length ? `${plural(parciais.length, 'BMD parcial emitido', 'BMDs parciais emitidos')}. ` : ''}${novos.length ? `<b>${plural(novos.length, 'poste aprovado', 'postes aprovados')}</b> ainda sem BMD (cerca de ${fmtUs(Math.max(0, I.usMed - usUlt))} US).` : 'Todos os aprovados já estão em BMD.'}`
     : '<span class="muted">Assim que o fiscal aprovar postes, já dá para emitir o BMD parcial.</span>';
-  dl.innerHTML = erro && !L.length ? esc(erro) : L.length ? L.map(d => `<div class="docrow" data-dv="${esc(d.id)}"><div style="flex:1;min-width:0"><b>${esc(nomeDoc(d))}</b> ${DOC_ST(d)}<div class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${dBR(d.enviadoEm)}${medTx(d)} · ${esc(d.nome)}${d.assinadoPor ? ' · ' + esc(d.assinadoPor) : ''}</div></div>
+  dl.innerHTML = erro && !L.length ? esc(erro) : L.length ? L.map(d => `<div class="docrow" data-dv="${esc(d.id)}"><div style="flex:1;min-width:0"><b>${esc(nomeDoc(d))}</b> ${DOC_ST(d)}<div class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${dBR(d.enviadoEm)}${medTx(d)}, ${esc(d.nome)}${d.assinadoPor ? ', ' + esc(d.assinadoPor) : ''}</div></div>
     ${d.status === 'assinado' ? `<button class="btn sm pri" data-dl="${esc(d.id)}" data-v="assinado">Baixar</button>` : pode && d.tipo !== 'AES' ? `<button class="btn sm ghost" data-drm="${esc(d.id)}">Remover</button>` : ''}</div>`).join('') : (hist ? 'Nenhum documento enviado.' : 'Nenhum BMD ou documento enviado ainda.');
   dl.classList.toggle('muted', !L.length);
   ligarDocBtns(el, L);
@@ -2737,7 +2737,7 @@ async function cardDocsObra(o) {
     return;
   }
   // BMD parcial
-  if (I) $('#dinfo').innerHTML = `Este será o <b>BMD parcial nº ${parciais.length + 1}</b>: ${plural(novos.length, 'poste aprovado', 'postes aprovados')} desde o anterior · total aprovado ${plural(aprov.length, 'poste', 'postes')}, ${fmtUs(I.usMed)} US.`;
+  if (I) $('#dinfo').innerHTML = `Este será o <b>BMD parcial nº ${parciais.length + 1}</b>: ${plural(novos.length, 'poste aprovado', 'postes aprovados')} desde o anterior, total aprovado ${plural(aprov.length, 'poste', 'postes')}, ${fmtUs(I.usMed)} US.`;
   ligarArq('fpb', () => $('#penv').disabled = !arqs.fpb);
   $('#penv').onclick = async e => {
     const b = e.currentTarget; if (grande(arqs.fpb)) return toast('PDF muito grande (máx. 20 MB)', 1); b.disabled = true; b.textContent = 'Enviando…';
@@ -2787,7 +2787,7 @@ async function vDoc(app) {
   if (S.view !== 'doc' || S.docId !== id) return;
   if (!d) { $('#dtit').innerHTML = '<b>Documento não encontrado</b>'; return }
   const s = sessDe(d.pref);
-  $('#dtit').innerHTML = `<b>${esc(nomeDoc(d))} da obra ${esc(d.projeto)}</b><div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(d.nome)} · ${d.status === 'assinado' ? 'assinado por ' + esc(d.assinadoPor) + ' em ' + dtBR(d.assinadoEm) : 'aguardando assinatura de ' + esc(d.empreiteira)}</div>`;
+  $('#dtit').innerHTML = `<b>${esc(nomeDoc(d))} da obra ${esc(d.projeto)}</b><div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(d.nome)}, ${d.status === 'assinado' ? 'assinado por ' + esc(d.assinadoPor) + ' em ' + dtBR(d.assinadoEm) : 'aguardando assinatura de ' + esc(d.empreiteira)}</div>`;
   const podeAssinar = s.papel === 'empreiteira' && d.status !== 'assinado' && s.funcao !== 'encarregado';
   // enquanto o PDF baixa, já busca a assinatura da empresa e o pdf-lib: o "Assinar" abre na hora
   if (podeAssinar) { assinantesC(s).then(A => { const a = A.find(x => !x.bloqueado); if (a) imgAss(s, a.id).catch(() => { }) }).catch(() => { }); pdfLibA().catch(() => { }) }
@@ -2855,7 +2855,7 @@ async function vAssinatura(app) {
   $('#alimpa').onclick = () => pad.limpar();
   const lista = async () => {
     let L = []; try { L = (await api(s, 'assinantes', {})).assinantes || [] } catch (e) { $('#alst').innerHTML = `<b>Assinaturas cadastradas</b><div class="small muted">${esc(msgServidor(e))}</div>`; return }
-    $('#alst').innerHTML = `<b>Assinaturas cadastradas</b>` + (L.length ? L.map(a => `<div class="docrow" style="cursor:default"><img data-img="${esc(a.id)}" class="sigmini" alt=""><div style="flex:1;min-width:0"><b>${esc(a.nome)}</b><div class="small muted">${esc(a.cargo || '')} · desde ${dtBR(a.criadoEm)}${a.bloqueado ? ' · <b style="color:var(--bad)">bloqueada (PIN)</b>' : ''}</div></div><button class="btn sm ghost" data-rv="${esc(a.id)}">Excluir</button></div>`).join('') : `<div class="small muted" style="margin-top:6px">Nenhuma ainda. Cadastre abaixo para poder assinar os documentos.</div>`);
+    $('#alst').innerHTML = `<b>Assinaturas cadastradas</b>` + (L.length ? L.map(a => `<div class="docrow" style="cursor:default"><img data-img="${esc(a.id)}" class="sigmini" alt=""><div style="flex:1;min-width:0"><b>${esc(a.nome)}</b><div class="small muted">${esc(a.cargo || '')}, desde ${dtBR(a.criadoEm)}${a.bloqueado ? ', <b style="color:var(--bad)">bloqueada (PIN)</b>' : ''}</div></div><button class="btn sm ghost" data-rv="${esc(a.id)}">Excluir</button></div>`).join('') : `<div class="small muted" style="margin-top:6px">Nenhuma ainda. Cadastre abaixo para poder assinar os documentos.</div>`);
     $$('[data-img]', $('#alst')).forEach(async im => { try { im.src = await imgAss(s, im.dataset.img) } catch (e) { } });
     $$('[data-rv]', $('#alst')).forEach(b => b.onclick = async () => { if (!b.dataset.conf) { b.dataset.conf = 1; b.textContent = 'Confirmar'; return } b.disabled = true; try { await api(s, 'revogarAssinante', { id: b.dataset.rv }); delete ASS_CACHE[s.pref]; toast('Assinatura excluída'); sincronizar(); lista() } catch (e) { toast(msgServidor(e), 1); b.disabled = false } });
   };
@@ -2902,7 +2902,7 @@ async function posicionarAssinatura(d, s, bytes) {
 function confirmarAssinatura(d, s, bytes, A, src, POS) {
   openLayer(`<div class="ov" id="asov" style="align-items:flex-end;padding:0"><div class="sheet" style="width:100%"><div class="grab"></div>
     <div style="display:flex;justify-content:space-between;align-items:center"><h4>Assinar ${esc(d.tipo)} da ${esc(d.projeto)}</h4><button class="btn sm ghost" id="asx">Voltar</button></div>
-    <div style="display:flex;gap:12px;align-items:center;background:var(--zona);border-radius:10px;padding:10px;margin-top:6px"><img src="${src}" class="sigmini" style="width:120px;height:48px"><div><b>${esc(A.nome)}</b><div class="small muted">${esc(A.cargo || '')} · ${esc(s.empresa)}</div></div></div>
+    <div style="display:flex;gap:12px;align-items:center;background:var(--zona);border-radius:10px;padding:10px;margin-top:6px"><img src="${src}" class="sigmini" style="width:120px;height:48px"><div><b>${esc(A.nome)}</b><div class="small muted">${esc(A.cargo || '')}, ${esc(s.empresa)}</div></div></div>
     <label class="f">PIN da assinatura</label><input class="i" id="aspin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" style="font-size:20px;letter-spacing:6px">
     <label style="display:flex;gap:10px;align-items:flex-start;margin-top:14px;font-size:13.5px"><input type="checkbox" id="asck" style="width:22px;height:22px;flex:none;margin-top:1px"><span>Li o documento e o assino em nome da ${esc(s.empresa)}.</span></label>
     <button class="btn pri" id="asok" style="width:100%;margin-top:16px;padding:14px;font-size:15px" disabled>Assinar agora</button>
@@ -3022,9 +3022,9 @@ async function cardArmazenamento(forcar) {
   const el = $('#armz'); if (!el) return;
   const L = await lerArmazenamento(forcar); if (!$('#armz')) return;
   el.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><h3 style="margin:0;flex:1">Armazenamento</h3><span class="small muted">${L[0] && L[0].em ? 'lido às ' + new Date(L[0].em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''}</span><button class="btn sm ghost" id="armup">Atualizar</button></div>` +
-    L.map(a => { if (a.erro) return `<div class="small"><b>${esc(a.div)}</b> · <span class="muted">${esc(a.erro)}</span></div>`; const u = usoArm(a);
+    L.map(a => { if (a.erro) return `<div class="small"><b>${esc(a.div)}</b> <span class="muted">${esc(a.erro)}</span></div>`; const u = usoArm(a);
       return `<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">${L.length > 1 ? `<b style="min-width:70px">${esc(a.div)}</b>` : ''}
-        ${u.d != null ? barraArm('Google Drive da conta', u.d, `${gb(a.drive.usado)} de ${gb(a.drive.limite)} · fotos, PDFs, plantas e documentos (o Gmail da conta também conta)`) : '<div class="small muted">Drive: não foi possível ler</div>'}
+        ${u.d != null ? barraArm('Google Drive da conta', u.d, `${gb(a.drive.usado)} de ${gb(a.drive.limite)}, fotos, PDFs, plantas e documentos (o Gmail da conta também conta)`) : '<div class="small muted">Drive: não foi possível ler</div>'}
         ${barraArm('Planilha', u.p, `${mi(a.planilha.celulas)} de 10 mi de células (limite do Google Sheets)`)}</div>
         ${u.max >= ARM_ALERTA ? `<div class="note" style="margin-top:8px;background:var(--bad2);color:#9c1f1c">${esc(a.div)} passou de ${ARM_ALERTA * 100}% em ${u.d >= ARM_ALERTA ? 'Drive' : 'planilha'}. É hora de planejar a limpeza ou a migração (arquivar fotos antigas, outra conta ou GCP).</div>` : ''}`;
     }).join('<hr style="border:0;border-top:1px solid var(--ln);margin:10px 0">');
@@ -3036,7 +3036,7 @@ async function alertaArmazenamento(app) {
   const altos = L.filter(a => !a.erro && usoArm(a).max >= ARM_ALERTA); if (!altos.length || $('#armalert')) return;
   const d = document.createElement('a'); d.id = 'armalert'; d.href = '#fluxo'; d.className = 'note';
   d.style.cssText = 'display:block;margin-bottom:12px;background:var(--bad2);color:#9c1f1c;text-decoration:none';
-  d.innerHTML = `Armazenamento alto: ${altos.map(a => `${esc(a.div)} em ${fmt1(usoArm(a).max * 100)}%`).join(' · ')}. Toque para ver os detalhes.`;
+  d.innerHTML = `Armazenamento alto: ${altos.map(a => `${esc(a.div)} em ${fmt1(usoArm(a).max * 100)}%`).join(', ')}. Toque para ver os detalhes.`;
   app.prepend(d);
 }
 
@@ -3131,7 +3131,7 @@ function telaPdeSistema(d) {
     <div class="psv">${f.val ? `<span>${esc(f.val)}</span>` : `<span class="muted">${esc(f.dica || TX[f.t])}</span>`}${f.t === 'c' && f.val ? `<button type="button" class="pscp" data-v="${esc(f.val)}" title="Copiar">${ic('copiar', 16)}</button>` : ''}</div>
     ${f.val && f.dica ? `<div class="psd">${esc(f.dica)}</div>` : ''}</div>`;
   const ov = document.createElement('div'); ov.className = 'ov psov'; ov.id = 'psov';
-  ov.innerHTML = `<div class="box pssys"><div class="pshd"><b>Pedido de Desligamento</b><span class="small">${esc(d.tipo)} · projeto ${esc(d.projeto)}</span><span style="flex:1"></span><button class="btn sm ghost" id="pstx">Copiar tudo em texto</button><button class="btn sm ghost" id="psx">Fechar</button></div>
+  ov.innerHTML = `<div class="box pssys"><div class="pshd"><b>Pedido de Desligamento</b><span class="small">${esc(d.tipo)}, projeto ${esc(d.projeto)}</span><span style="flex:1"></span><button class="btn sm ghost" id="pstx">Copiar tudo em texto</button><button class="btn sm ghost" id="psx">Fechar</button></div>
     <div class="psleg small"><span class="psf c"><i></i>copiar daqui</span><span class="psf s"><i></i>o sistema preenche</span><span class="psf e"><i></i>preencher/escolher no sistema</span></div>
     ${G.map(([t, L]) => `<div class="pssec"><div class="pst">${esc(t)}</div><div class="psg">${L.map(box).join('')}</div></div>`).join('')}
     ${d.status === 'solicitado' ? `<div class="pssec"><div class="pst">Depois de gravar no sistema</div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label class="small">Nº do ${esc(d.tipo)} gerado</label><input class="i" id="psnum" style="max-width:200px" placeholder="ex.: 2026123456"><span class="small muted">vai para o campo de aprovação ao fechar</span></div></div>` : ''}</div>`;
@@ -3174,7 +3174,7 @@ function iniciarPde(o, base) {
   const multi = o.folhas.length > 1;
   const opts = {
     decorar: L => L.map(m => sel.has(m.key) ? Object.assign({}, m, { cls: (m.cls || '') + ' pdesel' }) : m),
-    rotulo: i => { const n = [...sel].filter(k => folhaDe(o, k) === i).length; return `Folha ${i + 1}${n ? ' · ' + n + ' marcado' + (n > 1 ? 's' : '') : ''}` },
+    rotulo: i => { const n = [...sel].filter(k => folhaDe(o, k) === i).length; return `Folha ${i + 1}${n ? ' (' + n + ' marcado' + (n > 1 ? 's' : '') + ')' : ''}` },
     onMarker: k => {
       sel.has(k) ? sel.delete(k) : sel.add(k);
       if (multi) { const h = $('#vw'), t = $('.ftabs', h); t && t.remove(); abasFolhas(h, o.folhas.length, FOLHA, opts.rotulo, i => { FOLHA = i; VIEWER = montarPlanta(o, opts) }) }
@@ -3184,7 +3184,7 @@ function iniciarPde(o, base) {
   VIEWER = montarPlanta(o, opts);
   const bot = $('.fbot');
   const barra = () => {
-    bot.innerHTML = `<div style="flex:1"><b>${base ? 'Corrigir pedido' : souCopel() ? 'Novo DEC voluntário' : 'Novo PDE/PLV'}</b><div class="small muted">${sel.size ? plural(sel.size, 'poste marcado', 'postes marcados') + (multi ? ' · use as abas para marcar postes das outras folhas' : '') : 'Toque nos postes onde a equipe vai trabalhar' + (multi ? ' (use as abas para trocar de folha)' : '')}</div></div>
+    bot.innerHTML = `<div style="flex:1"><b>${base ? 'Corrigir pedido' : souCopel() ? 'Novo DEC voluntário' : 'Novo PDE/PLV'}</b><div class="small muted">${sel.size ? plural(sel.size, 'poste marcado', 'postes marcados') + (multi ? ', use as abas para marcar postes das outras folhas' : '') : 'Toque nos postes onde a equipe vai trabalhar' + (multi ? ' (use as abas para trocar de folha)' : '')}</div></div>
       <button class="btn sm ghost" id="pdex">Cancelar</button><button class="btn sm pri" id="pdeok" ${sel.size ? '' : 'disabled'}>Continuar</button>`;
     $('#pdex').onclick = () => render();
     $('#pdeok').onclick = () => formPde(o, [...sel], base);
@@ -3205,19 +3205,19 @@ function formPde(o, keys, base) {
   const comp0 = bi ? bi._complemento || '' : '';
   const opt = (L, at) => L.map(x => `<option ${x === at ? 'selected' : ''}>${esc(x)}</option>`).join('');
   openLayer(`<div class="ov" id="pdeov" style="align-items:flex-end;padding:0"><div class="sheet" style="width:100%;max-height:92vh;overflow:auto"><div class="grab"></div>
-    <div style="display:flex;justify-content:space-between;align-items:center"><h4>${base ? 'Corrigir' : 'Pedir'} PDE ou PLV da ${esc(o.projeto)}</h4><button class="btn sm ghost" id="pfx">Voltar</button></div>
+    <div style="display:flex;justify-content:space-between;align-items:center"><h4>${copel ? 'DEC voluntário' : (base ? 'Corrigir' : 'Pedir') + ' PDE ou PLV'} da ${esc(o.projeto)}</h4><button class="btn sm ghost" id="pfx">Voltar</button></div>
     ${base && base.motivo ? `<div class="note" style="background:var(--bad2);color:#9c1f1c">Devolvido pelo fiscal: ${esc(base.motivo)}</div>` : ''}
-    <div class="small muted" style="margin:4px 0 8px">${esc(o.descricao || '')} · ${esc(o.municipio || '')} · ${plural(keys.length, 'poste', 'postes')}: ${esc(keys.map(k => rotuloPoste(o, k).replace(/^Poste /, '')).join(', '))} · folha ${esc(folhasTx(o, keys))}</div>
+    <div class="small muted" style="margin:4px 0 8px">${[o.descricao, o.municipio].filter(Boolean).map(x => esc(x) + ', ').join('')}${plural(keys.length, 'poste', 'postes')}: ${esc(keys.map(k => rotuloPoste(o, k).replace(/^Poste /, '')).join(', '))}, folha ${esc(folhasTx(o, keys))}</div>
     <div class="row2"><div><label class="f">Tipo</label><select class="i" id="ptipo">${opt(tipos, v.tipo)}</select></div>
       ${copel ? `<div><label class="f">Nº do DEC (se já criado)</label><input class="i" id="pnumc" placeholder="opcional"></div>` : (o.fiscal ? `<div><label class="f">Fiscal</label><select class="i" id="pfis" disabled><option selected>${esc(o.fiscal)}</option></select><div class="small muted">fiscal responsável pela obra</div></div>` : `<div><label class="f">Fiscal</label><select class="i" id="pfis"><option value="">Selecione…</option>${opt(fis, v.fiscal)}</select></div>`)}</div>
     <div class="row2"><div style="flex:0 0 90px"><label class="f">Rede</label><select class="i" id="pten">${opt(['MT', 'BT'], v.tensao)}</select></div><div><label class="f">Chave que desliga o trecho</label><input class="i" id="pop" value="${esc(v.operacional)}" placeholder="nº operacional da chave"></div></div>
-    ${sugCh ? `<div class="small" style="background:#eff6ff;border-radius:8px;padding:6px 8px;margin-top:4px">Sugestão pela rede: <b>${esc(sugCh.chave)}</b> (trecho a ${sugCh.dist} m)${sugCh.anel && sugCh.anel.length ? ` · anel: manobra por ${sugCh.anel.map(a => esc(a.chave)).join(', ')}` : ' · radial'}. Confira no projeto.</div>` : ''}
+    ${sugCh ? `<div class="small" style="background:#eff6ff;border-radius:8px;padding:6px 8px;margin-top:4px">Sugestão pela rede: <b>${esc(sugCh.chave)}</b> (trecho a ${sugCh.dist} m)${sugCh.anel && sugCh.anel.length ? `, anel: manobra por ${sugCh.anel.map(a => esc(a.chave)).join(', ')}` : ', radial'}. Confira no projeto.</div>` : ''}
     <label class="f">Local dos serviços (endereço e bairro)</label><input class="i" id="ploc" value="${esc(v.local)}">
     <div class="row2"><div><label class="f">Data dos trabalhos</label><input class="i" id="pdata" type="date" value="${esc(v.data)}" min="${esc(dataMinimaPde(v.tipo, s.pref))}"><div class="small muted" id="pmin"></div></div><div><label class="f">Pessoas na obra</label><input class="i" id="ppes" type="number" min="1" inputmode="numeric" value="${esc(v.pessoas)}" placeholder="obras + manutenção"></div></div>
     <div class="row2"><div><label class="f">Início</label><select class="i" id="phi">${opt(HORAS, v.horaIni)}</select></div><div><label class="f">Término</label><select class="i" id="phf">${opt(HORAS, v.horaFim)}</select></div></div>
     <label class="f">O que será feito em cada poste neste dia</label>
     <div class="small muted">Desmarque o que fica para outro dia (ex.: hoje a troca do poste no PLV, amanhã o transformador no PDE). Retirada e instalação da mesma estrutura andam juntas.</div>
-    <div id="pits">${keys.map(k => `<div class="pit" data-k="${esc(k)}"><b>${esc(rotuloPoste(o, k))}</b> <span class="small muted">· folha ${folhaDe(o, k) + 1}</span>
+    <div id="pits">${keys.map(k => `<div class="pit" data-k="${esc(k)}"><b>${esc(rotuloPoste(o, k))}</b> <span class="small muted">folha ${folhaDe(o, k) + 1}</span>
       ${G[k].map((g, j) => g.fixo ? `<div class="small" style="padding:4px 0">${esc(g.rot)}</div>` : `<label><input type="checkbox" data-g="${j}" ${marcado(k, g) ? 'checked' : ''}><span>${esc(g.rot)}</span></label>`).join('')}</div>`).join('')}</div>
     <label class="f">Complemento</label><textarea class="i" id="pcomp" rows="3" placeholder="Informações para a programação: serviços com linha viva, manobras, observações etc.">${esc(comp0)}</textarea>
     <div class="row2"><div><label class="f">Encarregado</label><input class="i" id="penc" list="lenc" value="${esc(v.encarregado)}" autocomplete="off"><datalist id="lenc">${((S.raw[o.pref] || {}).encarregados || []).map(n => `<option value="${esc(n)}">`).join('')}</datalist></div><div><label class="f">Telefone do encarregado</label><input class="i" id="ptel" type="tel" inputmode="numeric" value="${esc(v.telefone)}"></div></div>
@@ -3226,7 +3226,7 @@ function formPde(o, keys, base) {
     <button class="btn pri" id="penv" style="width:100%;margin-top:14px;padding:13px">${copel ? 'Registrar DEC voluntário' : base ? 'Reenviar ao fiscal' : 'Enviar ao fiscal'}</button></div></div>`);
   $('#pfx').onclick = closeLayer;
   // data mínima conforme o tipo (PDE 10 / PLV 5 dias úteis; DEC voluntário de um dia para o outro)
-  const minUpd = () => { const t = $('#ptipo').value, m = dataMinimaPde(t, s.pref); $('#pdata').min = m; if (!$('#pdata').value || $('#pdata').value < m) $('#pdata').value = m; $('#pmin').textContent = `${t}: ${prazoTx(t, s.pref)} · a partir de ${dBR(m)}` };
+  const minUpd = () => { const t = $('#ptipo').value, m = dataMinimaPde(t, s.pref); $('#pdata').min = m; if (!$('#pdata').value || $('#pdata').value < m) $('#pdata').value = m; $('#pmin').textContent = `${t}: ${prazoTx(t, s.pref)}, a partir de ${dBR(m)}` };
   $('#ptipo').onchange = minUpd; minUpd();
   const lerItens = () => { const it = {}; keys.forEach(k => { const box = $(`.pit[data-k="${CSS.escape(k)}"]`); it[k] = G[k].filter((g, j) => g.fixo || $(`input[data-g="${j}"]`, box).checked).map(g => g.rot) }); return it };
   $('#penv').onclick = async e => {
@@ -3340,7 +3340,7 @@ async function refazerPlanta(o, btn) {
     }
     btn.textContent = 'Enviando…';
     await api(s, 'atualizarPlantas', { id: o.id, folhas });
-    toast(`Imagem da planta refeita (${n} folha${n > 1 ? 's' : ''})${o.folhas.length > n ? ' · as folhas que vieram de outro PDF ficaram como estavam' : ''}`);
+    toast(`Imagem da planta refeita (${n} folha${n > 1 ? 's' : ''})${o.folhas.length > n ? ', as folhas que vieram de outro PDF ficaram como estavam' : ''}`);
     await sincronizar(); VIEWER = null; render();
   } catch (e) { console.error(e); toast(msgServidor(e), 1); btn.disabled = false; btn.textContent = t0 }
 }

@@ -121,7 +121,7 @@ const PG_RESP = {
     const L = pgFiltra(ativasIni(), E);
     if (/sem chave/.test(q)) return PG_RESP.falta_dado(q, E);
     const C = L.filter(o => o.chave && o.chave.chave); if (!C.length) return { t: `Ainda não há chave calculada ${pgOnde(E) || 'nas obras'}.` };
-    if (C.length === 1) { const c = C[0].chave; return { t: `A chave que desliga a obra ${C[0].projeto} é a <b>${esc(c.chave)}</b>.`, sub: `${esc(c.end || '')}${c.alim ? ' · alimentador ' + esc(c.alim) : ''} · ${c.anel && c.anel.length ? 'tem anel por ' + c.anel.map(a => esc(a.chave)).join(', ') : 'radial, sem anel'}. Confira no sistema antes do PDE.`, L: pgLista(C), acoes: [{ tx: 'Ver o que desliga em 3D', h: 'obra-' + C[0].id + '/3d' }] } }
+    if (C.length === 1) { const c = C[0].chave; return { t: `A chave que desliga a obra ${C[0].projeto} é a <b>${esc(c.chave)}</b>.`, sub: `${c.end ? esc(c.end) + ', ' : ''}${c.alim ? 'alimentador ' + esc(c.alim) + ', ' : ''}${c.anel && c.anel.length ? 'tem anel por ' + c.anel.map(a => esc(a.chave)).join(', ') : 'radial, sem anel'}. Confira no sistema antes do PDE.`, L: pgLista(C), acoes: [{ tx: 'Ver o que desliga em 3D', h: 'obra-' + C[0].id + '/3d' }] } }
     return { t: `${plural(C.length, 'obra tem', 'obras têm')} a chave calculada.`, L: pgLista(C, o => esc(o.chave.chave)) };
   },
   atrasar(q, E) {

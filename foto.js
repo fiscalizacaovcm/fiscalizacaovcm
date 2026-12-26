@@ -98,7 +98,7 @@ async function abrirCamera(o, key, gps) {
     passo1();
   };
   const emTela = (im, w, h) => { const s = Math.min(1, 1600 / Math.max(w, h)), c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); return c };
-  const deArq = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const ex = lerExif(await f.arrayBuffer()), u = URL.createObjectURL(f), i = await new Promise((ok, ko) => { const m = new Image(); m.onload = () => ok(m); m.onerror = ko; m.src = u }); if (ex.gps && !st.gps) st.gps = null; pergunta(emTela(i, i.naturalWidth, i.naturalHeight), ex); URL.revokeObjectURL(u) } catch (er) { toast('Não consegui ler essa foto.', 1) } };
+  const deArq = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const ex = lerExif(await f.arrayBuffer()), u = URL.createObjectURL(f), i = await new Promise((ok, ko) => { const m = new Image(); m.onload = () => ok(m); m.onerror = ko; m.src = u }); pergunta(emTela(i, i.naturalWidth, i.naturalHeight), ex); URL.revokeObjectURL(u) } catch (er) { toast('Não consegui ler essa foto.', 1) } };
   q('[data-gal]').onchange = deArq; q('[data-nat]').onchange = deArq;
   q('.shutter').onclick = () => { if (st.stream && vid.videoWidth) { navigator.vibrate && navigator.vibrate(25); pergunta(emTela(vid, vid.videoWidth, vid.videoHeight)) } else q('[data-nat]').click() };
   try {

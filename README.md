@@ -45,6 +45,22 @@ App instalável no celular (campo) e no computador (gestão) para acompanhar as 
 - **Sem sinal:** o registro fica guardado no celular e é enviado sozinho quando o sinal volta.
 - **Bloquear um código:** na aba `chaves`, mude a coluna **ativa** para `NÃO`.
 
+## Liberar por partes (módulos)
+
+O app sobe inteiro, mas cada parte só aparece quando o gestor libera, em **Conta → Módulos liberados**:
+
+| Módulo | O que libera | Quem usa |
+| --- | --- | --- |
+| Obras (sempre ligado) | empenho pela AES e pelo PDF, painel, mapa, 3D, BDO, perguntas | Copel |
+| Campo | fotos, avanço poste a poste, conferência do fiscal | empreiteira e fiscal |
+| PDE e PLV | pedido, aprovação e tela para copiar ao sistema | empreiteira e fiscal |
+| Medição e documentos | assinaturas, BMD, TCO, encerramento | gestor e empreiteira |
+| Modificação de projeto | proposta e aprovação de mudança no projeto | empreiteira e fiscal |
+
+- Cada módulo pode ficar desligado, ligado para todas ou só para algumas empreiteiras.
+- Planilha nova nasce só com **Obras**. Planilha que já tinha registros continua com tudo ligado.
+- A trava também está no servidor: empreiteira sem o módulo não consegue enviar nada dele.
+
 ## Atualizar
 
 - **App:** suba os arquivos novos no repositório e troque `VERSAO` no `sw.js` (ex.: `v2`) para os celulares baixarem a versão nova.
