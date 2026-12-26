@@ -469,7 +469,9 @@ body.tabs .flist{padding-bottom:126px}
 #envio.feito svg{color:var(--ok)}#envio.erro{background:var(--bad);color:#fff}#envio.erro button{color:#fff;text-decoration:underline}
 @keyframes gira{to{transform:rotate(1turn)}}
 #versao{bottom:86px;z-index:479}
-@media(max-width:760px){#envio,#versao{right:12px;left:12px;bottom:84px;max-width:none}#versao{bottom:142px}}
+/* o aviso não segura o clique de quem está embaixo dele, e no celular a página ganha espaço no fim para os botões subirem */
+#envio,#versao{pointer-events:none}#envio button,#versao button{pointer-events:auto}
+@media(max-width:760px){#envio,#versao{right:12px;left:12px;bottom:84px;max-width:none}#versao{bottom:142px}body:has(#envio) main{padding-bottom:168px}body:has(#versao) main{padding-bottom:226px}body.campo:has(#versao) main,body.campo:has(#envio) main{padding-bottom:0}}
 @media(prefers-reduced-motion:reduce){#envio.indo i{animation-duration:3s}}
 .envr{display:flex;align-items:center;gap:10px;border-top:1px solid var(--ln);padding:12px 0}.envr>div{flex:1}.envr p{color:var(--bad);margin:2px 0 0}
 .velo{margin-top:16px;max-width:620px}.velo summary{cursor:pointer;font-weight:600}.velo table{margin-top:8px}.velo p{margin-top:8px;font-size:14px}
