@@ -61,7 +61,26 @@ O app sobe inteiro, mas cada parte só aparece quando o gestor libera, em **Cont
 - Planilha nova nasce só com **Obras**. Planilha que já tinha registros continua com tudo ligado.
 - A trava também está no servidor: empreiteira sem o módulo não consegue enviar nada dele.
 
+## Ligar ao app de Assinaturas
+
+A AES que chega no app de Assinaturas para a empreiteira assinar entra aqui sozinha: os projetos aparecem em **Empenhar obra** esperando só o PDF. A obra mostra em **Dados** o que já foi assinado e, com a FF assinada, oferece **Encerrar a obra**.
+
+1. Na planilha do Assinaturas (versão 1.7 em diante): menu **Assinaturas → Ligar ao app de Obras**. Ele mostra o endereço e o código.
+2. Na planilha daqui: menu **Fiscalização → Ligar ao app de Assinaturas**. Cole os dois. Ele testa na hora.
+
+O código fica só na aba `config` (`chaveAssinaturas`) e só lê: não assina, não envia e não exclui nada. Para desligar, coluna `ativa` = NÃO na aba `chaves` do Assinaturas.
+
+## Velocidade
+
+- Cada ida à planilha custa caro no Apps Script. O servidor guarda uma cópia das abas no cache por 10 minutos e, quando alguém salva, relê só a aba que mudou.
+- O app recebe só o que mudou desde a última vez. Uma vez por dia ele recarrega tudo, por garantia.
+- Editou uma célula na planilha à mão? O app percebe sozinho. **Apagou ou inseriu linhas?** Use o menu **Fiscalização → Mexi na planilha: avisar o app**.
+- Obra e AES seguem para o servidor em segundo plano (`envio.js`) e ficam guardadas no aparelho até ele confirmar.
+- **Conta → Velocidade do servidor** mostra quanto a pessoa esperou e quanto disso foi o servidor.
+
 ## Atualizar
+
+> Toda versão publicada tem de trocar o número `VERSAO` no `sw.js`. O app abre com os arquivos guardados no aparelho; é esse número que faz buscar os novos.
 
 - **App:** suba os arquivos novos no repositório e troque `VERSAO` no `sw.js` (ex.: `v2`) para os celulares baixarem a versão nova.
 - **Script da planilha:** cole o código novo e use **Implantar → Gerenciar implantações → ✏️ → Versão: Nova versão → Implantar**.

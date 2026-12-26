@@ -38,9 +38,10 @@ const CACHE_GS = new Map();
       name, data: data || [],
       getLastRow() { let n = this.data.length; while (n > 0 && this.data[n - 1].every(v => v === '' || v == null)) n--; return n },
       getLastColumn() { return Math.max(0, ...this.data.map(r => { let n = r.length; while (n > 0 && (r[n - 1] === '' || r[n - 1] == null)) n--; return n })) },
-      getMaxRows() { return Math.max(1000, this.data.length) }, getMaxColumns() { return Math.max(26, this.getLastColumn()) }, getName() { return this.name },
+      max: Math.max(1000, (data || []).length + 200), getMaxRows() { return this.max }, insertRowsAfter(r, n) { this.max += n }, getMaxColumns() { return Math.max(26, this.getLastColumn()) }, getName() { return this.name },
       ensure(r, c) { while (this.data.length < r) this.data.push([]); for (let i = 0; i < r; i++) while (this.data[i].length < c) this.data[i].push('') },
       getRange(r, c, nr = 1, nc = 1) {
+        if (r < 1 || nr < 1 || r + nr - 1 > this.max) throw new Error('As coordenadas do intervalo estão fora das dimensões da página: ' + name + ', linha ' + (r + nr - 1));
         const s = this; return {
           getValues() { window.__LEITURAS = (window.__LEITURAS || 0) + 1; s.ensure(r + nr - 1, c + nc - 1); return s.data.slice(r - 1, r - 1 + nr).map(row => row.slice(c - 1, c - 1 + nc)) },
           setValues(v) { s.ensure(r + nr - 1, c + nc - 1); v.forEach((row, i) => row.forEach((x, j) => s.data[r - 1 + i][c - 1 + j] = x instanceof Date ? x.toISOString() : x)); return this },
@@ -64,8 +65,8 @@ const CACHE_GS = new Map();
     };
   }
   const GS = {
-    SpreadsheetApp: { newDataValidation: () => { const b = { requireValueInList() { return b }, setAllowInvalid() { return b }, build() { return {} } }; return b }, getActive: () => ss, getUi: () => ({ alert() { }, prompt: t => ({ getSelectedButton: () => 'OK', getResponseText: () => String(t).startsWith('Sigla') ? 'VCMCEP' : 'CEP' }), Button: { OK: 'OK' }, ButtonSet: { OK_CANCEL: 1, OK: 1 }, createMenu() { return { addItem() { return this }, addSeparator() { return this }, addToUi() { } } } }) },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] ?? null, setProperty: (k, v) => { props[k] = String(v) }, deleteProperty: k => { delete props[k] } }) },
+    SpreadsheetApp: { newDataValidation: () => { const b = { requireValueInList() { return b }, setAllowInvalid() { return b }, build() { return {} } }; return b }, getActive: () => ss, flush() { }, getUi: () => ({ alert() { }, prompt: t => ({ getSelectedButton: () => 'OK', getResponseText: () => String(t).startsWith('Sigla') ? 'VCMCEP' : 'CEP' }), Button: { OK: 'OK' }, ButtonSet: { OK_CANCEL: 1, OK: 1 }, createMenu() { return { addItem() { return this }, addSeparator() { return this }, addToUi() { } } } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] ?? null, setProperty: (k, v) => { props[k] = String(v) }, getProperties: () => Object.assign({}, props), setProperties: o => { for (const k in o) props[k] = String(o[k]) }, deleteProperty: k => { delete props[k] } }) },
     LockService: { getScriptLock: () => ({ waitLock() { }, tryLock() { return true }, releaseLock() { } }) },
     DriveApp: {
       getStorageUsed: () => Object.values(files).reduce((a, f) => a + f.b.length, 0) + 1.2e9, getStorageLimit: () => 15 * 1073741824,
@@ -75,12 +76,14 @@ const CACHE_GS = new Map();
     Utilities: {
       base64Encode: b => b64e(bytes(b)), base64EncodeWebSafe: b => b64e(bytes(b)).replace(/\+/g, '-').replace(/\//g, '_'), base64Decode: s => Array.from(b64d(s)),
       computeDigest: (alg, b) => Array.from(new Int8Array(sha256(bytes(b)).buffer)), DigestAlgorithm: { SHA_256: 1, MD5: 2 },
+      gzip: b => b, ungzip: b => b,   // sem comprimir de verdade: aqui só importa ir e voltar igual
       getUuid: () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)),
       newBlob: (b, t, n) => ({ b: bytes(b), t, n, getBytes: () => Array.from(bytes(b)), getDataAsString: () => typeof b === 'string' ? b : td.decode(bytes(b)) }),
       formatDate: (d, tz, f) => { const x = new Date(d.getTime() - 3 * 3600e3); return f === 'yyyy-MM-dd' ? x.toISOString().slice(0, 10) : x.toISOString().slice(0, 19).replace('T', ' ') }
     },
     // links curtos do Google Maps não abrem aqui (a rede do navegador é bloqueada no artefato)
-    UrlFetchApp: { fetch: () => ({ getHeaders: () => ({}), getResponseCode: () => 200, getContentText: () => '' }) },
+    // o app de Assinaturas, na ligação com o de Obras, também é simulado (dev/assinaturas.json)
+    UrlFetchApp: { fetch: (u, op) => ({ getHeaders: () => ({}), getResponseCode: () => 200, getContentText: () => { if (String(u).indexOf('https://dev.local/assinaturas')) return ''; const q = JSON.parse(op.payload), A = ASSIN || {}; return JSON.stringify(q.acao === 'aesPdf' ? A.pdfs && A.pdfs[q.id] ? { ok: true, nome: 'AES.pdf', b64: A.pdfs[q.id] } : { ok: false, erro: 'AES não encontrada' } : { ok: true, aes: A.aes || [], docs: (A.docs || []).filter(d => d.projetos.some(x => (q.projetos || []).includes(x))) }) } }) },
     ContentService: { createTextOutput: s => ({ s, setMimeType() { return this } }), MimeType: { JSON: 1 } },
     Session: { getScriptTimeZone: () => 'America/Sao_Paulo' },
     // cache do Apps Script (some ao recarregar a página, como some em 10 min lá)
@@ -100,11 +103,11 @@ const CACHE_GS = new Map();
     }, 400);
   }
 
-  let serv = null, SEMENTE = '';
+  let serv = null, SEMENTE = '', ASSIN = null;
   async function iniciar() {
     const src = await (await fetch('./servidor/Codigo.gs.txt', { cache: 'no-store' })).text();
     const seed = await (await fetch('./dev/seed.json', { cache: 'no-store' })).json();
-    SEMENTE = seed.versao || '';
+    SEMENTE = seed.versao || ''; try { ASSIN = await (await fetch('./dev/assinaturas.json', { cache: 'no-store' })).json() } catch (e) { }
     let est = null; try { est = await kv('get', 'estado') } catch (e) { }
     if (est && est.semente === SEMENTE) {
       for (const [k, d] of Object.entries(est.sheets)) sheets[k] = mkSheet(k, d);
@@ -114,6 +117,8 @@ const CACHE_GS = new Map();
       for (const [id, f] of Object.entries(seed.files || {})) if (!files[id]) files[id] = { b: b64d(f.b), t: f.t, n: f.n, pasta: f.pasta };
       // aba nova na semente (ex.: bdo de exemplo) que o estado salvo ainda não tem: entra sem apagar o resto
       for (const [k, d] of Object.entries(seed.sheets)) if (!sheets[k]) sheets[k] = mkSheet(k, JSON.parse(JSON.stringify(d)));
+      // configuração nova (ex.: a ligação com o app de Assinaturas) entra em quem já tinha dados de teste
+      for (const r of (seed.sheets.config || []).slice(1)) if (sheets.config && !sheets.config.data.some(x => x[0] === r[0])) sheets.config.data.push(r.slice());
     } else {   // primeira vez (ou dados de teste novos): carrega a semente
       // os dados de teste andam com o calendário (semanas inteiras, para o dia da semana não mudar)
       const hj = new Date(), base = seed.base ? Math.floor((Date.UTC(hj.getFullYear(), hj.getMonth(), hj.getDate()) - Date.parse(seed.base)) / 6048e5) * 7 : 0;
@@ -132,6 +137,7 @@ const CACHE_GS = new Map();
     async reiniciar() { await kv('del', 'estado'); try { localStorage.clear(); sessionStorage.clear() } catch (e) { } try { indexedDB.deleteDatabase('fiscalizacao-desenvolvimento') } catch (e) { } location.hash = ''; location.reload() },
     imgUrl(id) { const f = files[id]; if (!f) return ''; if (!f.url) f.url = URL.createObjectURL(new Blob([f.b], { type: f.t || 'image/jpeg' })); return f.url },
     sheet: n => sheets[n] && sheets[n].data,
+    lig: f => f(ASSIN),
     /** chama o servidor como um gestor (para a troca de dados com a ponte) */
     api(acao, corpo) {
       const ch = (sheets.chaves ? sheets.chaves.data.slice(1) : []).find(r => String(r[1]).toLowerCase() === 'gestor' && String(r[4] || 'SIM').toUpperCase() !== 'NÃO');

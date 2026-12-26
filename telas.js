@@ -78,7 +78,7 @@ function vLogin(app, adicionando) {
     if (sessDe(d.pref)) { msg.textContent = `Você já está conectado à ${d.sigla}.`; return }
     entrando = true; $('#entrar').disabled = true; $('#entrar').textContent = 'Entrando…'; msg.textContent = '';
     try {
-      const j = await api({ url: d.url, chave: c }, 'login', { comDados: 1 });
+      const j = await api({ url: d.url, chave: c }, 'login', { comDados: 1, v: 2 });
       if (j.dados && j.dados.ok !== false) PRE_DADOS[d.pref] = j.dados;
       S.sess = S.sess.filter(x => x.pref !== d.pref);   // uma conta por divisão
       S.sess.push({ pref: d.pref, div: j.perfil.divisao || d.sigla, url: d.url, chave: c, papel: j.perfil.papel, funcao: j.perfil.funcao, empresa: j.perfil.empresa, responsavel: j.perfil.responsavel });
@@ -105,7 +105,8 @@ function motivosObra(o) {
   const reps = I.rep ? [...I.postes.keys()].filter(k => fiscPoste(I, k) === 'reprovado') : [];
   if (reps.length) L.push(copel ? { p: 3, tx: `${plural(reps.length, 'poste reprovado espera', 'postes reprovados esperam')} a empreiteira refazer (${esc(nomePostes(reps))}).`, bt: 'Ver os postes', h: h('campo') } : { p: 0, tx: `<i class="r">Refazer ${esc(postesTx(reps))}</i>: ${reps.length > 1 ? 'reprovados' : 'reprovado'} pelo fiscal.`, bt: 'Abrir', h: 'campo-' + o.id });
   if (nf && fisc) { const meu = !o.fiscal || meusNomes().includes(normNome(o.fiscal)); L.push({ p: meu ? 1 : 2, eu: meu, tx: meu ? `${plural(nf, 'poste executado espera', 'postes executados esperam')} a sua fiscalização.` : `${plural(nf, 'poste executado espera', 'postes executados esperam')} ${esc(o.fiscal.split(' ')[0])} fiscalizar.`, bt: 'Fiscalizar', h: h('campo') }) }
-  if (cp && I.etapa === 'medida' && copel) L.push({ p: 1, tx: 'Todos os postes aprovados. Falta a medição final e a FF.', bt: 'Encerrar', h: h('docs') });
+  const ff = copel && podeEditarObra(o) && ffAssinada(o); if (ff) L.push({ p: 1, tx: `A FF foi assinada em ${diaCurto(diaDe(ff.assinadoEm))}. A obra já pode ser encerrada.`, bt: 'Encerrar', h: h('') });
+  if (cp && I.etapa === 'medida' && copel && !ff) L.push({ p: 1, tx: 'Todos os postes aprovados. Falta a medição final e a FF.', bt: 'Encerrar', h: h('docs') });
   if (V.st === 'atrasa') L.push({ p: 2, tx: `No ritmo de hoje <i class="r">passa ${plural(V.atraso, 'dia', 'dias')} do prazo</i>, termina por volta de ${diaCurto(V.fim)}.`, bt: 'Ver a obra', h: h('') });
   if (cp && I.bad) { const k = [...I.postes.keys()].find(k => statusPoste(o, k).startsWith('bad')), r = k && I.postes.get(k).last; L.push({ p: 3, tx: `${I.bad === 1 ? esc(rotuloPoste(o, k)) + ' não executado' : `${I.bad} postes não executados`}${r && r.alt && r.alt[0] ? `: ${esc(r.alt[0].toLowerCase())}` : ''}.`, bt: 'Ver os postes', h: h('campo') }) }
   const sem = I.ultimo ? Math.floor((Date.now() - new Date(I.ultimo)) / 864e5) : null, emp = o.empenhoEm && !I.exec ? -diasAte(String(o.empenhoEm).slice(0, 10)) : 0;
@@ -365,9 +366,10 @@ function renderObraSide() {
   side.innerHTML = `
    <div class="card prim" data-tab="resumo"><div class="rs-n"><b data-conta="${cp ? I.exec : I.tot}">${cp ? I.exec : I.tot}</b><span>${cp ? `de ${plural(I.tot, 'poste', 'postes')}` : I.tot === 1 ? 'poste' : 'postes'}</span></div>
     ${cp ? `<div class="rs-t">${barraObra(I, 14)}</div>` : ''}<p class="rs-p" title="${hist ? '' : esc(prevFrase(V))}">${hist ? esc(o.encerramento || '') : prevCurta(V)}</p>
+    ${!hist && podeEditarObra(o) && ffAssinada(o) ? `<p class="rs-p" style="margin-top:18px"><b>A FF já foi assinada.</b> ${cp && I.exec < I.tot ? `Mas aqui ${I.tot - I.exec === 1 ? 'falta 1 poste' : `faltam ${I.tot - I.exec} postes`}: confira antes de encerrar.` : 'A obra pode sair das ativas.'}</p><button class="btn ${nf || (cp && I.exec < I.tot) ? '' : 'pri'} gr" id="concff" style="width:100%;margin-top:10px">Encerrar a obra</button>` : ''}
     ${nf ? `<button class="btn pri gr" id="flote" style="width:100%;margin-top:22px">${ic('ok', 22)}Aprovar ${plural(nf, 'poste', 'postes')}</button>` : ''}</div>
    <div class="card" data-tab="dados"><div class="kv">
-    ${S.sess.length > 1 ? `<b>Divisão</b><span>${esc((sessObra(o) || {}).div || '')}</span>` : ''}
+    ${S.sess.length > 1 ? `<b>Divisão</b><span>${esc((sessObra(o) || {}).div || '')}</span>` : ''}${ligLinha(o)}
     <b>PEP</b><span>${esc(o.pep || '—')}${sm && sm.pep_status ? ` <span class="chip ${String(sm.pep_status).toUpperCase() === 'CANC' ? 'bad' : ''}">${esc(sm.pep_status)}</span>` : ''}</span><b>AES</b><span>${esc(o.aes || '—')}</span><b>OSE</b><span>${esc(o.ose || '—')}</span>
     <b>Empreiteira</b><span>${esc(o.empreiteira || '—')}</span><b>Encarregado</b><span>${esc(o.encarregado || 'Toda a equipe (sem despacho)')}</span><b>Fiscal</b><span>${esc(o.fiscal || 'Definir em Editar dados')}</span>
     <b>US</b><span>${cp ? us + `, ${fmt1(I.usMed)} medidas` : fmt1(o.us)}</span><b>Empenho</b><span>${dBR(o.empenhoEm)}</span><b>Prazo</b><span>${prazoTx_}</span>
@@ -389,6 +391,10 @@ function renderObraSide() {
     const b = e.currentTarget; if (!b.dataset.conf) { b.dataset.conf = 1; b.textContent = 'Confirmar: encerrar e mover para o histórico'; b.style.cssText = 'background:var(--bad);border-color:var(--bad);color:#fff'; return }
     b.disabled = true; b.textContent = 'Encerrando…';
     try { await api(sessObra(o), 'concluir', { id: o.id }); toast('Obra encerrada e movida para o histórico'); await sincronizar(); go('historico') } catch (err) { b.disabled = false; b.textContent = 'Encerrar obra (manual)'; b.style.cssText = ''; delete b.dataset.conf; toast('Não foi possível encerrar: ' + err.message, 1) }
+  });
+  $('#concff') && ($('#concff').onclick = async e => {
+    const b = e.currentTarget; b.disabled = true; b.textContent = 'Encerrando…';
+    try { await api(sessObra(o), 'concluir', { id: o.id }); toast('Obra encerrada. Ela está em Encerradas, e dá para reabrir.'); await sincronizar(); go('obras') } catch (err) { b.disabled = false; b.textContent = 'Encerrar a obra'; toast(msgServidor(err), 1) }
   });
   $('#reab') && ($('#reab').onclick = async e => {
     const b = e.currentTarget; b.disabled = true; b.textContent = 'Reabrindo…';
@@ -420,7 +426,7 @@ function abasObra(o, side, hist) {
   if (modP) pend.push(['projeto', plural(modP, 'modificação de projeto para analisar', 'modificações de projeto para analisar')]);
   if (cp && I.bad) pend.push(['campo', plural(I.bad, 'poste não executado', 'postes não executados')]);
   if (cp && I.rep) pend.push(['campo', plural(I.rep, 'poste reprovado', 'postes reprovados')]);
-  if (!hist && cp && I.etapa === 'medida' && souCopel()) pend.push(['docs', 'Pronta para a medição final e a FF']);
+  if (!hist && cp && I.etapa === 'medida' && souCopel() && !ffAssinada(o)) pend.push(['docs', 'Pronta para a medição final e a FF']);
   if (String((simObra(o) || {}).pep_status || '').toUpperCase() === 'CANC' && !hist && souCopel()) pend.push(['dados', 'PEP cancelado no SAP: confira se a obra deve ser encerrada']);
   if (!['qr', 'link', 'utm', 'coordenada'].includes(o.locOrigem) && souCopel() && !hist) pend.push(['projeto', 'Sem o ponto do projeto: a rede e a chave podem estar no lugar errado']);
   $('[data-tab="resumo"]', side).insertAdjacentHTML('beforeend', `${pend.length ? `<div class="opend">${pend.map(([t, x]) => `<button type="button" data-ir="${t}">${esc(x)}<span>${ic('dir', 18)}</span></button>`).join('')}</div>` : ''}`);

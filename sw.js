@@ -1,17 +1,29 @@
 /* Service worker · Fiscalização de Obras
- * Ao publicar uma versão nova do app, troque o número abaixo para os celulares atualizarem. */
-const VERSAO = 'v77';
+ * O app abre na hora com os arquivos guardados no aparelho, mesmo com sinal fraco; antes ele esperava a internet para conferir
+ * cada arquivo. TODA versão publicada troca o número abaixo: é ele que faz o aparelho buscar os arquivos novos. */
+const VERSAO = 'v78';
 // a homologação (pasta /homolog/) tem o próprio cache, separado do da produção
 const PREFIXO = 'fisc-app-' + (/\/homolog\/$/.test(self.registration.scope) ? 'homolog-' : '');
 const APP = PREFIXO + VERSAO;
 const IMGS = 'fisc-imgs';
-const ARQUIVOS = ['./', 'index.html', 'css/app.css', 'assets/fonte/atkinson-next.woff2', 'visual.js', 'movimento.js', 'previsao.js', 'perguntas.js', 'modulos.js', 'telas.js', 'obra3d.js', 'foto.js', 'app.js', 'config.js', 'prmap.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const ARQUIVOS = ['./', 'index.html', 'css/app.css', 'assets/fonte/atkinson-next.woff2', 'visual.js', 'movimento.js', 'previsao.js', 'perguntas.js', 'modulos.js', 'envio.js', 'ligacao.js', 'telas.js', 'obra3d.js', 'foto.js', 'app.js', 'config.js', 'prmap.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const meuCache = k => PREFIXO === 'fisc-app-' ? /^fisc-app-v\d+$/.test(k) : k.startsWith(PREFIXO);
+const PESADO = /\/vendor\/|pdf-lib\.min\.js|cdnjs\.cloudflare\.com/;   // bibliotecas grandes, que não mudam de uma versão para a outra
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(APP).then(c => c.addAll(ARQUIVOS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(APP).then(c => Promise.all(ARQUIVOS.map(a => fetch(a, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(a + ': ' + r.status); return c.put(a, r) })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== APP && (PREFIXO === 'fisc-app-' ? /^fisc-app-v\d+$/.test(k) : k.startsWith(PREFIXO))).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil((async () => {
+    const novo = await caches.open(APP);
+    for (const k of await caches.keys()) {
+      if (k === APP || !meuCache(k)) continue;
+      const velho = await caches.open(k);
+      for (const q of await velho.keys()) if (PESADO.test(q.url) && !(await novo.match(q))) { const r = await velho.match(q); if (r) await novo.put(q, r) }   // não baixa de novo o que não mudou
+      await caches.delete(k);
+    }
+    await self.clients.claim();
+  })());
 });
 self.addEventListener('fetch', e => {
   const req = e.request;
@@ -23,19 +35,15 @@ self.addEventListener('fetch', e => {
     e.respondWith(caches.open(IMGS).then(async c => {
       const hit = await c.match(req);
       if (hit) return hit;
-      try { const r = await fetch(req); if (r && (r.ok || r.type === 'opaque')) c.put(req, r.clone()); return r } catch (err) { return hit || Response.error() }
+      try { const r = await fetch(req); if (r && (r.ok || r.type === 'opaque')) c.put(req, r.clone()); return r } catch (err) { return Response.error() }
     }));
     return;
   }
-  // arquivos do app: sempre tenta a versão mais nova; sem sinal, usa a guardada
+  // arquivos do app: o que está guardado primeiro; só vai à rede para o que ainda não tem
   e.respondWith(caches.open(APP).then(async c => {
-    try {
-      const r = await fetch(req, { cache: 'no-cache' });
-      if (r && (r.ok || r.type === 'opaque')) c.put(req, r.clone());
-      return r;
-    } catch (err) {
-      const hit = await c.match(req, { ignoreSearch: u.origin === location.origin });
-      return hit || (req.mode === 'navigate' ? c.match('index.html') : Response.error());
-    }
+    const hit = await c.match(req, { ignoreSearch: u.origin === location.origin });
+    if (hit) return hit;
+    try { const r = await fetch(req); if (r && (r.ok || r.type === 'opaque')) c.put(req, r.clone()); return r }
+    catch (err) { return (req.mode === 'navigate' && await c.match('index.html')) || Response.error() }
   }));
 });

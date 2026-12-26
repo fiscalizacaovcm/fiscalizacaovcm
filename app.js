@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '2.1.0';
+const VERSAO_APP = '2.2.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -90,13 +90,17 @@ const IDB = {
 };
 
 /* ================= servidor (Apps Script da divisão) ================= */
+/** Últimos tempos de resposta (para a tela Conta): total que a pessoa esperou e quanto foi do servidor. */
+const TEMPOS = lsGet('fisc.tempos', []) || [];
+function anotarTempo(acao, total, serv) { TEMPOS.push({ a: acao, t: Math.round(total), s: serv == null ? null : Math.round(serv), q: Date.now() }); while (TEMPOS.length > 80) TEMPOS.shift(); clearTimeout(anotarTempo.t); anotarTempo.t = setTimeout(() => lsSet('fisc.tempos', TEMPOS), 1500) }
 async function api(sess, acao, dados = {}) {
-  let r;
+  let r; const t0 = performance.now();
   try {
     r = await fetch(sess.url, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({}, dados, { acao, chave: sess.chave })) });
   } catch (e) { const er = new Error('sem conexão'); er.rede = true; throw er }
   if (!r.ok) { const er = new Error('servidor respondeu ' + r.status); er.rede = r.status >= 500; throw er }
   let j; try { j = await r.json() } catch (e) { const er = new Error('resposta inválida do servidor'); er.rede = true; throw er }
+  anotarTempo(acao, performance.now() - t0, j.ms);
   if (!j.ok) { const er = new Error(j.erro || 'erro no servidor'); er.codigo = j.codigo; er.dados = j; throw er }
   return j;
 }
@@ -127,21 +131,60 @@ async function carregarRaw(pref) {
   if (!S.raw[pref]) { const c = await IDB.get('cache:' + pref).catch(() => null); S.raw[pref] = converterCache(c) }
   return S.raw[pref];
 }
+/** Registro como está na planilha (linha crua) → o formato que o app usa. */
+const NUM_REG = new Set(['lat', 'lon', 'precisao', 'x', 'y', 'folha']);
+function regDaLinha(c, l) {
+  const r = {};
+  c.forEach((k, i) => { let v = l[i] ?? ''; if (NUM_REG.has(k) && v !== '') { v = Number(String(v).replace(',', '.')); if (isNaN(v)) v = '' } r[k] = v });
+  r.alt = r.alt ? String(r.alt).split(' | ') : []; r.invalido = r.invalido === 'SIM';
+  r.gps = r.lat !== '' && r.lon !== '' ? { lat: r.lat, lon: r.lon, origem: r.gpsOrigem, precisao: r.precisao } : null;
+  return r;
+}
+const difere = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
+/** Listas que chegam em partes: entra o que mudou, sai o que veio marcado com "fora". */
+function juntarLista(velha, nova) {
+  const m = new Map((velha || []).map(x => [x.id, x])); let mudou = false;
+  for (const x of nova) { if (x.fora) { if (m.delete(x.id)) mudou = true } else if (!m.has(x.id) || difere(m.get(x.id), x)) { m.set(x.id, x); mudou = true } }
+  return mudou ? [...m.values()] : null;
+}
+/** Os 10 relatórios mais novos de cada obra. */
+function limitarBdo(L) { const n = {}; return [...L].sort((a, b) => String(b.data).localeCompare(String(a.data))).filter(b => (n[b.obra] = (n[b.obra] || 0) + 1) <= 10) }
+/** Junta no que está no aparelho o que o servidor mandou. Devolve true só se alguma coisa mudou mesmo (aí a tela é redesenhada). */
 function aplicar(raw, d) {
   if (d.semMudanca) { raw.desde = d.agora; return false }
-  if (!d.incremental) { raw.obras = {}; raw.registros = {} }
-  (d.obras || []).forEach(o => raw.obras[o.id] = o);
-  (d.registros || []).forEach(r => raw.registros[r.id] = r);
+  let mudou = false; const parte = !!d.incremental, v2 = d.v === 2;
+  if (d.regs) d.registros = d.regs.l.map(l => regDaLinha(d.regs.c, l));
+  if (!parte) { raw.obras = {}; raw.registros = {}; raw.cheioEm = Date.now(); mudou = true }
+  (d.obras || []).forEach(o => { if (!mudou && difere(raw.obras[o.id], o)) mudou = true; raw.obras[o.id] = o });
+  (d.registros || []).forEach(r => { if (!mudou && difere(raw.registros[r.id], r)) mudou = true; raw.registros[r.id] = r });
   if (Array.isArray(d.idsObras)) {
     const vale = new Set(d.idsObras);
-    for (const id in raw.obras) if (!vale.has(id)) delete raw.obras[id];
+    for (const id in raw.obras) if (!vale.has(id)) { delete raw.obras[id]; mudou = true }
     for (const id in raw.registros) if (!vale.has(raw.registros[id].obra)) delete raw.registros[id];
+    if (parte && v2) for (const k of ['mods', 'anexos', 'bdo']) if (raw[k] && raw[k].some(x => !vale.has(x.obra))) raw[k] = raw[k].filter(x => vale.has(x.obra));
   }
+  for (const k of ['pdes', 'mods', 'anexos', 'bdo']) {
+    if (!Array.isArray(d[k])) continue;
+    if (parte && v2) { const L = juntarLista(raw[k], d[k]); if (L) { raw[k] = k === 'bdo' ? limitarBdo(L) : L; mudou = true } }
+    else if (difere(d[k], raw[k])) { raw[k] = d[k]; mudou = true }
+  }
+  if (raw.pdes) { const corte = new Date(Date.now() - 3 * 864e5 - 3 * 36e5).toISOString().slice(0, 10); raw.pdes = raw.pdes.filter(x => x.status === 'solicitado' || x.status === 'devolvido' || String(x.data || '') >= corte) }
+  if (d.sim) {
+    if (parte && v2) { for (const k in d.sim) if (!raw.sim || difere(raw.sim[k], d.sim[k])) { (raw.sim = raw.sim || {})[k] = d.sim[k]; mudou = true } }
+    else if (difere(d.sim, raw.sim)) { raw.sim = d.sim; mudou = true }
+  }
+  if (d.docs && difere(d.docs, raw.docs)) { raw.docs = d.docs; mudou = true; docsMudaram() }
+  if (d.pde && difere(d.pde, raw.pde)) { raw.pde = d.pde; mudou = true }
+  if (d.modulos && difere(d.modulos, raw.modulos)) { raw.modulos = d.modulos; mudou = true; setTimeout(() => aplicarModulos(), 0) }
+  if (Array.isArray(d.equipe) && difere(d.equipe, raw.equipe)) { raw.equipe = d.equipe; mudou = true }
+  if (Array.isArray(d.aes) && difere(d.aes, raw.aes)) { raw.aes = d.aes; mudou = true }
+  if (d.lig !== undefined) raw.lig = d.lig;
+  if (Array.isArray(d.encarregados)) raw.encarregados = d.encarregados;
+  if (Array.isArray(d.fiscais)) raw.fiscais = d.fiscais;
   if (Array.isArray(d.empreiteiras)) raw.empreiteiras = d.empreiteiras;
-  if (Array.isArray(d.aes)) raw.aes = d.aes;
   if (d.qtdHistorico != null) raw.qtdHistorico = d.qtdHistorico;
   raw.desde = d.incremental !== undefined ? d.agora : null; // servidor antigo: sempre completo
-  return true;
+  return mudou;
 }
 function montar() {
   const obras = [], regs = [];
@@ -177,20 +220,14 @@ async function sincronizar(op) {
     if (raw.dono && raw.dono !== s.chave) { raw = S.raw[s.pref] = cacheVazio() }
     raw.dono = s.chave;
     try {
-      const d = PRE_DADOS[s.pref] || await api(s, 'dados', raw.desde && !completo ? { desde: raw.desde } : {}); delete PRE_DADOS[s.pref];
-      if (d.docs && JSON.stringify(d.docs) !== JSON.stringify(raw.docs)) { raw.docs = d.docs; mudou = true; docsMudaram() }
-      if (d.pde && JSON.stringify(d.pde) !== JSON.stringify(raw.pde)) { raw.pde = d.pde; mudou = true }
-      if (d.sim && JSON.stringify(d.sim) !== JSON.stringify(raw.sim)) { raw.sim = d.sim; mudou = true }
-      if (Array.isArray(d.pdes) && JSON.stringify(d.pdes) !== JSON.stringify(raw.pdes)) { raw.pdes = d.pdes; mudou = true }
-      if (Array.isArray(d.mods) && JSON.stringify(d.mods) !== JSON.stringify(raw.mods)) { raw.mods = d.mods; mudou = true }
-      if (Array.isArray(d.anexos) && JSON.stringify(d.anexos) !== JSON.stringify(raw.anexos)) { raw.anexos = d.anexos; mudou = true }
-      if (Array.isArray(d.bdo) && JSON.stringify(d.bdo) !== JSON.stringify(raw.bdo)) { raw.bdo = d.bdo; mudou = true }
-      if (d.modulos && JSON.stringify(d.modulos) !== JSON.stringify(raw.modulos)) { raw.modulos = d.modulos; mudou = true; setTimeout(() => aplicarModulos(), 0) }
-      if (Array.isArray(d.encarregados)) raw.encarregados = d.encarregados;
-      if (Array.isArray(d.equipe) && JSON.stringify(d.equipe) !== JSON.stringify(raw.equipe)) { raw.equipe = d.equipe; mudou = true }
-      if (d.perfil && (d.perfil.funcao !== s.funcao || d.perfil.papel !== s.papel || d.perfil.responsavel !== s.responsavel)) { s.funcao = d.perfil.funcao; s.papel = d.perfil.papel; s.responsavel = d.perfil.responsavel; salvarSess(); garantirNome(); mudou = true }
-      if (Array.isArray(d.fiscais)) raw.fiscais = d.fiscais;
-      if (aplicar(raw, d)) mudou = true;
+      const cheio = completo || !raw.desde || !raw.cheioEm || Date.now() - raw.cheioEm > 20 * 36e5;   // uma vez por dia recarrega tudo, por garantia
+      const d = PRE_DADOS[s.pref] || await api(s, 'dados', cheio ? { v: 2 } : { v: 2, desde: raw.desde }); delete PRE_DADOS[s.pref];
+      const outro = d.perfil && (d.perfil.funcao !== s.funcao || d.perfil.papel !== s.papel || d.perfil.responsavel !== s.responsavel);
+      if (outro) { s.funcao = d.perfil.funcao; s.papel = d.perfil.papel; s.responsavel = d.perfil.responsavel; salvarSess(); garantirNome(); mudou = true }
+      const m = aplicar(raw, d); if (m) mudou = true;
+      // mudou o papel da pessoa, ou apareceu obra que o aparelho não tem: pede tudo de novo em seguida
+      if (d.incremental && (outro || (Array.isArray(d.idsObras) && d.idsObras.some(id => !raw.obras[id])))) { raw.desde = null; S.denovo = true }
+      if (!m && !outro) continue;   // nada novo: não regrava a cópia do aparelho à toa
       IDB.set('cache:' + s.pref, raw).catch(() => { });
     } catch (e) {
       if (e.codigo === 'chave') { toast(`O código da ${s.div} foi bloqueado ou removido.`, 1); S.sess = S.sess.filter(x => x !== s); salvarSess(); delete S.raw[s.pref]; mudou = true; continue }
@@ -208,6 +245,7 @@ async function sincronizar(op) {
   if (mudou) render(true);
   contadoresMenu();
   if (S.denovo) { S.denovo = false; setTimeout(() => sincronizar(), 300) }
+  else if (!falhou) setTimeout(() => buscarLigacao(), 1200);
 }
 
 /* ---------- fila de envio (offline) ---------- */
@@ -219,6 +257,17 @@ async function carregarFila() {
     S.fila = itens.sort((a, b) => (a.registro.marcadoEm || '').localeCompare(b.registro.marcadoEm || ''));
   } catch (e) { S.fila = [] }
 }
+/** Registro aceito pelo servidor entra na cópia do aparelho na hora; a conferência com o servidor vem depois, sem pressa. */
+function guardarReg(pref, reg, fotoId) {
+  const raw = S.raw[pref]; if (!raw) return; const g = reg.gps || {}, agora = new Date().toISOString();
+  raw.registros[reg.id] = { id: reg.id, obra: reg.obra, poste: reg.poste || '', tipo: reg.tipo, alt: reg.alt || [], obs: reg.obs || '', fotoId: fotoId || '', lat: g.lat ?? '', lon: g.lon ?? '', gpsOrigem: g.origem || '', precisao: g.precisao ?? '',
+    dataExec: reg.dataExec || '', marcadoEm: reg.marcadoEm || agora, recebidoEm: agora, nome: reg.nome || '', empresa: reg.empresa || '', x: reg.x ?? '', y: reg.y ?? '', invalido: false, invalidadoPor: '', alteradoEm: agora, folha: reg.folha ?? '',
+    gps: g.lat != null && g.lon != null ? { lat: g.lat, lon: g.lon, origem: g.origem, precisao: g.precisao } : null };
+  IDB.set('cache:' + pref, raw).catch(() => { }); montar(); reindex();
+}
+let LOGO = null;
+/** Várias gravações seguidas viram uma conferência só com o servidor. */
+function sincronizarLogo(ms = 6000) { clearTimeout(LOGO); LOGO = setTimeout(() => sincronizar(), ms) }
 let enviando = false;
 /** Recusa definitiva do servidor (o registro nunca vai entrar): só nesses casos o celular descarta o registro.
  *  Erro passageiro (servidor do Google ocupado, cota, falha momentânea) mantém o registro para reenviar. */
@@ -230,8 +279,8 @@ async function enviarFila() {
   for (const it of [...S.fila]) {
     const s = sessDe(it.pref); if (!s || (it.segura && it.segura > Date.now())) continue;   // acabou de tirar a foto: dá tempo de desfazer
     try {
-      await api(s, 'registrar', { registro: it.registro, foto: it.fotoB64 ? { b64: it.fotoB64 } : null });
-      await IDB.del('fila:' + it.registro.id); enviados++;
+      const j = await api(s, 'registrar', { registro: it.registro, foto: it.fotoB64 ? { b64: it.fotoB64 } : null });
+      await IDB.del('fila:' + it.registro.id); S.fila = S.fila.filter(x => x !== it); guardarReg(it.pref, it.registro, j.fotoId); enviados++;
     } catch (e) {
       if (e.rede || e.codigo === 'chave') break;            // sem sinal ou código bloqueado: tenta de novo depois
       if (recusaDefinitiva(e)) {
@@ -243,7 +292,7 @@ async function enviarFila() {
   enviando = false;
   if (adiados) { toast(plural(adiados, 'registro', 'registros') + ' não entraram agora (servidor ocupado). Ficam guardados no celular e serão reenviados.'); setSt('servidor ocupado, ' + adiados + ' a enviar', true) }
   await carregarFila();
-  if (enviados) { toast(plural(enviados, 'registro pendente enviado', 'registros pendentes enviados') + ''); sincronizar() } else { reindex(); render(true) }
+  if (enviados) { toast(plural(enviados, 'registro pendente enviado', 'registros pendentes enviados') + ''); sincronizarLogo(1500) } else { reindex(); render(true) }
 }
 addEventListener('online', () => { enviarFila(); sincronizar() });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { enviarFila(); if (Date.now() - S.ultimaTentativa > 30000) sincronizar() } });
@@ -360,7 +409,7 @@ function vConta(app) {
    ${souCopel() ? '<button class="btn sm" id="maisdiv" style="margin-top:6px">Conectar outra divisão</button>' : ''}
    ${souCopel() && innerWidth < 760 && mod('campo') ? `<label class="f">Tela do celular</label><div class="modesw seg"><button data-m="gestao" class="${S.mode === 'gestao' ? 'on' : ''}">Gestão</button><button data-m="campo" class="${S.mode === 'campo' ? 'on' : ''}">Campo</button></div>` : ''}
    <div style="max-width:460px"><label class="f" for="nm" style="margin-top:22px">Seu nome, que vai junto com cada registro de campo</label><input class="i" id="nm" value="${esc(S.nome)}">${S.sess.some(s => s.papel === 'empreiteira') ? `<label class="f" for="tl">Seu telefone com DDD, usado nos pedidos de PDE e PLV</label><input class="i" id="tl" type="tel" inputmode="numeric" value="${esc(lsGet('fisc.tel', ''))}">` : ''}</div>
-   <p class="muted" style="margin-top:18px">${S.fila.length ? `${plural(S.fila.length, 'registro esperando', 'registros esperando')} sinal. <button class="btn sm" id="envf">Enviar agora</button>` : 'Tudo enviado.'} Versão ${VERSAO_APP}.</p>
+   <p class="muted" style="margin-top:18px">${S.fila.length ? `${plural(S.fila.length, 'registro esperando', 'registros esperando')} sinal. <button class="btn sm" id="envf">Enviar agora</button>` : 'Tudo enviado.'} Versão ${VERSAO_APP}.</p>${velocidadeHtml()}
    ${g.map(modulosHtml).join('')}</div></div>`;
   ligarModulos(app); $$('.modesw button', app).forEach(b => b.onclick = () => { lsSet('fisc.modo', b.dataset.m); go('inicio') });
   $$('[data-sair]', app).forEach(b => b.onclick = () => {
@@ -994,12 +1043,12 @@ async function processarAes(file) {
   $('#ax').onclick = () => { closeLayer(); seguirFila() };
   $('#aok').onclick = async e => {
     const emp = $('#aemp').value; if (!emp) return toast('Escolha a empreiteira', 1);
-    const b = e.currentTarget; b.disabled = true; b.textContent = 'Registrando…';
-    try {
-      const j = await api(sessDe(pref), 'registrarAes', { aes: Object.assign({}, A, { empreiteira: emp }), assinar: $('#aass').checked, pdf: file.size < 15e6 ? { b64: await blobB64(file) } : null });
-      closeLayer(); toast(`AES ${A.numero} registrada: ${plural(j.novos, 'novo', 'novos')}${j.atualizados ? ', ' + plural(j.atualizados, 'atualizado', 'atualizados') : ''}${j.vinculados ? ', ' + plural(j.vinculados, 'ligado', 'ligados') + ' a obras já empenhadas' : ''}${j.docAes ? ', enviada para a empreiteira assinar' : ''}`);
-      await sincronizar(); if (S.view === 'nova') { vNova($('#app')); seguirFila() }
-    } catch (err) { toast(msgServidor(err), 1); b.disabled = false; b.textContent = 'Registrar AES' }
+    const aes = Object.assign({}, A, { empreiteira: emp }), raw = S.raw[pref], ob = p => S.obras.some(o => o.pref === pref && String(o.projeto) === String(p));
+    // os itens já valem na tela (o código deles é o mesmo que o servidor vai gravar); o registro segue sozinho
+    if (raw) raw.aes = (raw.aes || []).filter(x => x.aes !== A.numero).concat(A.itens.filter(it => !ob(it.projeto)).map(it => ({ id: 'AES' + A.numero + '-' + it.item, aes: A.numero, emitidaEm: A.data || '', empreiteira: emp, item: it.item, pep: it.pep || '', prazo: it.prazo || '', us: it.us, projeto: String(it.projeto || ''), obra: '' })));
+    const assinar = $('#aass').checked; closeLayer();
+    await porNoEnvio({ tipo: 'aes', id: 'AES' + A.numero, pref, numero: A.numero, aes, assinar, pdf: file.size < 15e6 ? file : null });
+    if (S.view === 'nova') { vNova($('#app')); seguirFila() }
   };
 }
 function listaAesHtml() {
@@ -1021,9 +1070,11 @@ function vNova(app) {
   if (!souGestor()) { app.innerHTML = `<div class="card empty">Só o gestor pode empenhar obras.</div>`; return }
   if (NOVA && NOVA.modo === 'add') { editorNova(); return }
   NOVA = null;
-  app.innerHTML = `<div style="max-width:900px"><h1>Empenhar obra</h1><p class="muted" style="font-size:17px;margin:6px 0 20px;max-width:64ch">Solte a AES e os PDFs dos projetos juntos. O app reconhece cada arquivo, acha os postes na planta e já preenche empreiteira, PEP, US e prazo.</p>
+  app.innerHTML = `<div style="max-width:900px"><h1>Empenhar obra</h1><p class="muted" style="font-size:17px;margin:6px 0 20px;max-width:64ch">${copelLigada().some(s => s.papel === 'gestor') ? 'Solte os PDFs dos projetos. O app acha os postes na planta e preenche empreiteira, PEP, US e prazo com a AES, que já entrou pelo app de Assinaturas.' : 'Solte a AES e os PDFs dos projetos juntos. O app reconhece cada arquivo, acha os postes na planta e já preenche empreiteira, PEP, US e prazo.'}</p>
     <label class="drop" id="drop"><input type="file" accept="application/pdf" id="fpdf" class="hidden" multiple>${ic('subir', 38)}<b>Escolher os PDFs</b><span class="muted">ou arraste para cá</span></label><input type="file" accept="application/pdf" id="faes" class="hidden"><div id="prog" style="min-height:26px;margin-top:12px;font-weight:600"></div>
-    <h2 style="margin-top:20px">Projetos da AES esperando o PDF</h2><div id="aesl">${listaAesHtml()}</div><p class="muted" style="margin-top:18px">Projeto sem AES também entra: aí você preenche os dados à mão.</p></div>`;
+    <div id="envl"></div>
+    <h2 style="margin-top:20px">Projetos da AES esperando o PDF</h2><div id="lig"></div><div id="aesl">${listaAesHtml()}</div><p class="muted" style="margin-top:18px">Projeto sem AES também entra: aí você preenche os dados à mão.</p></div>`;
+  pintarListaEnvio(); pintarLigacao();
   const drop = $('#drop'), so = L => [...L].filter(f => /pdf$/i.test(f.name) || f.type === 'application/pdf');
   ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over') }));
   ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over') }));
@@ -1254,17 +1305,14 @@ async function salvarNova() {
   try {
     let loc = N.loc;
     if (v.municipio && (!loc || loc.src === 'municipio') && v.municipio !== N.campos.municipio) { const c = PRMAP.c.find(z => z[0] === v.municipio); if (c) loc = { lat: c[1], lon: c[2], src: 'municipio' } }
-    sst.textContent = 'Preparando arquivos…';
-    const plantaB64 = await blobB64(N.folhas[0].png);
-    const folhas = []; for (const fo of N.folhas.slice(1)) folhas.push({ b64: await blobB64(fo.png), w: fo.w, h: fo.h });
-    const pdfB64 = N.file.size < 25e6 ? await blobB64(N.file) : null;
-    sst.textContent = `Enviando para a ${s.div}… (pode levar alguns segundos${folhas.length ? ', são ' + N.folhas.length + ' folhas' : ''})`;
     const obra = Object.assign({}, v, { postes: N.postes.map(p => ({ n: p.n, x: p.x, y: p.y, nota: p.nota || '', acao: p.acao || '', estruturas: p.estruturas || [], f: p.f || 0 })), lat: loc ? loc.lat : '', lon: loc ? loc.lon : '', locOrigem: loc ? loc.src : '', locLink: N.link || '' });
     if ((N.des || []).some(Boolean)) obra.desenho = JSON.stringify({ folhas: N.des });   // para a ponte encaixar o projeto no mapa
-    const j = await api(s, 'empenhar', { aesItem: N.aesItem && N.aesItem.pref === s.pref ? N.aesItem.id : null, obra, planta: { b64: plantaB64, w: N.folhas[0].w, h: N.folhas[0].h }, folhas, pdf: pdfB64 ? { b64: pdfB64, nome: N.file.name } : null });
-    toast('Obra ' + v.projeto + ' empenhada'); NOVA = null;
-    await sincronizar();
-    if (FILA_PDF.length) { const f = FILA_PDF.shift(); processarPdf(f) } else go('obra-' + j.id);
+    // o envio segue sozinho (envio.js): aqui a pessoa já vai para o próximo projeto
+    await porNoEnvio({ tipo: 'obra', id: String(v.projeto).replace(/\D/g, '') + '-' + Date.now().toString(36), pref: s.pref, projeto: v.projeto, aesItem: N.aesItem && N.aesItem.pref === s.pref ? N.aesItem.id : null, obra,
+      folhas: N.folhas.map(f => ({ png: f.png, w: f.w, h: f.h })), pdf: N.file.size < 25e6 ? N.file : null, pdfNome: N.file.name });
+    if (N.aesItem) { const raw = S.raw[s.pref]; if (raw && raw.aes) raw.aes = raw.aes.filter(x => x.id !== N.aesItem.id) }   // sai da espera já
+    NOVA = null;
+    if (FILA_PDF.length) processarPdf(FILA_PDF.shift()); else vNova($('#app'));
   } catch (e) { console.error(e); btn.disabled = false; sst.textContent = ''; toast(msgServidor(e), 1) }
 }
 async function salvarFolhasObra() {
@@ -2045,13 +2093,26 @@ function fiscalWebHtml(o) {
   return `<div class="fiscbox" id="fwb"><div class="lbl">Fiscalização deste poste${f ? ` <span class="chip ${TIPO_CH[f]}">${esc(TIPO_TX[f])}</span>` : ''}</div>
     <div class="bigbtns"><button class="b1" data-ft="aprovado">${ic('ok', 24)}${f === 'aprovado' ? 'Aprovado' : 'Aprovar'}</button><button class="b3" data-ft="reprovado">${ic('x', 24)}Reprovar</button></div><div id="frep"></div></div>`;
 }
+/** Aprovar ou reprovar pelo computador: a tela muda na hora e o envio segue sozinho. Sem internet, fica guardado e vai depois. */
 async function enviarFisc(o, keys, tipo, alt, obs) {
   const s = sessObra(o); const agora = new Date().toISOString();
   const regs = keys.map(k => ({ id: uid(), obra: o.id, poste: k, tipo, alt: alt || [], obs: obs || '', dataExec: hoje(), marcadoEm: agora, nome: S.nome || s.responsavel || '', empresa: 'Copel (fiscalização)' }));
-  const j = keys.length === 1 ? await api(s, 'registrar', { registro: regs[0], foto: null }) : await api(s, 'fiscalizarLote', { registros: regs });
-  if (j.fiscalizada) { toast('Todos os postes aprovados: a obra está medida e aguardando a FF'); await sincronizar(); return }
+  const itens = regs.map(r => ({ pref: o.pref, registro: r, fotoB64: null, fotoLocal: null, segura: Date.now() + 90000 }));   // enquanto este envio está em curso, a fila não manda de novo
+  await Promise.all(itens.map(i => IDB.set('fila:' + i.registro.id, i).catch(() => { })));
+  S.fila.push(...itens); reindex(); render(true);
   toast(tipo === 'reprovado' ? 'Poste reprovado' : keys.length > 1 ? keys.length + ' postes aprovados' : 'Poste aprovado');
-  await sincronizar();
+  const tirar = async () => { await Promise.all(regs.map(r => IDB.del('fila:' + r.id).catch(() => { }))); S.fila = S.fila.filter(x => !regs.some(r => r.id === x.registro.id)) };
+  (async () => {
+    try {
+      const j = keys.length === 1 ? await api(s, 'registrar', { registro: regs[0], foto: null }) : await api(s, 'fiscalizarLote', { registros: regs });
+      await tirar(); regs.forEach(r => guardarReg(o.pref, r));
+      if (j.fiscalizada) { toast('Todos os postes aprovados: a obra está medida e aguardando a FF'); sincronizar() } else sincronizarLogo();
+    } catch (e) {
+      if (recusaDefinitiva(e)) { await tirar(); reindex(); render(true); toast(msgServidor(e), 1); return }
+      for (const i of itens) { i.segura = 0; await IDB.set('fila:' + i.registro.id, i).catch(() => { }) }
+      toast('Sem resposta do servidor agora: a aprovação ficou guardada e vai sozinha.'); setSt('sem resposta do servidor', true);
+    }
+  })();
 }
 function ligarFiscalWeb(o, side) {
   const box = $('#fwb', side);
@@ -2199,9 +2260,9 @@ function abrirPoste(o, key, novoPos, rasc) {
       const s = sessObra(o);
       const j = await api(s, 'registrar', { registro: reg, foto: fotoB64 ? { b64: fotoB64 } : null });
       await IDB.del('fila:' + reg.id).catch(() => { });
-      S.fila = S.fila.filter(x => x.registro.id !== reg.id);
+      S.fila = S.fila.filter(x => x.registro.id !== reg.id); guardarReg(o.pref, reg, j.fotoId);
       if (j.fiscalizada) { toast('Último poste aprovado: obra medida, aguardando a FF'); await sincronizar() }
-      else { toast(F.tipo === 'aprovado' ? 'Poste aprovado' : F.tipo === 'reprovado' ? 'Poste reprovado' : 'Registro salvo'); sincronizar() }
+      else { toast(F.tipo === 'aprovado' ? 'Poste aprovado' : F.tipo === 'reprovado' ? 'Poste reprovado' : 'Registro salvo'); sincronizarLogo() }
     } catch (e) {
       if (e.rede) { toast('Sem sinal: registro guardado no celular e será enviado sozinho.'); setSt('sem conexão', true) }
       else if (recusaDefinitiva(e)) { await IDB.del('fila:' + reg.id).catch(() => { }); S.fila = S.fila.filter(x => x.registro.id !== reg.id); reindex(); render(true); toast(msgServidor(e), 1) }
@@ -2553,28 +2614,6 @@ function numerosMes(lista, mes) {
   }
   return { pMes, usMedMes };
 }
-/** Obras encerradas neste mês, com os registros (para os números do mês não caírem quando a obra sai das ativas). 10 min de cache. */
-let MES_HIST = null;
-async function encerradasNoMes(mes) {
-  const sig = S.obras.map(o => o.id).join();   // obra saiu das ativas (encerrada): busca de novo na hora
-  if (MES_HIST && MES_HIST.mes === mes && MES_HIST.sig === sig && Date.now() - MES_HIST.t < 600000) return MES_HIST.L;
-  const L = [];
-  for (const s of S.sess.filter(x => x.papel !== 'empreiteira')) {
-    let lista = []; try { lista = (await api(s, 'historico')).obras || [] } catch (e) { continue }
-    for (const h of lista.filter(h => mesLocal(h.concluidaEm) === mes)) {
-      try {
-        const j = await api(s, 'obraHistorico', { id: h.id });
-        const n = normalizar(s.pref, { obras: [j.obra], registros: j.registros }); const o = n.obras[0];
-        const I = novoIdx(); [...n.regs].sort(porData).forEach(r => acumular(I, r)); fechar(o, I);
-        L.push({ o, I });
-      } catch (e) { }
-    }
-  }
-  MES_HIST = { mes, sig, t: Date.now(), L };
-  return L;
-}
-
-
 /* ================= início ================= */
 /* Aviso de ambiente: o pacote de homologação define CFG.ambiente='homologacao'
    para pintar o cabeçalho e marcar o título, evitando lançar dado achando que é produção. */
@@ -2586,13 +2625,24 @@ function aplicarAmbiente() {
   if (b && !document.querySelector('#topo .ambtag')) { const t = document.createElement('span'); t.className = 'ambtag'; t.textContent = nome; b.after(t); }
   document.title = '[' + nome + '] ' + document.title;
 }
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  const sw = navigator.serviceWorker, jaTinha = !!sw.controller; let mexeu = false, recarregou = false;
+  ['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, () => { mexeu = true }, { once: true, capture: true }));
+  // o app abriu com a versão guardada e a nova terminou de baixar: troca sozinho se a pessoa ainda não começou a usar; senão, avisa
+  sw.addEventListener('controllerchange', () => {
+    if (!jaTinha || recarregou) return; recarregou = true;
+    if (!mexeu) return location.reload();
+    const el = document.createElement('div'); el.id = 'versao'; el.innerHTML = '<span><b>Versão nova do app</b></span><button type="button">Atualizar</button>'; $('button', el).onclick = () => location.reload(); document.body.appendChild(el);
+  });
+  sw.register('sw.js').catch(() => { });
+}
 (async () => {
   montarMoldura(); aplicarAmbiente(); await conferirServidor(); garantirNome();
   // mostra o que já está no aparelho, depois atualiza
   for (const s of S.sess) { const raw = await carregarRaw(s.pref); if (raw.desde || Object.keys(raw.obras).length) S.carregado = true }
   montar(); await carregarFila(); reindex();
   route();
+  carregarEnvios();
   if (S.sess.length) { await sincronizar(); enviarFila() }
 })();
 

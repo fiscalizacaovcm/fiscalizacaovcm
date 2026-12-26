@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '2.0';
+const VERSAO_SERVIDOR = '2.1';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -160,11 +160,27 @@ function onOpen() {
     .addItem('Ver endereço das pastas', 'mostrarPastas')
     .addItem('BDO: buscar agora e ligar a busca automática (1 em 1 hora)', 'ligarBdoAutomatico')
     .addItem('BDO: testar o token (mostra o que a API devolve)', 'testarBdoMenu')
+    .addItem('Mexi na planilha: avisar o app', 'avisarApp')
+    .addItem('Ligar ao app de Assinaturas', 'ligarAssinaturas')
     .addToUi();
 }
 
-/** Qualquer edição feita à mão na planilha avisa o app que há novidade. */
-function onEdit(e) { marcarAlteracao(); }
+/** Qualquer edição feita à mão na planilha avisa o app que há novidade (célula editada; apagar ou inserir linha não avisa: use o menu). */
+function onEdit(e) {
+  limparLeituras(); let n = ''; try { n = e.range.getSheet().getName(); } catch (err) { }
+  if (!ABAS[n]) { carimbar(true); return; }
+  // marca a hora na própria linha: é por ela que o app sabe quais linhas pedir
+  try {
+    const cab = ABAS[n], c = Math.max(cab.indexOf('atualizadoEm'), cab.indexOf('alteradoEm')), sh = e.range.getSheet(), r1 = Math.max(2, e.range.getRow()), q = e.range.getLastRow() - r1 + 1;
+    if (q > 500) { carimbar(true); return; }   // colou uma tabela inteira: todo mundo recarrega
+    if (c >= 0 && q > 0) {
+      const ids = sh.getRange(r1, 1, q, 1).getValues(), rg = sh.getRange(r1, c + 1, q, 1), v = rg.getValues(), em = agoraIso();
+      rg.setValues(v.map(function (x, i) { return [ids[i][0] !== '' ? em : x[0]]; }));
+    }
+  } catch (err) { }
+  mexeu(n, 'm'); carimbar();
+}
+function avisarApp() { limparLeituras(); carimbar(true); try { SpreadsheetApp.getActive().toast('Pronto: o app vai reler a planilha inteira.', 'Fiscalização'); } catch (e) { } }
 
 function configurar() {
   const ui = SpreadsheetApp.getUi();
@@ -237,9 +253,11 @@ function garantirEstrutura() {
   const fisPde = {}; ler('pde').forEach(function (d) { if (d.obra && d.fiscal) { const m = fisPde[d.obra] = fisPde[d.obra] || {}; m[d.fiscal] = (m[d.fiscal] || 0) + 1; } });
   ler('obras').forEach(function (o) { const m = fisPde[o.id]; if (!String(o.fiscal || '').trim() && m) atualizarLinha('obras', o.id, { fiscal: Object.keys(m).sort(function (a, b) { return m[b] - m[a]; })[0] }); });
   PropertiesService.getScriptProperties().setProperty('estrutura', VERSAO_SERVIDOR);
+  Object.keys(ABAS).forEach(function (n) { mexeu(n, 'm'); });   // versão nova: ninguém aproveita cópia antiga
+  if (!NA_TRAVA) carimbar();
 }
 function estruturaEmDia() {
-  if (PropertiesService.getScriptProperties().getProperty('estrutura') === VERSAO_SERVIDOR) return;
+  if (props().estrutura === VERSAO_SERVIDOR) return;
   comTrava(garantirEstrutura);
 }
 
@@ -263,7 +281,7 @@ function gerarCodigos() {
       n++;
     }
   });
-  marcarAlteracao();
+  mexeu('chaves', 'm'); esquecer('chaves'); carimbar();
   if (n) SpreadsheetApp.getActive().toast(n + ' código(s) gerado(s).', 'Fiscalização');
 }
 
@@ -273,6 +291,7 @@ function mostrarPastas() {
 
 /* ============================ entrada HTTP ============================ */
 function doGet(e) {
+  limparLeituras();
   var ss = SpreadsheetApp.getActive();
   var obras = ss.getSheetByName('obras');
   return json({
@@ -282,152 +301,168 @@ function doGet(e) {
   });
 }
 
+/** O que cada pedido vai precisar: as abas vêm todas numa ida só ao cache. */
+const ABAS_ACAO = {
+  novidadesAssinaturas: ['obras', 'aes'], registrar: ['obras', 'registros'], fiscalizarLote: ['obras', 'registros'], invalidar: ['registros'], empenhar: ['aes', 'obras'], registrarAes: ['obras', 'aes', 'documentos'],
+  documentos: ['obras', 'documentos'], docPdf: ['documentos'], assinarDocumento: ['documentos', 'assinantes'], enviarDocumento: ['obras', 'documentos'], encerramentoDocs: ['obras', 'registros', 'documentos'],
+  pdes: ['pde'], solicitarPde: ['obras', 'pde'], analisarPde: ['pde'], historico: ['obras_historico'], obraHistorico: ['obras_historico', 'registros_historico'],
+  simulacaoPendentes: ['simulacao', 'obras'], redePendentes: ['obras', 'registros'], chavesPendentes: ['obras', 'registros'], areaRede: ['obras', 'registros']
+};
 function doPost(e) {
+  const t0 = Date.now();
   let req; limparLeituras();
   try { req = JSON.parse(e.postData.contents); } catch (err) { return json({ ok: false, erro: 'requisição inválida' }); }
+  const r = processar(req);
+  r.ms = Date.now() - t0;   // tempo só do servidor: a tela Conta mostra separado do tempo da internet
+  return json(r);
+}
+function processar(req) {
   try {
     estruturaEmDia();
+    abrir(['chaves', 'config'].concat(ABAS_ACAO[req.acao] || []));
     const p = perfil(req.chave);
-    if (!p) return json({ ok: false, erro: 'código de acesso inválido ou bloqueado', codigo: 'chave' });
-    if (p.papel === 'empreiteira' && MODULO_ACAO[req.acao] && !moduloLigado(MODULO_ACAO[req.acao], p.empresa)) return json({ ok: false, erro: 'esta parte do app ainda não foi liberada para a sua empresa' });
+    if (!p) return { ok: false, erro: 'código de acesso inválido ou bloqueado', codigo: 'chave' };
+    if (p.papel === 'empreiteira' && MODULO_ACAO[req.acao] && !moduloLigado(MODULO_ACAO[req.acao], p.empresa)) return { ok: false, erro: 'esta parte do app ainda não foi liberada para a sua empresa' };
     switch (req.acao) {
-      case 'login': marcarUso(p); return json({ ok: true, perfil: publico(p), versao: VERSAO_SERVIDOR, dados: req.comDados ? dadosRapido(p, {}) : undefined });   // login já leva os dados: 1 ida ao servidor a menos
-      case 'dados': return json(dadosRapido(p, req));
-      case 'empenhar': return json(empenhar(p, req));
-      case 'atualizarObra': return json(atualizarObra(p, req));
-      case 'concluir': return json(concluir(p, req));
-      case 'reabrir': return json(reabrir(p, req));
-      case 'historico': return json(historico(p));
-      case 'armazenamento': return json(armazenamento(p));
-      case 'obraHistorico': return json(obraHistorico(p, req));
-      case 'pdfObra': return json(pdfObra(p, req));
-      case 'atualizarPlantas': return json(atualizarPlantas(p, req));
-      case 'registrar': return json(registrar(p, req));
-      case 'fiscalizarLote': return json(fiscalizarLote(p, req));
-      case 'adicionarFolhas': return json(adicionarFolhas(p, req));
-      case 'invalidar': return json(invalidar(p, req));
-      case 'documentos': return json(documentos(p, req));
-      case 'enviarDocumento': return json(enviarDocumento(p, req));
-      case 'encerramentoDocs': return json(encerramentoDocs(p, req));
-      case 'docPdf': return json(docPdf(p, req));
-      case 'assinarDocumento': return json(assinarDocumento(p, req));
-      case 'removerDocumento': return json(removerDocumento(p, req));
-      case 'assinantes': return json(assinantes(p, req));
-      case 'registrarAes': return json(registrarAes(p, req));
-      case 'solicitarPde': return json(solicitarPde(p, req));
-      case 'pdes': return json(pdes(p, req));
-      case 'analisarPde': return json(analisarPde(p, req));
-      case 'cancelarPde': return json(cancelarPde(p, req));
-      case 'removerAes': return json(removerAes(p, req));
-      case 'simulacaoPendentes': return json(simulacaoPendentes(p, req));
-      case 'chavesPendentes': return json(chavesPendentes(p, req));
-      case 'gravarChave': return json(gravarChave(p, req));
-      case 'recalcularChave': return json(recalcularChave(p, req));
-      case 'localizacao': return json(localizacao(p, req));
-      case 'redePendentes': return json(redePendentes(p, req));
-      case 'gravarRede': return json(gravarRede(p, req));
-      case 'redeObra': return json(redeObra(p, req));
-      case 'encaixarProjeto': return json(encaixarProjeto(p, req));
-      case 'relerEstruturas': return json(relerEstruturas(p, req));
-      case 'areaRede': return json(areaRede(p, req));
-      case 'criarEncarregado': return json(criarEncarregado(p, req));
-      case 'ativarEncarregado': return json(ativarEncarregado(p, req));
-      case 'despacharObra': return json(despacharObra(p, req));
-      case 'bdoAtualizar': return json(bdoAtualizar(p, req));
-      case 'bdoTeste': return json(bdoTeste(p, req));
-      case 'enviarAnexo': return json(enviarAnexo(p, req));
-      case 'anexoArq': return json(anexoArq(p, req));
-      case 'removerAnexo': return json(removerAnexo(p, req));
-      case 'proporModificacao': return json(proporModificacao(p, req));
-      case 'analisarModificacao': return json(analisarModificacao(p, req));
-      case 'cancelarModificacao': return json(cancelarModificacao(p, req));
-      case 'importarSimulacao': return json(importarSimulacao(p, req));
-      case 'cadastrarAssinante': return json(cadastrarAssinante(p, req));
-      case 'imgAssinante': return json(imgAssinante(p, req));
-      case 'revogarAssinante': return json(revogarAssinante(p, req));
-      case 'salvarModulos': return json(salvarModulos(p, req));
-      case 'imagemPlanta': return json(imagemPlanta(p, req));
-      default: return json({ ok: false, erro: 'ação desconhecida' });
+      case 'login': marcarUso(p); return { ok: true, perfil: publico(p), versao: VERSAO_SERVIDOR, dados: req.comDados ? dados(p, { v: req.v }) : undefined };   // login já leva os dados: 1 ida ao servidor a menos
+      case 'dados': return dados(p, req);
+      case 'empenhar': return empenhar(p, req);
+      case 'atualizarObra': return atualizarObra(p, req);
+      case 'concluir': return concluir(p, req);
+      case 'reabrir': return reabrir(p, req);
+      case 'historico': return historico(p);
+      case 'armazenamento': return armazenamento(p);
+      case 'obraHistorico': return obraHistorico(p, req);
+      case 'pdfObra': return pdfObra(p, req);
+      case 'atualizarPlantas': return atualizarPlantas(p, req);
+      case 'registrar': return registrar(p, req);
+      case 'fiscalizarLote': return fiscalizarLote(p, req);
+      case 'adicionarFolhas': return adicionarFolhas(p, req);
+      case 'invalidar': return invalidar(p, req);
+      case 'documentos': return documentos(p, req);
+      case 'enviarDocumento': return enviarDocumento(p, req);
+      case 'encerramentoDocs': return encerramentoDocs(p, req);
+      case 'docPdf': return docPdf(p, req);
+      case 'assinarDocumento': return assinarDocumento(p, req);
+      case 'removerDocumento': return removerDocumento(p, req);
+      case 'assinantes': return assinantes(p, req);
+      case 'registrarAes': return registrarAes(p, req);
+      case 'novidadesAssinaturas': return novidadesAssinaturas(p, req);
+      case 'aesLigada': return aesLigada(p, req);
+      case 'solicitarPde': return solicitarPde(p, req);
+      case 'pdes': return pdes(p, req);
+      case 'analisarPde': return analisarPde(p, req);
+      case 'cancelarPde': return cancelarPde(p, req);
+      case 'removerAes': return removerAes(p, req);
+      case 'simulacaoPendentes': return simulacaoPendentes(p, req);
+      case 'chavesPendentes': return chavesPendentes(p, req);
+      case 'gravarChave': return gravarChave(p, req);
+      case 'recalcularChave': return recalcularChave(p, req);
+      case 'localizacao': return localizacao(p, req);
+      case 'redePendentes': return redePendentes(p, req);
+      case 'gravarRede': return gravarRede(p, req);
+      case 'redeObra': return redeObra(p, req);
+      case 'encaixarProjeto': return encaixarProjeto(p, req);
+      case 'relerEstruturas': return relerEstruturas(p, req);
+      case 'areaRede': return areaRede(p, req);
+      case 'criarEncarregado': return criarEncarregado(p, req);
+      case 'ativarEncarregado': return ativarEncarregado(p, req);
+      case 'despacharObra': return despacharObra(p, req);
+      case 'bdoAtualizar': return bdoAtualizar(p, req);
+      case 'bdoTeste': return bdoTeste(p, req);
+      case 'enviarAnexo': return enviarAnexo(p, req);
+      case 'anexoArq': return anexoArq(p, req);
+      case 'removerAnexo': return removerAnexo(p, req);
+      case 'proporModificacao': return proporModificacao(p, req);
+      case 'analisarModificacao': return analisarModificacao(p, req);
+      case 'cancelarModificacao': return cancelarModificacao(p, req);
+      case 'importarSimulacao': return importarSimulacao(p, req);
+      case 'cadastrarAssinante': return cadastrarAssinante(p, req);
+      case 'imgAssinante': return imgAssinante(p, req);
+      case 'revogarAssinante': return revogarAssinante(p, req);
+      case 'salvarModulos': return salvarModulos(p, req);
+      case 'imagemPlanta': return imagemPlanta(p, req);
+      default: return { ok: false, erro: 'ação desconhecida' };
     }
   } catch (err) {
-    return json({ ok: false, erro: String(err && err.message || err) });
+    return { ok: false, erro: String(err && err.message || err) };
   }
 }
 
 /* ============================ leitura ============================ */
-/**
- * dados: com "desde" (data/hora da última sincronização do celular), devolve só o que mudou.
- * Se nada mudou desde então, responde na hora sem ler a planilha.
- */
-/** Carga completa com cópia pronta no cache do Apps Script: quem entra depois (mesmo perfil, nada mudou na planilha)
- *  não espera a leitura de todas as abas de novo. Qualquer gravação muda o carimbo 'ult' e a cópia deixa de valer. */
-function dadosRapido(p, req) {
-  if (req.desde) return dados(p, req);
-  const ult = PropertiesService.getScriptProperties().getProperty('ult') || '';
-  const k = 'd' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
-    [VERSAO_SERVIDOR, ult, p.papel, p.funcao, norm(p.empresa), norm(p.responsavel)].join('|'))).slice(0, 22);
-  const c = CacheService.getScriptCache();
-  try {
-    const n = Number(c.get(k + 'n'));
-    if (n > 0) {
-      const ks = []; for (let i = 0; i < n; i++) ks.push(k + i);
-      const got = c.getAll(ks);
-      if (ks.every(function (x) { return got[x] != null; })) {
-        const out = JSON.parse(ks.map(function (x) { return got[x]; }).join(''));
-        out.agora = agoraIso(); out.doCache = true;
-        return out;
-      }
-    }
-  } catch (e) { }
-  const out = dados(p, req);
-  try {
-    const t = JSON.stringify(out), TAM = 95000, n = Math.ceil(t.length / TAM);
-    if (out.ok !== false && n <= 80) {
-      const m = {}; for (let i = 0; i < n; i++) m[k + i] = t.slice(i * TAM, (i + 1) * TAM);
-      m[k + 'n'] = String(n);
-      c.putAll(m, 600);
-    }
-  } catch (e) { }
+/* ---------- o que vai para o app ----------
+ * Carga completa: tudo o que a pessoa pode ver. Atualização (com "desde"): só o que mudou desde então; bloco que não mudou nem vai.
+ * v = 2 é o app 2.2 em diante, que sabe juntar as partes; sem v, responde como antes, com as listas inteiras. */
+const ABAS_DADOS = ['obras', 'registros', 'documentos', 'assinantes', 'pde', 'modificacoes', 'anexos', 'bdo', 'simulacao'];
+function dados(p, req) {
+  const agora = agoraIso(), ult = props().ult || '', v2 = Number(req.v) >= 2, copel = p.papel !== 'empreiteira', minha = norm(p.empresa);
+  const antes = function (ms) { return new Date(new Date(req.desde).getTime() - ms).toISOString(); };
+  if (req.desde && ult && ult < antes(4000)) return { ok: true, semMudanca: true, agora: agora };   // 4 s de folga: gravação que terminou junto com a leitura
+  const corte = req.desde ? antes(120000) : '';
+  // mudança que não dá para acompanhar linha a linha (planilha mexida à mão, base zerada): manda tudo de novo
+  const inc = !!req.desde && !(v2 && (props().refaz || '') >= corte);
+  const mud = function () { if (!inc || !v2) return true; for (let i = 0; i < arguments.length; i++) { const m = verMex(arguments[i]), c = verAcr(arguments[i]); if (m === '0' || m >= corte || c >= corte && c !== '0') return true; } return false; };
+  const novas = v2 && inc;
+  abrir(['chaves', 'config'].concat(novas ? ['obras'].concat(ABAS_DADOS.filter(function (n) { return mud(n); })) : ABAS_DADOS));
+
+  // obras que a pessoa vê: a empreiteira só as dela; o encarregado só as despachadas para ele (sem despacho, a equipe toda vê)
+  const cab = ABAS.obras, cE = cab.indexOf('empreiteira'), cN = cab.indexOf('encarregado'), cA = cab.indexOf('atualizadoEm'), cC = cab.indexOf('criadoEm'), eu = norm(p.responsavel);
+  const vis = linhas('obras').filter(function (r) {
+    if (r[0] === '' || (!copel && norm(r[cE]) !== minha)) return false;
+    return p.funcao !== 'encarregado' || !String(r[cN] || '').trim() || norm(r[cN]) === eu;
+  });
+  const ids = {}, obraMudou = {}, projs = {}, cP = cab.indexOf('projeto');
+  vis.forEach(function (r) { ids[r[0]] = 1; projs[String(r[cP])] = r[0]; if (inc && String(r[cA] || r[cC]) >= corte) obraMudou[r[0]] = 1; });
+  const idsObras = Object.keys(ids);
+  // linha que entra na atualização: mudou, ou é de uma obra que mudou (obra que acabou de ser despachada leva o histórico junto)
+  const vale = function (obra, quando) { return !inc || String(quando) >= corte || (novas && obraMudou[obra]); };
+  const out = { ok: true, divisao: lerConfig().divisao, incremental: inc, agora: agora };
+  if (v2) out.v = 2;
+  out.obras = vis.filter(function (r) { return !inc || obraMudou[r[0]]; }).map(function (r) { return normObra(objeto('obras', r)); });
+  if (mud('obras', 'obras_historico')) {
+    out.idsObras = idsObras;
+    const sh = aba('obras_historico'), n = sh ? Math.max(0, sh.getLastRow() - 1) : 0;
+    out.qtdHistorico = copel || !n ? n : sh.getRange(2, ABAS.obras_historico.indexOf('empreiteira') + 1, n, 1).getValues().filter(function (r) { return norm(r[0]) === minha; }).length;
+  }
+  const temObraNova = Object.keys(obraMudou).length > 0;
+
+  if (mud('registros') || temObraNova) {
+    const c = ABAS.registros, iO = c.indexOf('obra'), iA = c.indexOf('alteradoEm'), iR = c.indexOf('recebidoEm');
+    const L = linhas('registros').filter(function (r) { return r[0] !== '' && ids[r[iO]] && vale(r[iO], r[iA] || r[iR]); });
+    if (v2) out.regs = { c: c, l: L }; else out.registros = L.map(function (r) { return normReg(objeto('registros', r)); });
+  }
+  if (copel && mud('chaves')) out.empreiteiras = listaEmpreiteiras();
+  if (mud('documentos', 'assinantes')) out.docs = resumoDocs(p);
+  if (mud('pde')) out.pde = resumoPde(p);
+  if (novas) {
+    // listas em partes: o que mudou e, com "fora", o que deixou de aparecer
+    const parte = function (nome, campoObra, quando, publica) {
+      if (!mud(nome) && !temObraNova) return undefined;
+      const L = lerSe(nome, function (r, c) { return vale(r[c(campoObra)], quando.map(function (k) { return r[c(k)]; }).filter(Boolean)[0] || ''); });
+      return L.length ? L.map(publica) : undefined;
+    };
+    const fora = function (x) { return { id: x.id, fora: 1 }; }, corteP = cortePdes();
+    out.pdes = parte('pde', 'obra', ['alteradoEm'], function (d) { return !copel && norm(d.empreiteira) !== minha ? null : pdeRecente(d, corteP) ? pdePublico(d) : fora(d); });
+    out.mods = parte('modificacoes', 'obra', ['alteradoEm'], function (m) { return !copel && norm(m.empreiteira) !== minha ? null : ids[m.obra] && m.status !== 'cancelada' ? modPublico(m) : fora(m); });
+    out.anexos = parte('anexos', 'obra', ['alteradoEm'], function (a) { return !copel && norm(a.empreiteira) !== minha ? null : ids[a.obra] && a.removido !== 'SIM' ? anxPublico(a) : fora(a); });
+    out.bdo = parte('bdo', 'obra', ['alteradoEm', 'buscadoEm'], function (b) { return !copel && norm(b.empreiteira) !== minha ? null : ids[b.obra] ? bdoPublico(b) : fora(b); });
+    ['pdes', 'mods', 'anexos', 'bdo'].forEach(function (k) { if (out[k]) { out[k] = out[k].filter(Boolean); if (!out[k].length) delete out[k]; } else delete out[k]; });
+  } else {
+    out.pdes = pdesRecentes(p); out.mods = modsVisiveis(p, idsObras); out.anexos = anexosVisiveis(p, idsObras); out.bdo = bdoVisiveis(p, idsObras);
+  }
+  if (mud('simulacao') || temObraNova) out.sim = lerSimMap(function (r, c) { const o = projs[String(r[0])]; return !!o && vale(o, r[c('atualizadoEm')]); });
+  out.perfil = publico(p);
+  if (mud('config')) { out.modulos = modulosDe(p); out.prazosPde = prazosPde(); if (copel) out.lig = assinaturasLigado(); }
+  if (mud('chaves')) out.fiscais = listaFiscais();
+  if (!copel && mud('chaves')) out.encarregados = listaEncarregados(p.empresa);
+  if ((p.funcao === 'dono' || p.funcao === 'supervisor_emp') && mud('chaves', 'obras')) out.equipe = equipeEmpresa(p.empresa);
+  if (p.papel === 'gestor' && mud('aes', 'obras', 'obras_historico')) out.aes = aesPendentes();
   return out;
 }
-function dados(p, req) {
-  const agora = agoraIso();
-  const ult = PropertiesService.getScriptProperties().getProperty('ult') || '';
-  if (req.desde && ult && ult < req.desde) return { ok: true, semMudanca: true, agora: agora };
-  let obras = ler('obras');
-  if (p.papel === 'empreiteira') obras = obras.filter(function (o) { return norm(o.empreiteira) === norm(p.empresa); });
-  // encarregado vê só as obras despachadas para ele (obra ainda sem despacho: a equipe toda vê)
-  if (p.funcao === 'encarregado') obras = obras.filter(function (o) { return !String(o.encarregado || '').trim() || norm(o.encarregado) === norm(p.responsavel); });
-  const ids = {};
-  obras.forEach(function (o) { ids[o.id] = 1; });
-  const idsObras = obras.map(function (o) { return o.id; });
-  let regs = ler('registros').filter(function (r) { return ids[r.obra]; });
-  if (req.desde) {
-    const corte = new Date(new Date(req.desde).getTime() - 120000).toISOString(); // 2 min de sobra
-    obras = obras.filter(function (o) { return String(o.atualizadoEm || o.criadoEm) >= corte; });
-    regs = regs.filter(function (r) { return String(r.alteradoEm || r.recebidoEm) >= corte; });
-  }
-  const out = {
-    ok: true, divisao: lerConfig().divisao, incremental: !!req.desde, agora: agora,
-    obras: obras.map(normObra), registros: regs.map(normReg), idsObras: idsObras,
-    qtdHistorico: Math.max(0, (aba('obras_historico') ? aba('obras_historico').getLastRow() : 1) - 1)
-  };
-  if (p.papel !== 'empreiteira') out.empreiteiras = listaEmpreiteiras();
-  out.docs = resumoDocs(p);
-  out.pde = resumoPde(p);
-  out.pdes = pdesRecentes(p);
-  out.mods = modsVisiveis(p, idsObras);
-  out.anexos = anexosVisiveis(p, idsObras);
-  out.bdo = bdoVisiveis(p, idsObras);
-  out.perfil = publico(p);
-  out.modulos = modulosDe(p);
-  if (p.papel === 'empreiteira') out.encarregados = listaEncarregados(p.empresa);
-  if (p.funcao === 'dono' || p.funcao === 'supervisor_emp') out.equipe = equipeEmpresa(p.empresa);
-  out.sim = lerSimMap();
-  out.fiscais = listaFiscais();
-  out.prazosPde = prazosPde();
-  if (p.papel === 'gestor') out.aes = aesPendentes();
-  return out;
+/** Linhas que passam no filtro, já como objeto. O filtro recebe a linha crua e uma função que acha a coluna. */
+function lerSe(nome, filtro) {
+  const cab = ABAS[nome], c = function (k) { return cab.indexOf(k); };
+  return linhas(nome).filter(function (r) { return r[0] !== '' && filtro(r, c); }).map(function (r) { return objeto(nome, r); });
 }
 function normObra(o) {
   try { o.postes = JSON.parse(o.postes || '[]'); } catch (err) { o.postes = []; }
@@ -456,10 +491,8 @@ function normReg(r) {
 
 /** Empreiteiras ativas da aba "chaves" (papel = empreiteira), para a lista do empenho. */
 function listaEmpreiteiras() {
-  const sh = aba('chaves');
-  if (!sh || sh.getLastRow() < 2) return [];
   const vistos = {};
-  sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues().forEach(function (r) {
+  linhas('chaves').forEach(function (r) {
     const ativa = String(r[4]).toUpperCase();
     if (normPapel(r[1], r[2]) === 'empreiteira' && r[2] && ativa !== 'NÃO' && ativa !== 'NAO') vistos[String(r[2]).trim()] = 1;
   });
@@ -468,9 +501,9 @@ function listaEmpreiteiras() {
 
 /* ===================== simulacao_ps (US por poste) ===================== */
 /** Mapa projeto -> {versao, pep_status, us_prevista, us_mobilizacao, us_campo, postes:{num:us}}. */
-function lerSimMap() {
+function lerSimMap(filtro) {
   const map = {};
-  ler('simulacao').forEach(function (s) {
+  (filtro ? lerSe('simulacao', filtro) : ler('simulacao')).forEach(function (s) {
     let postes = {};
     try { postes = s.postes ? JSON.parse(s.postes) : {}; } catch (e) { postes = {}; }
     let vaos = []; try { vaos = s.vaos ? JSON.parse(s.vaos) : []; } catch (e) { vaos = []; }
@@ -515,11 +548,7 @@ function importarSimulacao(p, req) {
     rede: JSON.stringify(d.rede || {})                              // km de BT / MT / BT+MT, tensão e tipo de rede
   };
   comTrava(function () {
-    const row = buscarLinha('simulacao', proj);
-    if (row) {
-      const cab = ABAS.simulacao, sh = aba('simulacao');
-      cab.forEach(function (k, i) { sh.getRange(row, i + 1).setNumberFormat('@').setValue(linha[k] === undefined ? '' : String(linha[k])); });
-    } else anexar('simulacao', linha);
+    if (!atualizarLinha('simulacao', proj, linha)) anexar('simulacao', linha);
     marcarAlteracao();
   });
   return { ok: true };
@@ -538,7 +567,9 @@ function empenhar(p, req) {
   o.projeto = numProjeto(o.projeto);
   if (!req.planta || !req.planta.b64) return { ok: false, erro: 'planta não enviada' };
   const cfg = lerConfig();
-  const id = String(o.projeto).replace(/[^A-Za-z0-9_-]/g, '') + '-' + Date.now().toString(36);
+  // o app manda o código da obra: se a internet caiu depois de gravar e ele reenviar, a obra não entra duas vezes
+  const id = /^\d{5,8}-[a-z0-9]{6,12}$/.test(String(req.id || '')) ? String(req.id) : String(o.projeto).replace(/[^A-Za-z0-9_-]/g, '') + '-' + Date.now().toString(36);
+  if (buscarLinha('obras', id) || (req.id && buscarLinha('obras_historico', id))) return { ok: true, id: id, repetido: true };
   const fPlanta = DriveApp.getFolderById(cfg.pastaPlantas)
     .createFile(Utilities.newBlob(Utilities.base64Decode(req.planta.b64), 'image/jpeg', id + '_planta.jpg'));
   let pdfId = '', pdfNome = '';
@@ -563,9 +594,9 @@ function empenhar(p, req) {
   linha.atualizadoEm = linha.criadoEm;
   comTrava(function () {
     anexar('obras', linha);
-    const item = req.aesItem ? ler('aes').filter(function (x) { return x.id === req.aesItem; })[0]
+    const item = req.aesItem ? achar('aes', req.aesItem)
       : ler('aes').filter(function (x) { return !x.obra && numProjeto(x.projeto) === numProjeto(linha.projeto); })[0];
-    if (item) vincularAes(item, ler('obras').filter(function (x) { return x.id === id; })[0] || linha);
+    if (item) vincularAes(item, achar('obras', id) || linha);
     marcarAlteracao();
   });
   return { ok: true, id: id };
@@ -584,7 +615,7 @@ function salvarFolhas(lista, id, primeira) {
 /** Acrescenta folhas (e os postes delas) a uma obra já empenhada. */
 function adicionarFolhas(p, req) {
   if (p.papel !== 'gestor') return { ok: false, erro: 'só o gestor pode alterar a obra' };
-  const o = ler('obras').filter(function (x) { return x.id === req.id; })[0];
+  const o = achar('obras', req.id);
   if (!o) return { ok: false, erro: 'obra não encontrada ou já concluída' };
   if (!req.folhas || !req.folhas.length) return { ok: false, erro: 'nenhuma folha enviada' };
   let folhas = [], postes = [];
@@ -638,8 +669,8 @@ function concluir(p, req) {
 function encerrarObra(id, motivo) {
   const row = buscarLinha('obras', id);
   if (!row) return false;
-  const o = linhaObj('obras', row);
-  const regs = ler('registros').filter(function (r) { return r.obra === id; });
+  const o = linhaCrua('obras', row);
+  const regs = lerDe('registros', 'obra', id);
   const agora = agoraIso();
   o.status = 'concluida';
   o.concluidaEm = agora;
@@ -648,7 +679,7 @@ function encerrarObra(id, motivo) {
   o.resumo = JSON.stringify(resumoObra(o, regs));
   anexar('obras_historico', o);
   moverLinhas('registros', 'registros_historico', id, null);
-  aba('obras').deleteRow(row);
+  apagarLinha('obras', id);
   marcarAlteracao();
   return true;
 }
@@ -660,7 +691,7 @@ function reabrir(p, req) {
   comTrava(function () {
     const row = buscarLinha('obras_historico', req.id);
     if (!row) return;
-    const o = linhaObj('obras_historico', row);
+    const o = linhaCrua('obras_historico', row);
     const agora = agoraIso();
     o.status = 'ativa';
     o.concluidaEm = '';
@@ -669,7 +700,7 @@ function reabrir(p, req) {
     o.atualizadoEm = agora;
     anexar('obras', o);
     moverLinhas('registros_historico', 'registros', req.id, agora);
-    aba('obras_historico').deleteRow(row);
+    apagarLinha('obras_historico', req.id);
     marcarAlteracao();
     res = { ok: true };
   });
@@ -689,10 +720,10 @@ function historico(p) {
 }
 
 function obraHistorico(p, req) {
-  const o = ler('obras_historico').filter(function (x) { return x.id === req.id; })[0];
+  const o = achar('obras_historico', req.id);
   if (!o) return { ok: false, erro: 'obra não encontrada no histórico' };
   if (p.papel === 'empreiteira' && norm(o.empreiteira) !== norm(p.empresa)) return { ok: false, erro: 'esta obra não é da sua empresa' };
-  const regs = ler('registros_historico').filter(function (r) { return r.obra === req.id; });
+  const regs = lerDe('registros_historico', 'obra', req.id);
   return { ok: true, obra: normObra(o), registros: regs.map(normReg) };
 }
 
@@ -745,7 +776,7 @@ function registrar(p, req) {
   if (!r.id || !r.obra || !r.tipo) return recusa('registro incompleto');
   if (TIPOS_EXEC.indexOf(r.tipo) < 0 && TIPOS_FISC.indexOf(r.tipo) < 0 && TIPOS_FOTO.indexOf(r.tipo) < 0) return recusa('tipo inválido');
   if (TIPOS_FISC.indexOf(r.tipo) >= 0 && p.papel === 'empreiteira') return recusa('só a fiscalização pode aprovar ou reprovar postes');
-  const obra = ler('obras').filter(function (o) { return o.id === r.obra; })[0];
+  const obra = achar('obras', r.obra);
   if (!obra) return recusa('obra não encontrada ou já concluída');
   if (p.papel === 'empreiteira' && norm(obra.empreiteira) !== norm(p.empresa)) return recusa('esta obra não é da sua empresa');
   if (p.funcao === 'encarregado' && String(obra.encarregado || '').trim() && norm(obra.encarregado) !== norm(p.responsavel)) return recusa('esta obra foi despachada para outro encarregado');
@@ -754,7 +785,7 @@ function registrar(p, req) {
   // poste já aprovado pelo fiscal fica travado para a empreiteira: um novo registro derrubaria a aprovação (e a medição).
   // Para refazer, o fiscal reprova o poste.
   if (p.papel === 'empreiteira' && r.poste && r.tipo !== 'novo' && TIPOS_EXEC.indexOf(r.tipo) >= 0) {
-    const ap = aprovacaoPoste(ler('registros').filter(function (x) { return x.obra === r.obra && x.poste === r.poste; }));
+    const ap = aprovacaoPoste(lerDe('registros', 'obra', r.obra).filter(function (x) { return x.poste === r.poste; }));
     if (ap && String(r.marcadoEm || agoraIso()) > ap) return recusa('o poste ' + String(r.poste).replace(/^P/, '') + ' já foi aprovado pelo fiscal; para refazer, o fiscal precisa reprovar');
   }
   let fotoId = '';
@@ -778,7 +809,7 @@ function registrar(p, req) {
     if (!buscarLinha('registros', r.id)) { anexar('registros', linha); marcarAlteracao(); }
     // última aprovação: a obra fica "aguardando FF" (o encerramento é quando o fiscal envia a FF)
     if (r.tipo === 'aprovado') {
-      const regsObra = ler('registros').filter(function (x) { return x.obra === r.obra; });
+      const regsObra = lerDe('registros', 'obra', r.obra);
       fiscalizada = obraFiscalizada(obra, regsObra);
     }
   });
@@ -801,22 +832,22 @@ function fiscalizarLote(p, req) {
   const L = (req.registros || []).filter(function (r) { return r && r.id && r.obra && TIPOS_FISC.indexOf(r.tipo) >= 0; });
   if (!L.length) return { ok: false, erro: 'nada para registrar' };
   const idObra = L[0].obra;
-  const obra = ler('obras').filter(function (o) { return o.id === idObra; })[0];
+  const obra = achar('obras', idObra);
   if (!obra) return { ok: false, erro: 'obra não encontrada ou já concluída' };
   const agora = agoraIso();
   let fiscalizada = false, gravados = 0;
   comTrava(function () {
-    L.forEach(function (r) {
-      if (r.obra !== idObra || buscarLinha('registros', r.id)) return;
-      anexar('registros', {
+    const vistos = {}; lerDe('registros', 'obra', idObra).forEach(function (x) { vistos[x.id] = 1; });
+    const novos = L.filter(function (r) { if (r.obra !== idObra || vistos[r.id]) return false; vistos[r.id] = 1; return true; }).map(function (r) {
+      return {
         id: r.id, obra: r.obra, poste: r.poste || '', tipo: r.tipo, alt: (r.alt || []).join(' | '), obs: r.obs || '', fotoId: '',
         lat: '', lon: '', gpsOrigem: '', precisao: '', dataExec: r.dataExec || '', marcadoEm: r.marcadoEm || agora, recebidoEm: agora,
         nome: r.nome || p.responsavel || '', empresa: r.empresa || p.empresa, x: '', y: '', invalido: '', invalidadoPor: '', alteradoEm: agora, folha: ''
-      });
-      gravados++;
+      };
     });
+    anexarVarios('registros', novos); gravados = novos.length;
     if (gravados) marcarAlteracao();
-    const regsObra = ler('registros').filter(function (x) { return x.obra === idObra; });
+    const regsObra = lerDe('registros', 'obra', idObra);
     fiscalizada = obraFiscalizada(obra, regsObra);
   });
   return { ok: true, gravados: gravados, fiscalizada: fiscalizada };
@@ -833,73 +864,181 @@ function invalidar(p, req) {
   return ok ? { ok: true } : { ok: false, erro: 'registro não encontrado' };
 }
 
-/* ============================ planilha ============================ */
+/* ============================ planilha (leitura rápida) ============================
+ * Cada ida à planilha custa caro no Apps Script, então:
+ *  1) a versão de cada aba fica nas propriedades do script (uma leitura só por pedido);
+ *  2) o conteúdo das abas fica 10 minutos no cache do script, comprimido, e vem tudo numa ida só;
+ *  3) linha nova no fim da aba não derruba a cópia: lê-se só o que entrou depois dela.
+ * Quem grava descarrega a planilha (flush) ANTES de trocar a versão da aba; na ordem contrária alguém guardaria o conteúdo
+ * velho com a versão nova. Mexeu na planilha à mão apagando ou inserindo linha? A cópia se refaz sozinha em até 10 minutos,
+ * ou na hora pelo menu "Mexi na planilha: avisar o app". */
+const CACHE_IDADE = { chaves: 120000, padrao: 600000 }, CACHE_SEG = 900, CACHE_PEDACO = 90000, CACHE_CHUTE = 6;
+let PROPS = null, ABERTAS = {}, MEX = {}, NA_TRAVA = false, FUSO = '';
 function aba(nome) { return SpreadsheetApp.getActive().getSheetByName(nome); }
+function limparLeituras() { PROPS = null; ABERTAS = {}; MEX = {}; }
+function props() { return PROPS || (PROPS = PropertiesService.getScriptProperties().getProperties() || {}); }
+function fuso() { return FUSO || (FUSO = Session.getScriptTimeZone() || 'America/Sao_Paulo'); }
+const verMex = function (n) { return props()['m_' + n] || '0'; }, verAcr = function (n) { return props()['a_' + n] || '0'; };
+const chaveCache = function (n) { return 'T' + VERSAO_SERVIDOR + '|' + n + '|' + ABAS[n].length + '|' + verMex(n); };
+/** Data digitada à mão vira texto já na leitura (o cache guarda texto). */
+function limpaLinha(nome, r) { const cab = ABAS[nome]; return r.map(function (v, i) { return v instanceof Date ? converter(cab[i], v) : v; }); }
+function lerAba(nome, de) {
+  const sh = aba(nome), ult = sh ? sh.getLastRow() : 0;
+  return ult < de ? [] : sh.getRange(de, 1, ult - de + 1, ABAS[nome].length).getValues().map(function (r) { return limpaLinha(nome, r); });
+}
+/** Deixa as abas na memória: cache primeiro (uma ida para todas) e a planilha só para o que faltar. */
+function abrir(nomes) {
+  const falta = nomes.filter(function (n, i) { return ABAS[n] && !ABERTAS[n] && nomes.indexOf(n) === i; });
+  if (!falta.length) return;
+  const c = CacheService.getScriptCache(), agora = Date.now(), ks = [], guardar = {};
+  falta.forEach(function (n) { const k = chaveCache(n); for (let i = 0; i < CACHE_CHUTE; i++) ks.push(k + '|' + i); });
+  let got = {}; try { got = c.getAll(ks) || {}; } catch (e) { }
+  falta.forEach(function (n) {
+    let x = null; try { x = desempacotar(n, got, c); } catch (e) { x = null; }
+    if (x && agora - x.t > (CACHE_IDADE[n] || CACHE_IDADE.padrao)) x = null;
+    if (x && x.a !== verAcr(n)) {   // entrou linha nova depois da cópia: lê a partir da última linha conhecida
+      const K = x.v.length, L = lerAba(n, Math.max(2, K + 1));
+      if (K && (!L.length || String(L[0][0]) !== String(x.v[K - 1][0]))) x = null;   // a linha não bate: alguém mexeu nas linhas, relê tudo
+      else { if (K) L.shift(); x.v = x.v.concat(L); x.a = verAcr(n); if (L.length > 150) empacotar(n, x, guardar); }
+    }
+    if (!x) { x = { v: lerAba(n, 2), a: verAcr(n), t: agora }; empacotar(n, x, guardar); }
+    x.m = verMex(n); ABERTAS[n] = x;
+  });
+  if (Object.keys(guardar).length) { try { c.putAll(guardar, CACHE_SEG); } catch (e) { } }
+}
+function empacotar(n, x, guardar) {
+  let tx = JSON.stringify({ a: x.a, t: x.t, v: x.v }), tipo = 'j';
+  if (tx.length > 30000) { tx = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(tx, 'text/plain', 'a')).getBytes()); tipo = 'z'; }
+  const q = Math.ceil(tx.length / CACHE_PEDACO), g = aleatorio(5), k = chaveCache(n);
+  if (q > 60) return;   // grande demais para o cache: fica lendo da planilha
+  for (let i = 0; i < q; i++) guardar[k + '|' + i] = g + ';' + q + ';' + tipo + ';' + tx.slice(i * CACHE_PEDACO, (i + 1) * CACHE_PEDACO);
+}
+function desempacotar(n, got, c) {
+  const k = chaveCache(n), p = String(got[k + '|0'] || '').match(/^(\w+);(\d+);(\w);/);
+  if (!p) return null;
+  const q = Number(p[2]);
+  if (q > CACHE_CHUTE) { const mais = []; for (let i = CACHE_CHUTE; i < q; i++) mais.push(k + '|' + i); const g2 = c.getAll(mais) || {}; Object.keys(g2).forEach(function (x) { got[x] = g2[x]; }); }
+  let tx = '';
+  for (let i = 0; i < q; i++) { const t = got[k + '|' + i]; if (t == null || t.indexOf(p[0]) !== 0) return null; tx += t.slice(p[0].length); }   // pedaço faltando ou de outra gravação
+  if (p[3] === 'z') tx = Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(tx), 'application/x-gzip')).getDataAsString();
+  return JSON.parse(tx);
+}
+const esquecer = function (nome) { delete ABERTAS[nome]; };
+/** Anota a mudança: 'a' = só linha nova no fim, 'm' = linha alterada ou apagada. */
+function mexeu(nome, modo) { if (MEX[nome] !== 'm') MEX[nome] = modo; }
+/** Fecha a gravação: descarrega a planilha, troca a versão das abas mexidas e já deixa a cópia nova pronta para os outros. */
+function carimbar(todas) {
+  const L = todas ? Object.keys(ABAS) : Object.keys(MEX);
+  if (!L.length) return;
+  try { SpreadsheetApp.flush(); } catch (e) { }
+  const em = agoraIso(), o = { ult: em }, pr = props(), guardar = {};
+  if (todas) o.refaz = em;   // mudança que o app não tem como acompanhar linha a linha: todo mundo recarrega
+  L.forEach(function (n) { o[(todas || MEX[n] !== 'a' ? 'm_' : 'a_') + n] = em; });
+  PropertiesService.getScriptProperties().setProperties(o);
+  Object.keys(o).forEach(function (k) { pr[k] = o[k]; });
+  L.forEach(function (n) {
+    const x = ABERTAS[n]; if (!x) return;
+    if (todas) { esquecer(n); return; }
+    x.m = verMex(n); x.a = verAcr(n);
+    if (MEX[n] === 'm' && Date.now() - x.t < (CACHE_IDADE[n] || CACHE_IDADE.padrao) - 60000) empacotar(n, x, guardar);
+  });
+  MEX = {};
+  if (Object.keys(guardar).length) { try { CacheService.getScriptCache().putAll(guardar, CACHE_SEG); } catch (e) { } }
+}
+/** Uma gravação de cada vez. Dentro da trava vale o que está gravado agora: sai da memória o que mudou durante a espera. */
+function comTrava(fn) {
+  if (NA_TRAVA) { fn(); return; }
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  PROPS = null;
+  Object.keys(ABERTAS).forEach(function (n) { if (ABERTAS[n].m !== verMex(n) || ABERTAS[n].a !== verAcr(n)) esquecer(n); });
+  NA_TRAVA = true;
+  try { fn(); } finally { try { carimbar(); } finally { NA_TRAVA = false; lock.releaseLock(); } }
+}
 
-function converter(k, v, tz) {
-  if (v instanceof Date) v = COL_DATA.indexOf(k) >= 0 ? Utilities.formatDate(v, tz, 'yyyy-MM-dd') : v.toISOString();
+/* ---------- ler ---------- */
+function objeto(nome, r) { const cab = ABAS[nome], o = {}; for (let i = 0; i < cab.length; i++) o[cab[i]] = converter(cab[i], r[i] === undefined || r[i] === null ? '' : r[i]); return o; }
+function linhas(nome) { abrir([nome]); return ABERTAS[nome].v; }
+function ler(nome) { return linhas(nome).filter(function (r) { return r[0] !== '' && r[0] != null; }).map(function (r) { return objeto(nome, r); }); }
+/** Só as linhas em que o campo tem aquele valor (ex.: os registros de uma obra), sem montar a aba inteira. */
+function lerDe(nome, campo, valor) {
+  const c = ABAS[nome].indexOf(campo), v = String(valor);
+  return linhas(nome).filter(function (r) { return r[0] !== '' && String(r[c]) === v; }).map(function (r) { return objeto(nome, r); });
+}
+/** Número da linha na planilha (0 = não tem). */
+function buscarLinha(nome, id) { const L = linhas(nome), s = String(id); if (!s) return 0; for (let i = 0; i < L.length; i++) if (String(L[i][0]) === s) return i + 2; return 0; }
+/** Uma linha só, pelo código da primeira coluna. */
+function achar(nome, id) { const n = buscarLinha(nome, id); return n ? objeto(nome, ABERTAS[nome].v[n - 2]) : null; }
+
+/* ---------- gravar ---------- */
+const textoLinha = function (cab, obj) { return cab.map(function (k) { return obj[k] === undefined || obj[k] === null ? '' : String(obj[k]); }); };
+function anexar(nome, obj) { anexarVarios(nome, [obj]); }
+function anexarVarios(nome, objs) {
+  if (!objs.length) return;
+  const cab = ABAS[nome], sh = aba(nome), L = objs.map(function (o) { return textoLinha(cab, o); });
+  const prim = sh.getLastRow() + 1, falta = prim + L.length - 1 - sh.getMaxRows();
+  if (falta > 0) sh.insertRowsAfter(sh.getMaxRows(), falta + 300);   // a aba nasce com 1000 linhas: sem isto a gravação para quando enche
+  const rg = sh.getRange(prim, 1, L.length, cab.length);
+  rg.setNumberFormat('@'); rg.setValues(L);
+  const x = ABERTAS[nome]; if (x) { if (x.v.length === prim - 2) L.forEach(function (l) { x.v.push(l); }); else esquecer(nome); }
+  mexeu(nome, 'a');
+}
+function atualizarLinha(nome, id, campos) {
+  const cab = ABAS[nome], sh = aba(nome); let row = buscarLinha(nome, id);
+  if (!row) return false;
+  let rg = sh.getRange(row, 1, 1, cab.length), vals = limpaLinha(nome, rg.getValues()[0]);
+  if (String(vals[0]) !== String(id)) {   // alguém inseriu ou apagou linha à mão: procura de novo na própria planilha
+    esquecer(nome); mexeu(nome, 'm');
+    const f = sh.getRange(2, 1, Math.max(1, sh.getLastRow() - 1), 1).createTextFinder(String(id)).matchEntireCell(true).findNext();
+    if (!f) return false;
+    row = f.getRow(); rg = sh.getRange(row, 1, 1, cab.length); vals = limpaLinha(nome, rg.getValues()[0]);
+  }
+  let mudou = false;
+  Object.keys(campos).forEach(function (k) { const c = cab.indexOf(k); if (c >= 0) { vals[c] = campos[k] === null || campos[k] === undefined ? '' : campos[k]; mudou = true; } });
+  if (mudou) { vals = vals.map(String); rg.setNumberFormat('@'); rg.setValues([vals]); if (ABERTAS[nome]) ABERTAS[nome].v[row - 2] = vals; mexeu(nome, 'm'); }
+  return true;
+}
+/** Apaga a linha conferindo antes, na própria planilha, se é ela mesma. */
+function apagarLinha(nome, id) {
+  const sh = aba(nome); let row = buscarLinha(nome, id); if (!row) return false;
+  if (String(sh.getRange(row, 1, 1, 1).getValues()[0][0]) !== String(id)) {
+    const f = sh.getRange(2, 1, Math.max(1, sh.getLastRow() - 1), 1).createTextFinder(String(id)).matchEntireCell(true).findNext();
+    if (!f) { esquecer(nome); mexeu(nome, 'm'); return false; }
+    row = f.getRow();
+  }
+  sh.deleteRow(row); esquecer(nome); mexeu(nome, 'm');
+  return true;
+}
+function lerConfig() { const o = {}; linhas('config').forEach(function (r) { if (r[0]) o[r[0]] = String(r[1] == null ? '' : r[1]); }); return o; }
+function salvarConfig(item, valor) {
+  if (!atualizarLinha('config', item, { valor: valor })) anexar('config', { item: item, valor: valor });
+  if (!NA_TRAVA) carimbar();
+}
+
+function converter(k, v) {
+  if (v instanceof Date) v = COL_DATA.indexOf(k) >= 0 ? Utilities.formatDate(v, fuso(), 'yyyy-MM-dd') : v.toISOString();
   if (COL_NUM.indexOf(k) >= 0 && v !== '' && v !== null) { const n = Number(String(v).replace(',', '.')); v = isNaN(n) ? '' : n; }
   return v;
 }
-
-/* Leitura com memória dentro da mesma requisição: cada aba é lida da planilha uma vez só (antes, por exemplo,
-   cada anexo/BDO/modificação relia a aba de obras inteira). Qualquer gravação ou trava limpa a memória. */
-let LEITURAS = {};
-function limparLeituras() { LEITURAS = {}; }
-function ler(nome) {
-  const cab = ABAS[nome];
-  let vals = LEITURAS[nome];
-  if (!vals) {
-    const sh = aba(nome);
-    vals = !sh || sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, cab.length).getValues();
-    LEITURAS[nome] = vals;
-  }
-  const tz = Session.getScriptTimeZone();
-  return vals.filter(function (r) { return r[0] !== ''; }).map(function (r) {
-    const o = {};
-    cab.forEach(function (k, i) { o[k] = converter(k, r[i], tz); });
-    return o;
-  });
-}
-
-function linhaObj(nome, row) {
-  const cab = ABAS[nome];
-  const r = aba(nome).getRange(row, 1, 1, cab.length).getValues()[0];
-  const o = {}; const tz = Session.getScriptTimeZone();
-  cab.forEach(function (k, i) { o[k] = r[i] instanceof Date ? converter(k, r[i], tz) : r[i]; });
+function linhaCrua(nome, row) {   // sem trocar texto por número, para copiar de uma aba para outra
+  const cab = ABAS[nome], r = linhas(nome)[row - 2], o = {};
+  cab.forEach(function (k, i) { o[k] = r[i]; });
   return o;
 }
-
-function anexar(nome, obj) {
-  limparLeituras();
-  const cab = ABAS[nome];
-  const sh = aba(nome);
-  const linha = cab.map(function (k) { return obj[k] === undefined || obj[k] === null ? '' : String(obj[k]); });
-  const rg = sh.getRange(sh.getLastRow() + 1, 1, 1, cab.length);
-  rg.setNumberFormat('@');
-  rg.setValues([linha]);
-}
-
 /** Move todas as linhas de uma obra entre abas de registros (opcionalmente marcando alteradoEm). */
 function moverLinhas(de, para, obraId, alteradoEm) {
-  limparLeituras();
-  const shDe = aba(de), shPara = aba(para);
+  const shDe = aba(de);
   if (!shDe || shDe.getLastRow() < 2) return 0;
-  const cab = ABAS[de];
-  const cObra = cab.indexOf('obra'), cAlt = cab.indexOf('alteradoEm');
-  const vals = shDe.getRange(2, 1, shDe.getLastRow() - 1, cab.length).getValues();
-  const linhas = [], rows = [];
-  vals.forEach(function (r, i) {
-    if (r[cObra] === obraId) {
-      const c = r.map(function (v) { return v instanceof Date ? v.toISOString() : String(v); });
-      if (alteradoEm) c[cAlt] = alteradoEm;
-      linhas.push(c); rows.push(i + 2);
-    }
+  const cab = ABAS[de], cObra = cab.indexOf('obra'), objs = [], rows = [];
+  // lê da própria planilha (não da cópia): aqui se apaga linha pelo número dela
+  lerAba(de, 2).forEach(function (r, i) {
+    if (String(r[cObra]) !== String(obraId)) return;
+    const o = {}; cab.forEach(function (k, c) { o[k] = r[c]; });
+    if (alteradoEm) o.alteradoEm = alteradoEm;
+    objs.push(o); rows.push(i + 2);
   });
-  if (!linhas.length) return 0;
-  const rg = shPara.getRange(shPara.getLastRow() + 1, 1, linhas.length, cab.length);
-  rg.setNumberFormat('@');
-  rg.setValues(linhas);
+  if (!objs.length) return 0;
+  anexarVarios(para, objs);
   // apaga de baixo para cima, em blocos contínuos
   rows.sort(function (a, b) { return b - a; });
   let i = 0;
@@ -909,68 +1048,22 @@ function moverLinhas(de, para, obraId, alteradoEm) {
     shDe.deleteRows(rows[j], j - i + 1);
     i = j + 1;
   }
-  return linhas.length;
+  esquecer(de); mexeu(de, 'm');
+  return objs.length;
 }
-
-function buscarLinha(nome, id) {
-  const sh = aba(nome);
-  if (!sh || sh.getLastRow() < 2) return 0;
-  const f = sh.getRange(2, 1, sh.getLastRow() - 1, 1).createTextFinder(String(id)).matchEntireCell(true).findNext();
-  return f ? f.getRow() : 0;
-}
-
-function atualizarLinha(nome, id, campos) {
-  limparLeituras();
-  const row = buscarLinha(nome, id);
-  if (!row) return false;
-  const cab = ABAS[nome];
-  const rg = aba(nome).getRange(row, 1, 1, cab.length);
-  // lê a linha uma vez e grava tudo de uma vez (antes era 1 chamada por campo)
-  const tz = Session.getScriptTimeZone();
-  const vals = rg.getValues()[0].map(function (v, i) { return v instanceof Date ? String(converter(cab[i], v, tz)) : String(v); });
-  let mudou = false;
-  Object.keys(campos).forEach(function (k) {
-    const c = cab.indexOf(k);
-    if (c >= 0) { vals[c] = campos[k] === null || campos[k] === undefined ? '' : String(campos[k]); mudou = true; }
-  });
-  if (mudou) { rg.setNumberFormat('@'); rg.setValues([vals]); }
-  return true;
-}
-
-function lerConfig() {
-  const sh = aba('config');
-  const o = {};
-  if (!sh || sh.getLastRow() < 2) return o;
-  sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(function (r) { if (r[0]) o[r[0]] = String(r[1]); });
-  return o;
-}
-
-function salvarConfig(item, valor) {
-  const sh = aba('config');
-  const n = sh.getLastRow();
-  if (n >= 2) {
-    const v = sh.getRange(2, 1, n - 1, 1).getValues();
-    for (let i = 0; i < v.length; i++) if (v[i][0] === item) { sh.getRange(i + 2, 2).setValue(valor); return; }
-  }
-  sh.appendRow([item, valor]);
-}
-
-/** Marca a hora da última alteração: o app usa isso para não reler a planilha à toa. */
-function marcarAlteracao() {
-  try { PropertiesService.getScriptProperties().setProperty('ult', agoraIso()); } catch (err) { }
-}
+/** Avisa que algo mudou. Dentro da trava, quem carimba é a própria trava, no fim. */
+function marcarAlteracao() { if (!NA_TRAVA) carimbar(!Object.keys(MEX).length); }
 
 /* ============================ acesso ============================ */
 function perfil(chave) {
-  if (!chave) return null;
-  const sh = aba('chaves');
-  if (!sh || sh.getLastRow() < 2) return null;
-  const f = sh.getRange(2, 1, sh.getLastRow() - 1, 1).createTextFinder(String(chave).trim().toUpperCase()).matchEntireCell(true).findNext();
-  if (!f) return null;
-  const r = sh.getRange(f.getRow(), 1, 1, 5).getValues()[0];
+  const c = String(chave || '').trim().toUpperCase(); if (!c) return null;
+  const L = linhas('chaves'); let i = 0;
+  while (i < L.length && String(L[i][0]).trim().toUpperCase() !== c) i++;
+  if (i >= L.length) return null;
+  const r = L[i];
   if (String(r[4]).toUpperCase() === 'NÃO' || String(r[4]).toUpperCase() === 'NAO') return null;
   const funcao = normFuncao(r[1], r[2]);
-  return { chave: r[0], papel: GRUPO_FUNCAO[funcao], funcao: funcao, empresa: String(r[2] || ''), responsavel: String(r[3] || ''), linha: f.getRow() };
+  return { chave: r[0], papel: GRUPO_FUNCAO[funcao], funcao: funcao, empresa: String(r[2] || ''), responsavel: String(r[3] || ''), linha: i + 2 };
 }
 
 function publico(p) {
@@ -978,7 +1071,7 @@ function publico(p) {
 }
 
 function marcarUso(p) {
-  try { aba('chaves').getRange(p.linha, 7).setValue(agoraIso()); } catch (err) { }
+  try { aba('chaves').getRange(p.linha, 7).setValue(agoraIso()); } catch (err) { }   // só informação: não muda a versão da aba
 }
 
 /* ============================ utilitários ============================ */
@@ -990,12 +1083,6 @@ function aleatorio(n) {
   let s = '';
   for (let i = 0; i < n; i++) s += A.charAt(Math.floor(Math.random() * A.length));
   return s;
-}
-function comTrava(fn) {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(25000);
-  limparLeituras();   // dentro da trava, lê o que está gravado agora
-  try { fn(); } finally { limparLeituras(); lock.releaseLock(); }
 }
 
 /* ============================ documentos para assinatura (BMD, FF, vistoria) ============================ */
@@ -1037,7 +1124,7 @@ function documentos(p, req) {
   return { ok: true, documentos: L.map(docPublico) };
 }
 function acharObraQualquer(id) {
-  return ler('obras').filter(function (o) { return o.id === id; })[0] || ler('obras_historico').filter(function (o) { return o.id === id; })[0] || null;
+  return achar('obras', id) || achar('obras_historico', id) || null;
 }
 function enviarDocumento(p, req) {
   if (p.papel === 'empreiteira') return { ok: false, erro: 'só a Copel envia documentos para assinatura' };
@@ -1070,7 +1157,7 @@ function enviarDocumento(p, req) {
 /** Encerramento: BMD final + FF + Vistoria juntos; a obra vai para o histórico. */
 function encerramentoDocs(p, req) {
   if (p.papel === 'empreiteira') return { ok: false, erro: 'só a Copel envia documentos para assinatura' };
-  const o = ler('obras').filter(function (x) { return x.id === req.obra; })[0];
+  const o = achar('obras', req.obra);
   if (!o) return { ok: false, erro: 'obra não encontrada ou já encerrada' };
   const D = req.docs || {}; const tipos = [['bmd', 'BMD final'], ['vistoria', 'Vistoria'], ['ff', 'FF']];
   const falta = tipos.filter(function (t) { return !D[t[0]] || !D[t[0]].b64; }).map(function (t) { return t[1]; });
@@ -1131,13 +1218,13 @@ function assinarDocumento(p, req) {
 }
 function removerDocumento(p, req) {
   if (p.papel === 'empreiteira') return { ok: false, erro: 'sem permissão' };
-  const d = ler('documentos').filter(function (x) { return x.id === req.id; })[0];
+  const d = achar('documentos', req.id);
   if (!d) return { ok: false, erro: 'documento não encontrado' };
   if (d.status === 'assinado') return { ok: false, erro: 'documento já assinado não pode ser removido' };
   let ok = false;
   comTrava(function () {
-    const row = buscarLinha('documentos', d.id);
-    if (row) { aba('documentos').deleteRow(row); ok = true; marcarAlteracao(); }
+    ok = apagarLinha('documentos', d.id);
+    if (ok) marcarAlteracao();
   });
   try { DriveApp.getFileById(d.pdfId).setTrashed(true); } catch (e) { }
   return { ok: ok };
@@ -1204,14 +1291,22 @@ function conferirPin(p, id, pin, adiarUso) {
 function aesPendentes() {
   const pend = ler('aes').filter(function (a) { return !a.obra; });
   if (!pend.length) return pend;
-  const porProj = {};
-  ler('obras_historico').concat(ler('obras')).forEach(function (o) { const n = numProjeto(o.projeto); if (n) porProj[n] = o; });
+  const porProj = obrasPorProjeto(pend.map(function (a) { return a.projeto; }));
   const achou = pend.filter(function (a) { return porProj[numProjeto(a.projeto)]; });
   if (achou.length) comTrava(function () {
     achou.forEach(function (a) { vincularAes(a, porProj[numProjeto(a.projeto)]); });
     marcarAlteracao();
   });
   return pend.filter(function (a) { return !porProj[numProjeto(a.projeto)]; });
+}
+/** Obras (ativas e encerradas) destes projetos. Das encerradas lê só o código e o nº do projeto, que são as duas primeiras colunas. */
+function obrasPorProjeto(projetos) {
+  const quer = {}, por = {}; projetos.forEach(function (x) { const n = numProjeto(x); if (n) quer[n] = 1; });
+  const sh = aba('obras_historico'), n = sh ? sh.getLastRow() - 1 : 0;
+  if (n > 0) sh.getRange(2, 1, n, 2).getValues().forEach(function (r) { const k = numProjeto(r[1]); if (r[0] && quer[k]) por[k] = r[0]; });
+  Object.keys(por).forEach(function (k) { por[k] = achar('obras_historico', por[k]); if (!por[k]) delete por[k]; });
+  linhas('obras').forEach(function (r) { const k = numProjeto(r[1]); if (r[0] && quer[k]) por[k] = objeto('obras', r); });
+  return por;
 }
 /** Liga o item da AES à obra e completa na obra o que estiver vazio (nº da AES, PEP, prazo). */
 function vincularAes(a, ob) {
@@ -1221,7 +1316,7 @@ function vincularAes(a, ob) {
   if (!ob.aes) comp.aes = a.aes;
   if (!ob.pep && a.pep) comp.pep = a.pep;
   if (!ob.prazo && a.prazo) comp.prazo = a.prazo;
-  if (Object.keys(comp).length && ler('obras').some(function (o) { return o.id === ob.id; })) { comp.atualizadoEm = agora; atualizarLinha('obras', ob.id, comp); }
+  if (Object.keys(comp).length && buscarLinha('obras', ob.id)) { comp.atualizadoEm = agora; atualizarLinha('obras', ob.id, comp); }
 }
 /** Registra os itens (projetos) de uma AES. Reenviar a mesma AES atualiza os itens, sem duplicar. */
 function registrarAes(p, req) {
@@ -1235,7 +1330,7 @@ function registrarAes(p, req) {
     pdfId = DriveApp.getFolderById(lerConfig().pastaPdfs).createFile(Utilities.newBlob(bytesAes, 'application/pdf', 'AES_' + a.numero + '.pdf')).getId();
   }
   const agora = agoraIso();
-  const obras = ler('obras').concat(ler('obras_historico'));
+  const obras = obrasPorProjeto(a.itens.map(function (it) { return it.projeto; }));
   let novos = 0, atualizados = 0, vinculados = 0, docAes = false;
   comTrava(function () {
     a.itens.forEach(function (it) {
@@ -1245,12 +1340,12 @@ function registrarAes(p, req) {
         prazo: it.prazo || '', us: it.us, custo: it.custo, projeto: String(it.projeto || ''), alteradoEm: agora };
       if (pdfId) campos.pdfId = pdfId;
       // obra do mesmo projeto já empenhada antes da AES: vincula e completa o que estiver vazio
-      const ob = obras.filter(function (o) { return numProjeto(o.projeto) === numProjeto(it.projeto); })[0];
+      const ob = obras[numProjeto(it.projeto)];
       const existente = buscarLinha('aes', id);
       if (existente) { atualizarLinha('aes', id, campos); atualizados++; }
-      else { campos.id = id; campos.criadoPor = p.responsavel || p.chave; campos.criadoEm = agora; campos.obra = ''; anexar('aes', campos); novos++; }
+      else { campos.id = id; campos.criadoPor = req.origem === 'assinaturas' ? 'app de Assinaturas' : p.responsavel || p.chave; campos.criadoEm = agora; campos.obra = ''; anexar('aes', campos); novos++; }
       if (ob) {
-        const lin = ler('aes').filter(function (x) { return x.id === id; })[0];
+        const lin = achar('aes', id);
         if (lin && !lin.obra) { vincularAes(lin, ob); vinculados++; }
       }
     });
@@ -1273,15 +1368,65 @@ function removerAes(p, req) {
   if (p.papel !== 'gestor') return { ok: false, erro: 'sem permissão' };
   let n = 0;
   comTrava(function () {
-    const sh = aba('aes'); const L = ler('aes');
+    const L = ler('aes');
     for (let i = L.length - 1; i >= 0; i--) {
       if (L[i].aes === String(req.aes) && !L[i].obra && (!req.item || String(L[i].item) === String(req.item))) {
-        const row = buscarLinha('aes', L[i].id); if (row) { sh.deleteRow(row); n++; }
+        if (apagarLinha('aes', L[i].id)) n++;
       }
+    }
+    if (n && assinaturasLigado()) {   // veio da ligação: sem anotar, entraria de novo sozinha
+      const L = String(lerConfig().aesDispensadas || '').split(/[,;\s]+/).filter(Boolean); if (L.indexOf(String(req.aes)) < 0) salvarConfig('aesDispensadas', L.concat([String(req.aes)]).slice(-300).join(', '));
     }
     if (n) marcarAlteracao();
   });
   return { ok: true, removidos: n };
+}
+
+/* ============================ ligação com o app de Assinaturas ============================
+ * A AES que chega lá para a empreiteira assinar entra aqui sozinha, sem enviar duas vezes. Este servidor só pergunta o que há de
+ * novo; quem lê o PDF é o navegador do gestor, em segundo plano. Na aba config: urlAssinaturas e chaveAssinaturas (menu "Ligar ao
+ * app de Assinaturas"). A resposta fica 5 min guardada, para dez pessoas abrindo o app não virarem dez perguntas. */
+function assinaturasLigado() { const c = lerConfig(); return !!(c.urlAssinaturas && c.chaveAssinaturas); }
+function pedirAssinaturas(corpo) {
+  const c = lerConfig(), r = UrlFetchApp.fetch(String(c.urlAssinaturas).trim(), { method: 'post', contentType: 'application/json', payload: JSON.stringify(Object.assign({ chave: String(c.chaveAssinaturas).trim() }, corpo)), muteHttpExceptions: true });
+  let j = null; try { j = JSON.parse(r.getContentText()); } catch (e) { }
+  if (!j) throw new Error('o app de Assinaturas não respondeu direito (' + r.getResponseCode() + '): confira o endereço, que termina em /exec');
+  if (!j.ok) throw new Error('app de Assinaturas: ' + (j.erro || 'erro'));
+  return j;
+}
+function novidadesAssinaturas(p, req) {
+  if (p.papel === 'empreiteira') return { ok: false, erro: 'sem permissão' };
+  if (!assinaturasLigado()) return { ok: true, ligado: false, aes: [], docs: [] };
+  const c = CacheService.getScriptCache(), k = 'lig|' + verMex('config'); let j = null;
+  if (!req.agora) { try { j = JSON.parse(c.get(k) || 'null'); } catch (e) { } }
+  if (!j) {
+    const projs = {}; linhas('obras').forEach(function (r) { const n = numProjeto(r[1]); if (r[0] && n) projs[n] = 1; });
+    j = pedirAssinaturas({ acao: 'paraObras', desde: String(lerConfig().aesDesde || ''), projetos: Object.keys(projs) });
+    try { c.put(k, JSON.stringify(j), 300); } catch (e) { }   // acima de 100 KB não guarda: pergunta de novo na próxima
+  }
+  // já registrada aqui, ou dispensada pelo gestor (botão Remover)
+  const tem = {}, iA = ABAS.aes.indexOf('aes'); linhas('aes').forEach(function (r) { tem[semZero(r[iA])] = 1; });
+  String(lerConfig().aesDispensadas || '').split(/[,;\s]+/).forEach(function (n) { if (n) tem[semZero(n)] = 1; });
+  return { ok: true, ligado: true, docs: j.docs || [], aes: p.papel === 'gestor' ? (j.aes || []).filter(function (a) { return a.numero && !tem[semZero(a.numero)]; }) : [] };
+}
+const semZero = function (n) { return String(n || '').replace(/\D/g, '').replace(/^0+/, ''); };
+function aesLigada(p, req) {
+  if (p.papel !== 'gestor') return { ok: false, erro: 'só o gestor registra AES' };
+  if (!assinaturasLigado()) return { ok: false, erro: 'o app de Assinaturas não está ligado' };
+  const j = pedirAssinaturas({ acao: 'aesPdf', id: String(req.id || '') });
+  return { ok: true, nome: j.nome, b64: j.b64 };
+}
+/** Menu da planilha: guarda o endereço e o código, testa e mostra o que encontrou. */
+function ligarAssinaturas() {
+  const ui = SpreadsheetApp.getUi(); limparLeituras();
+  const a = ui.prompt('Ligar ao app de Assinaturas (1 de 2)', 'Endereço do app de Assinaturas (termina em /exec). Na planilha dele, o menu Assinaturas > Ligar ao app de Obras mostra o endereço e o código.', ui.ButtonSet.OK_CANCEL);
+  if (a.getSelectedButton() !== ui.Button.OK) return;
+  const b = ui.prompt('Ligar ao app de Assinaturas (2 de 2)', 'Código da ligação', ui.ButtonSet.OK_CANCEL);
+  if (b.getSelectedButton() !== ui.Button.OK) return;
+  salvarConfig('urlAssinaturas', a.getResponseText().trim()); salvarConfig('chaveAssinaturas', b.getResponseText().trim().toUpperCase());
+  let tx; try { const j = pedirAssinaturas({ acao: 'paraObras', desde: '', projetos: [] }); tx = 'Ligado. O app de Assinaturas tem ' + j.aes.length + ' AES. As que ainda não estão aqui entram quando um gestor abrir o app.'; }
+  catch (e) { tx = 'Não deu certo: ' + e.message; }
+  ui.alert('Ligar ao app de Assinaturas', tx, ui.ButtonSet.OK);
 }
 
 /* ============================ armazenamento (Drive da conta + células da planilha) ============================ */
@@ -1306,12 +1451,11 @@ function listaEncarregados(empresa) {
   return L.sort();
 }
 /** PDEs que interessam às telas iniciais: pendentes de análise/correção e os de hoje em diante (com folga de 3 dias). */
+const cortePdes = function () { return new Date(Date.now() - 3 * 864e5 - 3 * 36e5).toISOString().slice(0, 10); };
+const pdeRecente = function (d, corte) { return d.status !== 'cancelado' && (d.status === 'solicitado' || d.status === 'devolvido' || String(d.data || '') >= corte); };
 function pdesRecentes(p) {
-  const corte = new Date(Date.now() - 3 * 864e5 - 3 * 36e5).toISOString().slice(0, 10);
-  return pdesVisiveis(p).filter(function (d) {
-    if (d.status === 'cancelado') return false;
-    return d.status === 'solicitado' || d.status === 'devolvido' || String(d.data || '') >= corte;
-  }).map(pdePublico);
+  const corte = cortePdes();
+  return pdesVisiveis(p).filter(function (d) { return pdeRecente(d, corte); }).map(pdePublico);
 }
 function listaFiscais() {
   const vistos = {}; const L = [];
@@ -1346,7 +1490,7 @@ function solicitarPde(p, req) {
   const copel = p.papel !== 'empreiteira';
   // a Copel (fiscalização/manutenção) também pode pedir DEC voluntário; PDE e PLV continuam com a empreiteira
   if (copel && d.tipo !== 'DEC Voluntário') return { ok: false, erro: 'pela Copel só dá para pedir DEC voluntário; PDE e PLV são pedidos pela empreiteira' };
-  const o = ler('obras').filter(function (x) { return x.id === d.obra; })[0];
+  const o = achar('obras', d.obra);
   if (!o) return { ok: false, erro: 'obra não encontrada ou já encerrada' };
   if (!copel && norm(o.empreiteira) !== norm(p.empresa)) return { ok: false, erro: 'esta obra não é da sua empresa' };
   if (copel && !d.fiscal) d.fiscal = p.responsavel || '';
@@ -1373,7 +1517,7 @@ function solicitarPde(p, req) {
   if (numCopel) Object.assign(campos, { status: 'aprovado', numeroPde: numCopel, analisadoEm: agora, analisadoPor: p.responsavel || p.papel });
   let id = d.id, ok = false, erro = 'pedido já aprovado não pode ser alterado';
   comTrava(function () {
-    const atual = id ? ler('pde').filter(function (x) { return x.id === id; })[0] : null;
+    const atual = id ? achar('pde', id) : null;
     if (atual) {   // correção de um pedido devolvido
       if (atual.status === 'aprovado') return;
       if (!copel && norm(atual.empreiteira) !== norm(p.empresa)) { erro = 'pedido de outra empresa'; return; }
@@ -1390,7 +1534,7 @@ function solicitarPde(p, req) {
 }
 function analisarPde(p, req) {
   if (p.papel === 'empreiteira') return { ok: false, erro: 'quem analisa o pedido é o fiscal' };
-  const d = ler('pde').filter(function (x) { return x.id === req.id; })[0];
+  const d = achar('pde', req.id);
   if (!d) return { ok: false, erro: 'pedido não encontrado' };
   if (d.status === 'cancelado') return { ok: false, erro: 'pedido cancelado pela empreiteira' };
   if (d.status === 'devolvido') return { ok: false, erro: 'pedido devolvido: aguarde a empreiteira corrigir e reenviar' };
@@ -1528,7 +1672,7 @@ function pastaRede() {
 function gravarRede(p, req) {
   if (p.papel !== 'gestor') return { ok: false, erro: 'sem permissão' };
   const r = req.rede || {};
-  const o = ler('obras').filter(function (x) { return x.id === req.id; })[0];
+  const o = achar('obras', req.id);
   if (!o) return { ok: false, erro: 'obra não encontrada' };
   let ant = null; try { ant = o.rede ? JSON.parse(o.rede) : null; } catch (e) { }
   const arq = pastaRede().createFile(Utilities.newBlob(JSON.stringify(r), 'application/json', 'rede_' + o.projeto + '.json'));
@@ -1560,7 +1704,7 @@ function redeObra(p, req) {
  *  A ponte não substitui pelo encaixe automático; só refaz a rede de 1 km em volta desses postes. */
 function encaixarProjeto(p, req) {
   if (p.papel === 'empreiteira') return { ok: false, erro: 'só a Copel encaixa o projeto no mapa' };
-  const o = ler('obras').filter(function (x) { return x.id === req.id; })[0];
+  const o = achar('obras', req.id);
   if (!o) return { ok: false, erro: 'obra não encontrada' };
   if (req.desfazer) {
     comTrava(function () { atualizarLinha('obras', o.id, { projGeo: '', atualizadoEm: agoraIso() }); marcarAlteracao(); });
@@ -1589,7 +1733,7 @@ function encaixarProjeto(p, req) {
  *  Só troca o que o poste diz que é para fazer: posição, modificações e registros ficam como estão. */
 function relerEstruturas(p, req) {
   if (p.papel === 'empreiteira') return { ok: false, erro: 'só a Copel relê o projeto' };
-  const o = ler('obras').filter(function (x) { return x.id === req.id; })[0];
+  const o = achar('obras', req.id);
   if (!o) return { ok: false, erro: 'obra não encontrada' };
   let postes = []; try { postes = JSON.parse(o.postes || '[]'); } catch (e) { }
   const E = req.est || {}; let n = 0;
@@ -1662,7 +1806,7 @@ function pdfObra(p, req) {
 }
 function atualizarPlantas(p, req) {
   if (p.papel !== 'gestor') return { ok: false, erro: 'só o gestor pode alterar a obra' };
-  const o = ler('obras').filter(function (x) { return x.id === req.id; })[0];
+  const o = achar('obras', req.id);
   if (!o) return { ok: false, erro: 'obra não encontrada ou já encerrada' };
   let folhas = []; try { folhas = o.folhas ? JSON.parse(o.folhas) : []; } catch (e) { }
   const pasta = DriveApp.getFolderById(lerConfig().pastaPlantas);
@@ -1716,18 +1860,16 @@ function criarEncarregado(p, req) {
 }
 function ativarEncarregado(p, req) {
   if (!podeGerirEquipe(p)) return { ok: false, erro: 'sem permissão' };
-  const sh = aba('chaves'); const L = ler('chaves');
   const alvo = String(req.alvo || '').trim();   // o código do encarregado ("chave" é sempre a de quem pede)
-  const i = L.findIndex(function (r) { return r.chave === alvo; });
-  if (i < 0) return { ok: false, erro: 'acesso não encontrado' };
-  const r = L[i];
+  const r = achar('chaves', alvo);
+  if (!r) return { ok: false, erro: 'acesso não encontrado' };
   if (normFuncao(r.papel, r.empresa) !== 'encarregado' || (p.papel !== 'gestor' && norm(r.empresa) !== norm(p.empresa))) return { ok: false, erro: 'este acesso não é de um encarregado da sua empresa' };
-  comTrava(function () { sh.getRange(i + 2, ABAS.chaves.indexOf('ativa') + 1).setValue(req.ativo ? 'SIM' : 'NÃO'); marcarAlteracao(); });
+  comTrava(function () { atualizarLinha('chaves', alvo, { ativa: req.ativo ? 'SIM' : 'NÃO' }); marcarAlteracao(); });
   return { ok: true };
 }
 function despacharObra(p, req) {
   if (!podeGerirEquipe(p)) return { ok: false, erro: 'só o dono ou o supervisor da empreiteira despacha obras' };
-  const o = ler('obras').filter(function (x) { return x.id === req.id; })[0];
+  const o = achar('obras', req.id);
   if (!o) return { ok: false, erro: 'obra não encontrada' };
   if (p.papel !== 'gestor' && norm(o.empreiteira) !== norm(p.empresa)) return { ok: false, erro: 'esta obra não é da sua empresa' };
   const nome = String(req.encarregado || '').trim();
@@ -1840,7 +1982,7 @@ function buscarBdo() {
       const m = JSON.stringify(od).match(/\d{7}/g) || [];
       const oObra = m.map(function (n) { return porProj[n]; }).filter(Boolean)[0] || null;
       const idObra = idDO(od); if (!idObra) return;
-      let rels = [];
+      let rels = []; const entram = [], mudam = [];
       try { rels = listaDO(getDO(t.token, 'obras/' + idObra + '/relatorios', { limite: 15, ordem: 'desc' })); } catch (e) { erros.push('obra ' + idObra + ': ' + e.message); return; }
       rels.forEach(function (r) {
         const idRel = idDO(r); if (!idRel) return;
@@ -1852,18 +1994,18 @@ function buscarBdo() {
         if (det && det.data && typeof det.data === 'object' && !Array.isArray(det.data)) det = det.data;
         let o = obraDoRel(det, r, oObra);
         if (o && t.empresa && norm(o.empreiteira) !== norm(t.empresa)) o = null;
-        if (!o) { if (ant && ant.obra) comTrava(function () { atualizarLinha('bdo', id, { obra: '', projeto: '', status: st, alteradoEm: agoraIso() }); }); return; }   // ligado errado antes: sai da obra
+        if (!o) { if (ant && ant.obra) mudam.push([id, { obra: '', projeto: '', status: st, alteradoEm: agoraIso() }]); return; }   // ligado errado antes: sai da obra
         ligadasSet[o.id] = 1;
         const data = String(det.data || det.dataRelatorio || det.date || r.data || r.dataRelatorio || '').slice(0, 10);
         const linha = { id: id, obra: o.id, projeto: o.projeto, obraDO: idObra, data: data, numero: String(det.numero || r.numero || ''), status: st,
           resumo: JSON.stringify(resumoBdo(det)), empreiteira: o.empreiteira, buscadoEm: agoraIso(), alteradoEm: agoraIso() };
-        comTrava(function () { if (ant) atualizarLinha('bdo', id, linha); else anexar('bdo', linha); });
+        if (ant) mudam.push([id, linha]); else entram.push(linha);
         ja[id] = linha; novos++;
       });
+      if (entram.length || mudam.length) comTrava(function () { anexarVarios('bdo', entram); mudam.forEach(function (m) { atualizarLinha('bdo', m[0], m[1]); }); });
     });
   });
   const ligadas = Object.keys(ligadasSet).length;
-  if (novos) marcarAlteracao();
   salvarConfig('bdoUltimaBusca', agoraIso() + ' · ' + ligadas + ' obra(s) ligada(s) · ' + novos + ' relatório(s) novo(s)' + (erros.length ? ' · erros: ' + erros.slice(0, 3).join(' | ') : ''));
   const ok = !erros.length || novos > 0;
   return { ok: ok, erro: ok ? '' : erros.slice(0, 3).join(' | '), ligadas: ligadas, novos: novos, erros: erros };
@@ -1899,16 +2041,16 @@ function ligarBdoAutomatico() {
   return r;
 }
 function bdoVisiveis(p, idsObras) {
-  if (!aba('bdo')) return [];
   const ids = {}; (idsObras || []).forEach(function (i) { ids[i] = 1; });
   const porObra = {};
   ler('bdo').filter(function (b) { return ids[b.obra] && (p.papel !== 'empreiteira' || norm(b.empreiteira) === norm(p.empresa)); })
     .sort(function (a, b) { return String(b.data).localeCompare(String(a.data)); })
     .forEach(function (b) { (porObra[b.obra] = porObra[b.obra] || []).length < 10 && porObra[b.obra].push(b); });
   const out = [];
-  Object.keys(porObra).forEach(function (k) { porObra[k].forEach(function (b) { let r = {}; try { r = JSON.parse(b.resumo || '{}'); } catch (e) { } out.push({ id: b.id, obra: b.obra, obraDO: b.obraDO, data: b.data, numero: b.numero, status: b.status, resumo: r }); }); });
+  Object.keys(porObra).forEach(function (k) { porObra[k].forEach(function (b) { out.push(bdoPublico(b)); }); });
   return out;
 }
+function bdoPublico(b) { let r = {}; try { r = JSON.parse(b.resumo || '{}'); } catch (e) { } return { id: b.id, obra: b.obra, obraDO: b.obraDO, data: b.data, numero: b.numero, status: b.status, resumo: r }; }
 
 /* ===================== anexos da obra ===================== */
 function pastaAnexos() {
@@ -1923,7 +2065,6 @@ function anxPublico(a) {
     enviadoPor: a.enviadoPor, empresa: a.empresa, enviadoEm: a.enviadoEm };
 }
 function anexosVisiveis(p, idsObras) {
-  if (!aba('anexos')) return [];
   const ids = {}; (idsObras || []).forEach(function (i) { ids[i] = 1; });
   return ler('anexos').filter(function (a) {
     return ids[a.obra] && a.removido !== 'SIM' && (p.papel !== 'empreiteira' || norm(a.empreiteira) === norm(p.empresa));
@@ -1964,8 +2105,8 @@ function enviarAnexo(p, req) {
   return { ok: true, id: id };
 }
 function anexoDe(p, id) {
-  const a = aba('anexos') ? ler('anexos').filter(function (x) { return x.id === id && x.removido !== 'SIM'; })[0] : null;
-  if (!a) return null;
+  const a = achar('anexos', id);
+  if (!a || a.removido === 'SIM') return null;
   if (p.papel === 'empreiteira' && norm(a.empreiteira) !== norm(p.empresa)) return null;
   return a;
 }
@@ -1995,7 +2136,6 @@ function modPublico(m) {
     analisadoEm: m.analisadoEm, analisadoPor: m.analisadoPor };
 }
 function modsVisiveis(p, idsObras) {
-  if (!aba('modificacoes')) return [];
   const ids = {}; (idsObras || []).forEach(function (i) { ids[i] = 1; });
   return ler('modificacoes').filter(function (m) {
     if (!ids[m.obra] || m.status === 'cancelada') return false;
@@ -2003,7 +2143,7 @@ function modsVisiveis(p, idsObras) {
   }).map(modPublico);
 }
 function proporModificacao(p, req) {
-  const obra = ler('obras').filter(function (o) { return o.id === req.obra; })[0];
+  const obra = achar('obras', req.obra);
   if (!obra) return { ok: false, erro: 'obra não encontrada ou já concluída' };
   if (p.papel === 'empreiteira' && norm(obra.empreiteira) !== norm(p.empresa)) return { ok: false, erro: 'esta obra não é da sua empresa' };
   let postes = []; try { postes = JSON.parse(obra.postes || '[]'); } catch (err) { }
@@ -2048,7 +2188,7 @@ function proporModificacao(p, req) {
 }
 function analisarModificacao(p, req) {
   if (p.papel !== 'gestor' && p.papel !== 'fiscal') return { ok: false, erro: 'só o fiscal ou o gestor da Copel pode analisar a modificação' };
-  const m = ler('modificacoes').filter(function (x) { return x.id === req.id; })[0];
+  const m = achar('modificacoes', req.id);
   if (!m) return { ok: false, erro: 'modificação não encontrada' };
   if (m.status !== 'proposta') return { ok: false, erro: 'esta modificação já foi ' + m.status };
   const aprovar = req.decisao === 'aprovar', motivo = String(req.motivo || '').trim();
@@ -2062,7 +2202,7 @@ function analisarModificacao(p, req) {
   return erro ? { ok: false, erro: erro } : { ok: true };
 }
 function cancelarModificacao(p, req) {
-  const m = ler('modificacoes').filter(function (x) { return x.id === req.id; })[0];
+  const m = achar('modificacoes', req.id);
   if (!m) return { ok: false, erro: 'modificação não encontrada' };
   if (m.status !== 'proposta') return { ok: false, erro: 'só dá para cancelar enquanto aguarda análise' };
   if (p.papel === 'empreiteira' && norm(m.empreiteira) !== norm(p.empresa)) return { ok: false, erro: 'esta modificação não é da sua empresa' };
@@ -2086,15 +2226,15 @@ function reaplicarModsGeo(postes, pg) {
 }
 
 function aplicarModificacao(obraId, itens, modId) {
-  const o = ler('obras').filter(function (x) { return x.id === obraId; })[0];
+  const o = achar('obras', obraId);
   if (!o) return 'obra não encontrada ou já concluída';
   let postes = [], pg = null;
   try { postes = JSON.parse(o.postes || '[]'); } catch (err) { }
   try { pg = o.projGeo ? JSON.parse(o.projGeo) : null; } catch (err) { pg = null; }
-  const achar = function (n) { return postes.filter(function (pp) { return pp && !pp.sup && String(pp.n) === String(n); })[0]; };
+  const acharPoste = function (n) { return postes.filter(function (pp) { return pp && !pp.sup && String(pp.n) === String(n); })[0]; };
   const geoIdx = function (n) { return pg && pg.postes ? pg.postes.findIndex(function (q) { return String(q[0]) === String(n); }) : -1; };
   for (let i = 0; i < itens.length; i++) {
-    const it = itens[i], pp = it.tipo === 'acrescentar' ? null : achar(it.poste);
+    const it = itens[i], pp = it.tipo === 'acrescentar' ? null : acharPoste(it.poste);
     if (it.tipo !== 'acrescentar' && !pp) return 'o poste ' + it.poste + ' não está mais no projeto (outra modificação já mexeu nele)';
     if (it.tipo === 'suprimir') {
       pp.sup = modId;
@@ -2149,7 +2289,7 @@ function _zerarBase(opts) {
       relato.push(k + ': ' + ap + ' arquivo(s) para a lixeira');
     } catch (e) { relato.push(k + ': ERRO ' + e); }
   });
-  try { PropertiesService.getScriptProperties().setProperty('ult', new Date().toISOString()); } catch (e) { }
+  limparLeituras(); carimbar(true);
   Logger.log(relato.join('\n'));
   return relato.join(' | ');
 }
