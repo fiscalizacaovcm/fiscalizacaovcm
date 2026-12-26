@@ -1,0 +1,20 @@
+{
+ "versao": "2.3.0-1bf9c225",
+ "libs": {
+  "pdf": "5b5799e6f8c6",
+  "pdfw": "feabdf309770",
+  "pdflib": "0f9a5cad0794",
+  "jsqr": "15e97668df52",
+  "leaflet": "db49d009c841",
+  "municipios": "9bf262737d7e",
+  "three": "8a5f7249903b"
+ },
+ "divisoes": [
+  {
+   "pref": "CEP",
+   "sigla": "VCMCEP",
+   "url": "https://script.google.com/macros/s/AKfycbz8ofjj1w-JkYcb0A10_SeKOAvXMQQOA1y2NH7KoGzw_vRglIAKY2epNgfEuTUiotemWA/exec",
+   "link": "https://fiscalizacaovcm.github.io/fiscalizacaovcm/"
+  }
+ ]
+}
