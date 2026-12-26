@@ -11,7 +11,7 @@ body:has(.login) #devpn{right:auto;left:16px;top:auto;bottom:64px}@media(max-wid
 #devpn.on{display:block}#devpn h4{margin:16px 0 6px;font-size:15.5px}#devpn h4:first-child{margin-top:0}
 #devpn ul{margin:0;padding-left:18px}#devpn li{margin:3px 0}
 #devpn .k{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:#f5f5f4;border:0;border-radius:8px;padding:9px 11px;margin:3px 0;cursor:pointer;font:inherit;color:inherit}
-#devpn .k b{font-size:14px}#devpn .k span{color:#5d5f60;font-size:13.5px}
+#devpn .k.on{background:#1e1e1c;color:#fff}#devpn .k.on span{color:#ffffffc0}#devpn .k b{font-size:14.5px}#devpn .k span{color:#5d5f60;font-size:13.5px}
 #devpn .rz{margin-top:12px;width:100%;background:#fee2e2;color:#991b1b;border:0;border-radius:8px;padding:9px;font-weight:700;cursor:pointer}
 #devpn .nt{color:#5d5f60;font-size:13px;margin-top:8px}`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
@@ -26,8 +26,13 @@ body:has(.login) #devpn{right:auto;left:16px;top:auto;bottom:64px}@media(max-wid
   async function montar() {
     let M = { versao: '', mudancas: [] }; try { M = await (await fetch('./dev/mudancas.json', { cache: 'no-store' })).json() } catch (e) { }
     await DEV.pronto;
+    const PAPEL = { gestor: 'gestão', 'supervisor empreiteira': 'supervisão', 'dono empreiteira': 'dono', empreiteira: 'código geral da empreiteira' };
+    const ETAPAS = [['Só Obras', 'próxima etapa', []], ['Obras e Campo', 'fotos e aprovação', ['campo']], ['Mais PDE e PLV', 'desligamentos', ['campo', 'pde']], ['Tudo ligado', 'medição e modificação', ['campo', 'pde', 'medicao', 'mods']]];
+    const cfg = (DEV.sheet('config') || []).find(r => r[0] === 'modulos'); let ligados = ['campo', 'pde', 'medicao', 'mods']; try { const M = JSON.parse(cfg[1]); ligados = ligados.filter(k => M[k] === 'todas') } catch (e) { }
+    const agora = ETAPAS.findIndex(e => e[2].join() === ligados.join());
     const ch = (DEV.sheet('chaves') || []).slice(1).filter(r => r[0] && String(r[4] || 'SIM').toUpperCase() !== 'NÃO');
-    pn.innerHTML = `<h4>Entrar como</h4>${ch.map(r => `<button class="k" type="button" data-c="${esc(r[0])}"><b>${esc(r[0])}</b><span>${esc(r[3] || r[2] || '')} · ${esc(r[1])}${r[2] && r[3] ? ' · ' + esc(r[2]) : ''}</span></button>`).join('')}
+    pn.innerHTML = `<h4>Entrar como</h4>${ch.map(r => `<button class="k" type="button" data-c="${esc(r[0])}"><b>${esc(r[3] || r[2] || r[0])}</b><span>${esc(PAPEL[r[1]] || r[1])}${r[2] && r[3] ? ', ' + esc(r[2]) : ''}</span></button>`).join('')}
+      <h4>Ver como fica em cada etapa</h4><p class="nt" style="margin:0 0 6px">Liga só os módulos daquela etapa e recarrega. É a mesma chave que o gestor tem em Conta.</p>${ETAPAS.map(([n, d, m], i) => `<button class="k${i === agora ? ' on' : ''}" type="button" data-et="${i}"><b>${n}</b><span>${i === agora ? 'você está aqui' : d}</span></button>`).join('')}
       <h4>O que mudou na ${esc(M.versao)}</h4><ul>${(M.mudancas || []).slice(0, 14).map(m => `<li>${esc(m)}</li>`).join('')}</ul>
       <h4>Rede Copel (ponte)</h4>
       <div class="nt" style="margin-top:0">As obras de teste já vêm com a rede. Para obras que você empenhar aqui: 1) copie o pedido; 2) no PC da Copel rode <b>python ponte.py --dev</b> na pasta da ponte; 3) importe o arquivo <b>resposta_dev.json</b> que ela gerar.</div>
@@ -37,12 +42,15 @@ body:has(.login) #devpn{right:auto;left:16px;top:auto;bottom:64px}@media(max-wid
       <details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;font-weight:700">Situação de cada obra</summary><ul id="devdiag" style="font-size:12px;padding-left:16px"></ul></details>
       <button class="rz" type="button" id="devrz">Reiniciar os dados de teste</button>
       <div class="nt">Ambiente só de testes: roda o servidor de verdade dentro do navegador, com planilha e Drive simulados. Os dados ficam só neste navegador. A rede Copel (chave, mapa) vem dos dados de teste de Ventania, sem a ponte.</div>`;
+    pn.querySelectorAll('[data-et]').forEach(b => b.onclick = () => {
+      const m = {}; ETAPAS[+b.dataset.et][2].forEach(k => m[k] = 'todas'); b.querySelector('span').textContent = 'abrindo…'; DEV.api('salvarModulos', { modulos: m }); setTimeout(() => { location.hash = '#inicio'; location.reload() }, 900);
+    });
     pn.querySelectorAll('[data-c]').forEach(b => b.onclick = () => {
       try { sessionStorage.setItem('devLogin', b.dataset.c); Object.keys(localStorage).filter(k => k.startsWith('desenvolvimento:')).forEach(k => localStorage.removeItem(k)) } catch (e) { }
       location.hash = ''; location.reload();
     });
-    try { pn.querySelector('#devdiag').innerHTML = DEV.diagnostico().map(o => `<li><b>${esc(o.projeto)}</b> · <span style="color:${o.ok ? '#15803d' : o.falta ? '#b91c1c' : '#92400e'}">${esc(o.tx)}</span></li>`).join('') || '<li>nenhuma obra ativa</li>' } catch (e) { console.warn(e) }
-    try { const p0 = DEV.pedidoPonte(); pn.querySelector('#devpedn').textContent = `${p0.rede.length} obra(s) para a rede · ${p0.chave.length + p0.semChave.length ? p0.semChave.length + ' sem chave' : 'nenhuma sem chave'}` } catch (e) { }
+    try { pn.querySelector('#devdiag').innerHTML = DEV.diagnostico().map(o => `<li><b>${esc(o.projeto)}</b> <span style="color:${o.ok ? '#15803d' : o.falta ? '#b91c1c' : '#92400e'}">${esc(o.tx)}</span></li>`).join('') || '<li>nenhuma obra ativa</li>' } catch (e) { console.warn(e) }
+    try { const p0 = DEV.pedidoPonte(); pn.querySelector('#devpedn').textContent = `${p0.rede.length} obra(s) para a rede, ${p0.chave.length + p0.semChave.length ? p0.semChave.length + ' sem chave' : 'nenhuma sem chave'}` } catch (e) { }
     pn.querySelector('#devped').onclick = async () => {
       const msg = pn.querySelector('#devpmsg');
       try { const p = DEV.pedidoPonte(); await navigator.clipboard.writeText(JSON.stringify(p)); msg.textContent = p.rede.length || p.semChave.length ? `Pedido copiado (${p.rede.length} obra(s) para a rede). Agora rode python ponte.py --dev no PC da Copel.` : 'Pedido copiado, mas não há nenhuma obra para a ponte: veja "Situação de cada obra".' }
@@ -53,7 +61,7 @@ body:has(.login) #devpn{right:auto;left:16px;top:auto;bottom:64px}@media(max-wid
       try {
         const R = DEV.respostaPonte(JSON.parse(await f.text()));
         if (!R.itens) { msg.innerHTML = '<b style="color:#b91c1c">O arquivo veio vazio:</b> a ponte não achou nenhuma obra para processar. Abra "Situação de cada obra" abaixo para ver o motivo de cada uma.'; e.target.value = ''; pn.querySelector('details').open = true; return }
-        msg.textContent = `Gravado: rede de ${R.rede} obra(s), chave de ${R.chave}${R.erros.length ? ' · ' + R.erros.length + ' erro(s): ' + R.erros.slice(0, 3).join('; ') : ''}. Recarregando…`; setTimeout(() => location.reload(), 1500)
+        msg.textContent = `Gravado: rede de ${R.rede} obra(s), chave de ${R.chave}${R.erros.length ? ', ' + R.erros.length + ' erro(s): ' + R.erros.slice(0, 3).join('; ') : ''}. Recarregando…`; setTimeout(() => location.reload(), 1500)
       }
       catch (err) { msg.textContent = 'Erro: ' + err.message }
     };
