@@ -67,6 +67,8 @@ function somarUteis(iso, n, extras) {
   while (falta > 0) { d = new Date(d.getTime() + passo * 864e5); if (diaUtil(isoUTC(d), extras)) falta--; }
   return isoUTC(d);
 }
+/** Dia daqui de um horário gravado em UTC (pedido feito às 22 h ainda é do mesmo dia). */
+function diaLocal(iso) { const t = String(iso || ''); if (!/T/.test(t)) return t.slice(0, 10); const d = new Date(t); return isNaN(d) ? t.slice(0, 10) : Utilities.formatDate(d, Session.getScriptTimeZone() || 'America/Sao_Paulo', 'yyyy-MM-dd'); }
 function hojeLocal() { return Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'America/Sao_Paulo', 'yyyy-MM-dd'); }
 /** Primeira data permitida para o tipo, contando a partir de uma data-base (aaaa-mm-dd). */
 function dataMinimaPde(tipo, base, P) {
@@ -1371,7 +1373,7 @@ function analisarPde(p, req) {
     // desligamento complexo (classificado pelo sistema de programação): 15 dias úteis contados do pedido
     const complexo = !!req.complexo && d.tipo === 'PDE';
     if (complexo) {
-      const P = prazosPde(), base = String(d.solicitadoEm || '').slice(0, 10) || hojeLocal(), min = somarUteis(base, P.prazoComplexo, P.feriadosExtras);
+      const P = prazosPde(), base = diaLocal(d.solicitadoEm) || hojeLocal(), min = somarUteis(base, P.prazoComplexo, P.feriadosExtras);
       if (String(d.data) < min) return { ok: false, codigo: 'prazo', dataMinima: min, erro: 'desligamento complexo precisa de ' + P.prazoComplexo + ' dias úteis: a data teria de ser a partir de ' + dBRs(min) + '. Devolva pedindo nova data.' };
     }
     campos = { status: 'aprovado', numeroPde: num, complexo: complexo ? 'sim' : '', motivo: '', analisadoEm: agora, analisadoPor: p.responsavel || p.papel, alteradoEm: agora };
@@ -1685,7 +1687,8 @@ function criarEncarregado(p, req) {
 function ativarEncarregado(p, req) {
   if (!podeGerirEquipe(p)) return { ok: false, erro: 'sem permissão' };
   const sh = aba('chaves'); const L = ler('chaves');
-  const i = L.findIndex(function (r) { return r.chave === req.chave; });
+  const alvo = String(req.alvo || '').trim();   // o código do encarregado ("chave" é sempre a de quem pede)
+  const i = L.findIndex(function (r) { return r.chave === alvo; });
   if (i < 0) return { ok: false, erro: 'acesso não encontrado' };
   const r = L[i];
   if (normFuncao(r.papel, r.empresa) !== 'encarregado' || (p.papel !== 'gestor' && norm(r.empresa) !== norm(p.empresa))) return { ok: false, erro: 'este acesso não é de um encarregado da sua empresa' };

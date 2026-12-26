@@ -39,7 +39,9 @@ const hoje = () => { const d = new Date(); return d.getFullYear() + '-' + String
 /** Data local daqui a n dias (YYYY-MM-DD). */
 const diaMais = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') };
 const amanha = () => diaMais(1);
-const dBR = s => { if (!s) return '—'; const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : s };
+/** Dia local de um valor gravado: data pura (aaaa-mm-dd) fica como está; horário em UTC vira o dia daqui (depois das 21 h o dia UTC já é o seguinte). */
+const diaLocal = v => { const t = String(v || ''); if (t.length <= 10 || !/T/.test(t)) return t.slice(0, 10); const d = new Date(t); return isNaN(d) ? t.slice(0, 10) : d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') };
+const dBR = s => { if (!s) return '—'; const m = diaLocal(s).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : s };
 const dtBR = iso => { if (!iso) return ''; const d = new Date(iso); if (isNaN(d)) return ''; return d.toLocaleDateString('pt-BR') + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) };
 const diasAte = s => { if (!s) return null; const a = new Date(s + 'T12:00:00'), b = new Date(hoje() + 'T12:00:00'); return Math.round((a - b) / 864e5) };
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : (Date.now().toString(36) + Math.random().toString(36).slice(2, 10)));
@@ -91,7 +93,7 @@ const IDB = {
 async function api(sess, acao, dados = {}) {
   let r;
   try {
-    r = await fetch(sess.url, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ acao, chave: sess.chave }, dados)) });
+    r = await fetch(sess.url, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({}, dados, { acao, chave: sess.chave })) });
   } catch (e) { const er = new Error('sem conexão'); er.rede = true; throw er }
   if (!r.ok) { const er = new Error('servidor respondeu ' + r.status); er.rede = r.status >= 500; throw er }
   let j; try { j = await r.json() } catch (e) { const er = new Error('resposta inválida do servidor'); er.rede = true; throw er }
@@ -150,6 +152,15 @@ function montar() {
     if (Array.isArray(raw.empreiteiras)) S.emps[s.pref] = raw.empreiteiras;
   }
   S.obras = obras; S.regs = regs;
+  completarMunicipios();
+}
+/** Obra sem município no cadastro, mas com o ponto do projeto: mostra o município pelo mapa (não grava nada). */
+const MUN_AUTO = {};
+async function completarMunicipios() {
+  const falta = S.obras.filter(o => !o.municipio && o.lat != null && o.lon != null && o.locOrigem !== 'municipio'); if (!falta.length) return;
+  let novo = 0;
+  for (const o of falta) { const k = o.lat + ',' + o.lon; if (MUN_AUTO[k] == null) { MUN_AUTO[k] = await municipioDoPonto(o.lat, o.lon).catch(() => '') || ''; novo++ } if (MUN_AUTO[k]) o.municipio = MUN_AUTO[k] }
+  if (novo && S.carregado) render(true);
 }
 const qtdHistorico = () => S.sess.filter(s => !S.divFiltro || s.pref === S.divFiltro).reduce((n, s) => n + ((S.raw[s.pref] || {}).qtdHistorico || 0), 0);
 
@@ -531,6 +542,18 @@ function vMapa(app) {
 /* ===== mapa do Painel: obras (postes executados) + rede Copel até 1 km de cada obra ===== */
 function loadCss(href) { if ([...document.styleSheets].some(x => x.href && x.href.includes(href.replace('./', '')))) return; const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; document.head.appendChild(l) }
 async function carregarMunicipios() { if (window.MUN_PR) return window.MUN_PR; try { await loadScript(LIB.municipios); return window.MUN_PR } catch (e) { console.warn('municipios', e); return null } }
+/** Município de um ponto, pelos limites do IBGE que já estão no app: é aquele cujo centro se liga ao ponto sem cruzar nenhum limite. */
+async function municipioDoPonto(lat, lon) {
+  const M = await carregarMunicipios(); if (!M || lat == null || lon == null) return '';
+  lat = +lat; lon = +lon; const k = Math.cos(lat * Math.PI / 180);
+  const L = M.p.map(([la, lo, n]) => ({ la, lo, n, d: Math.hypot(la - lat, (lo - lon) * k) })).sort((a, b) => a.d - b.d).slice(0, 14);
+  const perto = 1.1 * (L[L.length - 1] || {}).d, linhas = M.l.concat(M.o).filter(l => l.some(p => Math.hypot(p[0] - lat, (p[1] - lon) * k) < perto));
+  const lado = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  const cruza = (a, b) => { let n = 0; for (const l of linhas) for (let i = 1; i < l.length; i++) { const p = l[i - 1], q = l[i]; if (lado(a[0], a[1], b[0], b[1], p[0], p[1]) * lado(a[0], a[1], b[0], b[1], q[0], q[1]) < 0 && lado(p[0], p[1], q[0], q[1], a[0], a[1]) * lado(p[0], p[1], q[0], q[1], b[0], b[1]) < 0) n++ } return n };
+  let par = '';
+  for (const c of L) { const n = cruza([lat, lon], [c.la, c.lo]); if (!n) return c.n; if (!par && n % 2 === 0) par = c.n }
+  return par;
+}
 async function carregarLeaflet() {   // (não chamar de "leaflet": a biblioteca cria window.leaflet e apagaria a função)
  if (window.L && window.L.map) return window.L; loadCss(LIB.leafletCss); await loadScript(LIB.leaflet); return window.L }
 const REDE_CACHE = {};
@@ -946,7 +969,7 @@ function vObra(app) {
   const o = getObra(S.obraId); const hist = S.view === 'hobra';
   if (!o) { app.innerHTML = `<div class="card empty">Obra não encontrada. <a href="#obras">Voltar</a></div>`; return }
   SEL = null; if (S.abaObraDe !== o.id) { ABA_OBRA = 'resumo'; S.abaObraDe = o.id }
-  app.innerHTML = `<div class="toolbar"><a href="#${hist ? 'historico' : 'obras'}" class="btn ghost sm" style="text-decoration:none">← ${hist ? 'Histórico' : 'Obras'}</a><h2 style="margin:0">Projeto ${esc(o.projeto)}</h2>${!hist && !souCopel() ? `<a href="#campo-${esc(o.id)}" class="btn sm" style="text-decoration:none" title="Registrar postes, vãos, fotos e pedir PDE/PLV">📍 Registrar em campo</a>` : ''}${hist ? `<span class="chip ok">concluída ${dBR((o.concluidaEm || '').slice(0, 10))}</span>` : ''}<span class="muted">${esc(o.descricao || '')}</span><span style="flex:1"></span>
+  app.innerHTML = `<div class="toolbar"><a href="#${hist ? 'historico' : 'obras'}" class="btn ghost sm" style="text-decoration:none">← ${hist ? 'Histórico' : 'Obras'}</a><h2 style="margin:0">Projeto ${esc(o.projeto)}</h2>${!hist && !souCopel() ? `<a href="#campo-${esc(o.id)}" class="btn sm" style="text-decoration:none" title="Registrar postes, vãos, fotos e pedir PDE/PLV">📍 Registrar em campo</a>` : ''}${hist ? `<span class="chip ok">concluída ${dBR(o.concluidaEm)}</span>` : ''}<span class="muted">${esc(o.descricao || '')}</span><span style="flex:1"></span>
     <div class="legend"><span style="--c:var(--pend)">a executar</span><span style="--c:var(--ok)">conforme</span><span style="--c:var(--alt)">com alteração</span><span style="--c:var(--bad)">não executado</span><span style="--c:var(--novo)">não previsto</span><span class="small">✓ = aprovado pelo fiscal</span><span class="small">▢ quadrado = retirar</span></div></div>
    <div class="det"><div id="vw"></div><div class="grid" id="side"></div></div>`;
   FOLHA = 0;
@@ -1134,7 +1157,7 @@ async function vHistorico(app) {
     const q = ($('#hq').value || '').toLowerCase();
     const V = L.filter(o => !q || [o.projeto, o.pep, o.cliente, o.descricao, o.municipio, o.empreiteira, o.aes].join(' ').toLowerCase().includes(q)).sort((a, b) => String(b.concluidaEm).localeCompare(String(a.concluidaEm)));
     $('#htb').innerHTML = erro && !L.length ? `<div class="empty">${esc(erro)}</div>` : V.length ? `<div style="overflow:auto"><table><thead><tr><th>Projeto</th><th>Obra / cliente</th>${S.sess.length > 1 ? '<th>Divisão</th>' : ''}<th>Município</th><th>Empreiteira</th><th class="n">US</th><th class="n">US exec.</th><th class="n">US medidas</th><th class="n">Postes</th><th class="n">Alter.</th><th>Encerramento</th></tr></thead><tbody>${V.map(o => {
-      const r = o.resumo || {}; return `<tr class="cl" data-h="${esc(o.id)}"><td><b>${esc(o.projeto)}</b>${o.pep ? `<div class="small muted">PEP ${esc(o.pep)}</div>` : ''}</td><td>${esc(o.descricao || '')}<div class="small muted">${esc(o.cliente || '')}</div></td>${S.sess.length > 1 ? `<td>${esc((sessDe(o.pref) || {}).div || '')}</td>` : ''}<td>${esc(o.municipio || '—')}</td><td>${esc(o.empreiteira || '—')}</td><td class="n">${fmt(o.us)}</td><td class="n">${fmt(r.usExec)}</td><td class="n">${fmt(r.usMedida)}</td><td class="n">${r.exec ?? '—'}/${r.tot ?? '—'}</td><td class="n">${r.alt ?? '—'}</td><td>${dBR(String(o.concluidaEm || '').slice(0, 10))}<div class="small muted">${esc(String(o.encerramento || '').split(' · ')[0])}</div></td></tr>`
+      const r = o.resumo || {}; return `<tr class="cl" data-h="${esc(o.id)}"><td><b>${esc(o.projeto)}</b>${o.pep ? `<div class="small muted">PEP ${esc(o.pep)}</div>` : ''}</td><td>${esc(o.descricao || '')}<div class="small muted">${esc(o.cliente || '')}</div></td>${S.sess.length > 1 ? `<td>${esc((sessDe(o.pref) || {}).div || '')}</td>` : ''}<td>${esc(o.municipio || '—')}</td><td>${esc(o.empreiteira || '—')}</td><td class="n">${fmt(o.us)}</td><td class="n">${fmt(r.usExec)}</td><td class="n">${fmt(r.usMedida)}</td><td class="n">${r.exec ?? '—'}/${r.tot ?? '—'}</td><td class="n">${r.alt ?? '—'}</td><td>${dBR(o.concluidaEm)}<div class="small muted">${esc(String(o.encerramento || '').split(' · ')[0])}</div></td></tr>`
     }).join('')}</tbody></table></div>` : `<div class="empty">Nenhuma obra encerrada${q ? ' com essa busca' : ' ainda'}.</div>`;
     $$('[data-h]', app).forEach(el => el.onclick = () => go('hist-' + el.dataset.h));
   };
@@ -1295,7 +1318,7 @@ async function lerPaginas(file, st) {
     const page = await doc.getPage(i);
     const vp1 = page.getViewport({ scale: 1 });
     const tc = await page.getTextContent();
-    const items = tc.items.map(i => { const [a, b, , , e, g] = i.transform; const [x, y] = vp1.convertToViewportPoint(e, g); const L = Math.hypot(a, b) || 1; const [x2] = vp1.convertToViewportPoint(e + i.width * a / L, g + i.width * b / L); return { str: i.str, x: Math.min(x, x2), y, w: Math.abs(x2 - x) || i.width, h: L } });
+    const items = tc.items.map(i => { const [a, b, , , e, g] = i.transform; const [x, y] = vp1.convertToViewportPoint(e, g); const L = Math.hypot(a, b) || 1; const [x2, y2] = vp1.convertToViewportPoint(e + i.width * a / L, g + i.width * b / L); return { str: i.str, x: Math.min(x, x2), y, w: Math.abs(x2 - x) || i.width, h: L, ang: i.width > .5 ? Math.abs(Math.atan2(y2 - y, x2 - x)) * 180 / Math.PI : 0 } });
     st(pre + 'procurando os postes no desenho…');
     let geo = null; try { geo = geometriaPdf(await page.getOperatorList(), vp1, lib.OPS) } catch (e) { console.warn('geometria', e) }
     const R = analisarTexto(items, vp1.width, vp1.height, PRMAP.c.map(c => c[0]), geo);
@@ -1337,7 +1360,7 @@ async function processarPdf(file, obraAdd) {
     const J = juntarPostes(pags, usados, 0);
     const campos = {}; pags.forEach(pg => Object.entries(pg.R.campos || {}).forEach(([k, v]) => { if (v && !campos[k]) campos[k] = v }));
     const R0 = pags.find(pg => pg.R.utm) || pags.find(pg => pg.R.ll) || pags.find(pg => pg.R.municipio) || pags[0];
-    const municipio = (pags.find(pg => pg.R.municipio) || {}).R?.municipio || '';
+    let municipio = (pags.find(pg => pg.R.municipio) || {}).R?.municipio || '';
     let loc = null; const utm = R0.R.utm || null;
     if (utm) { const ll = utmToLatLon(utm.e, utm.n); if (ll.lat < -22 && ll.lat > -27 && ll.lon < -48 && ll.lon > -55) loc = { lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6), src: 'utm' } }
     if (!loc && R0.R.ll) loc = { lat: +R0.R.ll.lat.toFixed(6), lon: +R0.R.ll.lon.toFixed(6), src: 'coordenada' };
@@ -1351,6 +1374,7 @@ async function processarPdf(file, obraAdd) {
       if (!c && /^https?:\/\//i.test(qrTx)) qrLink = qrTx;   // a ponte (no PC da Copel) abre o link depois
       if (c) loc = { lat: +c.lat.toFixed(7), lon: +c.lon.toFixed(7), src: 'qr' };
     }
+    if (!municipio && loc && loc.src !== 'municipio') municipio = await municipioDoPonto(loc.lat, loc.lon).catch(() => '');   // o carimbo não diz: pega pelo ponto
     NOVA = {
       modo: obraAdd ? 'add' : 'novo', obra: obraAdd || null, file, folhas: pags.map(pg => ({ png: pg.png, url: pg.url, w: pg.w, h: pg.h })), des: pags.map(pg => pg.des || null), f: 0,
       postes: J.postes, rep: J.rep, total, ignoradas,
@@ -1614,7 +1638,7 @@ function vEquipe(app) {
   $$('[data-at]', app).forEach(b => b.onclick = async () => {
     if (b.dataset.v === '0' && !b.dataset.conf) { b.dataset.conf = 1; b.textContent = 'Confirmar bloqueio'; return }
     b.disabled = true;
-    try { await api(s, 'ativarEncarregado', { chave: b.dataset.at, ativo: b.dataset.v === '1' }); toast(b.dataset.v === '1' ? 'Acesso reativado' : 'Acesso bloqueado'); await sincronizar(); render() } catch (er) { b.disabled = false; toast(msgServidor(er), 1) }
+    try { await api(s, 'ativarEncarregado', { alvo: b.dataset.at, ativo: b.dataset.v === '1' }); toast(b.dataset.v === '1' ? 'Acesso reativado' : 'Acesso bloqueado'); await sincronizar(); render() } catch (er) { b.disabled = false; toast(msgServidor(er), 1) }
   });
   $$('[data-desp]', app).forEach(sel => sel.onchange = async () => {
     sel.disabled = true; const nome = sel.value.replace(/ \(bloqueado\)$/, '');
@@ -1675,6 +1699,9 @@ function cardBdo(o, el) {
 
 /* ===================== TCO: Termo de Conclusão de Obra gerado pelo app ===================== */
 const TCO_FEITO = new Set();
+/** Vãos entram na conta da conclusão só quando são os do projeto (simulacao_ps) ou quando o campo já marcou algum: a estimativa pela planta não vira pendência. */
+const vaosContam = o => { const I = S.idx[o.id]; return !!(I && I.vaosTot && (I.vaosOk || Object.keys(I.vaos || {}).length || vaosObra(o).some(v => v.sim))) };
+const vaosFaltam = o => vaosContam(o) ? S.idx[o.id].vaosTot - S.idx[o.id].vaosOk : 0;
 function dadosTco(o) {
   const I = S.idx[o.id], dias = Object.keys(I.porDia || {}).sort(), s = sessObra(o) || {};
   const mods = modsObra(o).filter(m => m.status === 'aprovada').flatMap(m => m.itens.map(it => `${MOD_TIPO[it.tipo] || it.tipo}${it.poste ? ' ' + it.poste : ''}${it.desc ? ': ' + it.desc : ''} (aprovada ${dBR(m.analisadoEm)})`));
@@ -1683,9 +1710,9 @@ function dadosTco(o) {
     div: s.div || '', projeto: o.projeto, pep: o.pep, aes: o.aes, ose: o.ose, descricao: o.descricao, local: [o.local, o.municipio].filter(Boolean).join(' · '),
     empreiteira: o.empreiteira, encarregado: o.encarregado || '', empenho: dBR(o.empenhoEm), prazo: dBR(o.prazo), inicio: dias[0] ? dBR(dias[0]) : '—', fim: dias.length ? dBR(dias[dias.length - 1]) : '—',
     postes: `${I.exec} de ${I.tot} executados · ${I.fis} aprovados pelo fiscal${I.novos.length ? ' · ' + I.novos.length + ' não previsto(s)' : ''}${(o.suprimidos || []).length ? ' · ' + o.suprimidos.length + ' suprimido(s) por modificação' : ''}`,
-    vaos: I.vaosTot ? `${I.vaosOk} de ${I.vaosTot} com cabo lançado` : '',
+    vaos: vaosContam(o) ? `${I.vaosOk} de ${I.vaosTot} com cabo lançado` : '',
     us: `${fmtUs(I.usPrev)} previstas · ${fmtUs(I.usExec)} executadas · ${fmtUs(I.usMed)} medidas`,
-    mods, pend: pf.pronta ? '' : pendFinalTxt(o), bdo: bdoObra(o).length, anexos: anexosObra(o).map(a => a.tipo + ': ' + a.nome)
+    mods, pend: [pf.pronta ? '' : pendFinalTxt(o).replace(/<[^>]+>/g, ''), vaosFaltam(o) ? `${vaosFaltam(o)} vão(s) sem registro de cabo lançado` : ''].filter(Boolean).join(' · '), bdo: bdoObra(o).length, anexos: anexosObra(o).map(a => a.tipo + ': ' + a.nome)
   };
 }
 async function pdfTco(D) {
@@ -2158,7 +2185,7 @@ const LOC_TX = { qr: 'QR code do projeto', link: 'link do Google Maps', utm: 'UT
 function cardRede(o, el) {
   const r = chaveResumo(o);
   el.innerHTML = `<h3>Rede · chave que desliga o trecho</h3>${r.ok ? chaveHtml(r.c) : `<div class="small muted">${esc(r.tx)}</div>`}
-    <div style="display:flex;gap:8px;align-items:center;margin-top:8px">${r.ok && r.c.calcEm ? `<span class="small muted" style="flex:1">calculada em ${dBR(String(r.c.calcEm).slice(0, 10))}${r.c.origem ? ' · ponto: ' + esc({ qr: 'QR code', utm: 'UTM do desenho', coordenada: 'coordenada do desenho', link: 'link informado', gps: 'GPS dos registros' }[r.c.origem] || r.c.origem) : ''}</span>` : '<span style="flex:1"></span>'}
+    <div style="display:flex;gap:8px;align-items:center;margin-top:8px">${r.ok && r.c.calcEm ? `<span class="small muted" style="flex:1">calculada em ${dBR(r.c.calcEm)}${r.c.origem ? ' · ponto: ' + esc({ qr: 'QR code', utm: 'UTM do desenho', coordenada: 'coordenada do desenho', link: 'link informado', gps: 'GPS dos registros' }[r.c.origem] || r.c.origem) : ''}</span>` : '<span style="flex:1"></span>'}
     ${o.chave && souCopel() ? '<button class="btn sm ghost" id="rcalc">Recalcular</button>' : ''}</div>
     <div class="small muted" style="margin-top:6px">Sugestão pela topologia do GEO: confira antes de usar no PDE.</div>
     <div style="border-top:1px solid var(--line,#e5e7eb);margin-top:10px;padding-top:8px" class="small">${o.projGeo && o.projGeo.postes ? `<b>Projeto no mapa</b> · ${o.projGeo.postes.length} poste${o.projGeo.postes.length > 1 ? 's' : ''} encaixado${o.projGeo.postes.length > 1 ? 's' : ''} (${esc((o.projGeo.metodo || []).map(m => ({ 'utm-sad69': 'coordenadas do desenho', 'utm-sirgas': 'coordenadas do desenho', equip: 'equipamentos do GEO', gps: 'GPS de campo', geo: 'postes do GEO', manual: 'encaixe à mão', ponto: 'ponto da obra (projeto de 1 poste)' }[m] || m)).filter((x, i, a) => a.indexOf(x) === i).join(' + '))}${o.projGeo.residuo != null ? `, ±${o.projGeo.residuo} m` : ''})` : o.projGeo && o.projGeo.erro ? `Projeto no mapa: ${esc(o.projGeo.erro)}` : o.temDesenho ? 'Projeto no mapa: aguardando a ponte encaixar o desenho.' : 'O desenho do projeto ainda não foi lido para o mapa.'}
@@ -2542,7 +2569,7 @@ function geometriaPdf(ol, vp, OPS) {
     else if (fn === OPS.constructPath) {
       const ops = a[0], c = a[1]; let k = 0, sub = null;
       const flush = () => {
-        if (!sub) return; const P = sub.pts, curves = sub.curves, closed = sub.closed; sub = null;
+        if (!sub) return; const P = sub.pts, curves = sub.curves, closed = sub.closed; sub.sg.forEach(g => g[4] = P.length); sub = null;
         if (P.length < 5) return;
         const xs = P.map(p => p[0]), ys = P.map(p => p[1]); const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
         const w = x1 - x0, h = y1 - y0; if (w < 4 || w > 40 || h < 4 || h > 40 || w / h < 0.8 || w / h > 1.25) return;
@@ -2552,8 +2579,8 @@ function geometriaPdf(ol, vp, OPS) {
         if ((P.length >= 8 && sd / m < 0.12 && fech) || (curves >= 2 && sd / m < 0.2)) circ.push({ x: cx, y: cy, r: (w + h) / 4 });
       };
       for (const op of ops) {
-        if (op === OPS.moveTo) { flush(); sub = { pts: [ap(ctm, c[k], c[k + 1])], curves: 0, closed: false }; k += 2 }
-        else if (op === OPS.lineTo) { const p = ap(ctm, c[k], c[k + 1]); if (sub) { const q = sub.pts[sub.pts.length - 1]; const L = Math.hypot(p[0] - q[0], p[1] - q[1]); if (L > 2 && L < 150) segs.push([q[0], q[1], p[0], p[1]]); sub.pts.push(p) } k += 2 }
+        if (op === OPS.moveTo) { flush(); sub = { pts: [ap(ctm, c[k], c[k + 1])], curves: 0, closed: false, sg: [] }; k += 2 }
+        else if (op === OPS.lineTo) { const p = ap(ctm, c[k], c[k + 1]); if (sub) { const q = sub.pts[sub.pts.length - 1]; const L = Math.hypot(p[0] - q[0], p[1] - q[1]); if (L > 2 && L < 150) { const g = [q[0], q[1], p[0], p[1], 2]; segs.push(g); sub.sg.push(g) } sub.pts.push(p) } k += 2 }
         else if (op === OPS.curveTo) { if (sub) { sub.pts.push(ap(ctm, c[k], c[k + 1]), ap(ctm, c[k + 2], c[k + 3]), ap(ctm, c[k + 4], c[k + 5])); sub.curves++ } k += 6 }
         else if (op === OPS.curveTo2 || op === OPS.curveTo3) { if (sub) { sub.pts.push(ap(ctm, c[k], c[k + 1]), ap(ctm, c[k + 2], c[k + 3])); sub.curves++ } k += 4 }
         else if (op === OPS.rectangle) { flush(); k += 4 }
@@ -2567,9 +2594,12 @@ function geometriaPdf(ol, vp, OPS) {
 /* texto riscado: algum segmento atravessa a faixa do meio do texto cobrindo boa parte da largura */
 function riscado(it, segs) {
   const x0 = it.x, x1 = it.x + it.w, yA = it.y - it.h * 0.7, yB = it.y - it.h * 0.05;
-  for (const [ax, ay, bx, by] of segs) {
+  for (const [ax, ay, bx, by, np] of segs) {
+    if (np > 3) continue;   // pedaço de linha comprida (rua, divisa): o risco é um traço solto
     const sx0 = Math.min(ax, bx), sx1 = Math.max(ax, bx);
     const ov = Math.min(x1, sx1) - Math.max(x0, sx0); if (ov < Math.max(it.w * 0.5, 3)) continue;
+    // o risco começa e termina junto do texto; linha que segue além dele é rua, cerca ou cabo passando por trás
+    const mg = it.h * 1.5; if (sx0 < x0 - mg || sx1 > x1 + mg || Math.min(ay, by) < it.y - it.h * 2.4 || Math.max(ay, by) > it.y + it.h * 1.4) continue;
     const mx = Math.max(Math.max(x0, sx0), Math.min((x0 + x1) / 2, Math.min(x1, sx1)));
     const t = bx === ax ? 0.5 : (mx - ax) / (bx - ax); const my = ay + (by - ay) * t;
     if (my >= yA && my <= yB) return true;
@@ -2639,51 +2669,77 @@ function lerPostes(items, W, H, geo) {
     const num = parseInt(n.s, 10); if (usados.has(num)) continue; usados.add(num); usadosIt.add(n);
     postes.push({ n: num, px: best.glifo ? cx : best.x, py: best.glifo ? cy : best.y, r: best.glifo ? n.h : best.r });
   }
-  // rótulos de estrutura: textos curtos que não são cabo, distância, código numérico, carimbo
+  // ---------- estruturas: textos curtos na horizontal, juntados em rótulos e depois em blocos ----------
   const CARIMBO = /^(PROJETO|PROJETISTA|FISCAL|CADASTRO|EMPREITEIRA|LOCAL|CLIENTE|OBRA|OSE|ODI|ODD|ODS|DATA|ESCALA|REF|FOLHA|APROVA|CREA|AVISAR|SOLICITAR)/i;
-  const ehEstrutura = s => /^[A-Z0-9][A-Z0-9\-()\/.]*$/.test(s) && s.length <= 16 && (/\d/.test(s) || s.length <= 3)
-    && !/^[XY][:;]/.test(s) && !/^[A-Z]{1,2}\d{3,}$/.test(s) && !/^\d+$/.test(s) && !/^\d{4,}/.test(s) && !/^\d+-\d+$/.test(s) && !/\d+X\d+/.test(s) && !CARIMBO.test(s);
-  // trafo no bloco do poste: "1-25 kVA" (instalar) ou "5604866785-1-15 kVA" (nº Copel do que sai)
-  const TRAFO = /^(?:(\d{6,})\s*-\s*)?(\d+)\s*-\s*(\d+(?:[.,]\d+)?)\s*kVA$/i, CAB = /^POSTE\s*-?\s*(\d{1,3})$/i;
-  const rotulo = s => { const m = s.match(TRAFO); return m ? `Trafo ${m[2] !== '1' ? m[2] + 'x' : ''}${m[3].replace(',', '.')} kVA${m[1] ? ' (nº ' + m[1] + ')' : ''}` : s };
-  const cand = it.filter(i => !usadosIt.has(i) && i.s !== '(' && i.h < 12 && (CAB.test(i.s) || TRAFO.test(i.s) || ehEstrutura(i.s)));
-  // blocos: pilha vertical de rótulos alinhados à esquerda
-  cand.sort((a, b) => a.y - b.y);
+  const segs = geo ? geo.segs : [];
+  // convenção do projeto: riscado = retirar; em caixa = instalar; sem marca = existente (fica)
+  const pal = it.filter(i => !usadosIt.has(i) && i.s !== '(' && i.h < 12 && !(i.ang > 4)).map(i => ({ x: i.x, y: i.y, w: i.w, h: i.h, s: i.s }));
+  // palavras vizinhas da mesma linha formam um rótulo só (a parede da caixa separa "N3" riscado de "N4" em caixa): "1-25" + "kVA", "N3" + "NSCF" + "TT" + "PR"
+  pal.sort((a, b) => a.y - b.y || a.x - b.x);
+  const parede = (x0, x1, y, h) => segs.some(([ax, ay, bx, by]) => Math.abs(ax - bx) < 1 && ax > x0 - .5 && ax < x1 + .5 && Math.min(ay, by) < y - h * .3 && Math.max(ay, by) > y - h * .5);
+  const rot = [];
+  for (const w of pal) {
+    const a = rot.find(q => Math.abs(q.y - w.y) < w.h * .25 && Math.abs(q.h - w.h) < w.h * .25 && w.x - (q.x + q.w) > -w.h * .4 && w.x - (q.x + q.w) < w.h * .95 && !parede(q.x + q.w, w.x, w.y, w.h));
+    if (a) { a.s += (w.x - (a.x + a.w) > w.h * .12 ? ' ' : '') + w.s; a.w = w.x + w.w - a.x } else rot.push(Object.assign({}, w));
+  }
+  rot.forEach(q => { q.r = riscado(q, segs); q.c = !q.r && emCaixa(q, segs) });
+  // trafo no bloco do poste: "1-25 kVA" (instalar) ou "5604866785-1-15 kVA" (nº Copel do que sai) · estai: "1 - 6,4 mm" · cabeçalho "POSTE-1"
+  const TRAFO = /^(?:(\d{6,})\s*-\s*)?(\d+)\s*-\s*(\d+(?:[.,]\d+)?)\s*kVA$/i, ESTAI = /^(\d+)\s*-\s*(\d+[.,]\d+)\s*mm$/i, CAB = /^POSTE\s*-?\s*(\d{1,3})$/i;
+  // cola do bloco: coordenada do poste, ângulo, fase, OP, aterramento temporário. Não é estrutura, mas fica na mesma pilha e encurta a distância até o poste
+  const COLA = /^([XY]\s*[:=]\s*\d{6,7}|\d{1,3}\s*°|OP\s*:?|FASE\s+[ABC]+|ATERRAMENTO|TEMPORARIO|TEMPORÁRIO|ATERRAMENTO TEMPOR[AÁ]RIO)/i;
+  const parteOk = s => /^[A-Z][A-Z0-9\-()\/.]*$/.test(s) && s.length <= 16;
+  const ehEstrutura = s0 => {
+    const s = s0.replace(/\s+ALTERNATIVA$/i, ''), P = s.split(' '), p = P[0];
+    if (s.length < 2 || s.length > 24 || CARIMBO.test(s) || !P.every(parteOk)) return false;
+    if (/^[XY][:;]/.test(p) || /^[A-Z]{1,2}\d{3,}$/.test(p) || /\d+X\d+/.test(s)) return false;   // coordenada, código de equipamento, cabo
+    if (P.length > 1 && !/^[A-Z]{1,3}\d/.test(p)) return false;                                        // frase comum
+    return /\d/.test(p) || p.length <= 3;
+  };
+  const rotulo = s => { let m = s.match(TRAFO); if (m) return `Trafo ${m[2] !== '1' ? m[2] === '3' && m[1] ? '3Ø ' : m[2] + 'x' : ''}${m[3].replace(',', '.')} kVA${m[1] ? ' (nº ' + m[1] + ')' : ''}`; m = s.match(ESTAI); if (m) return `Estai ${m[2]} mm`; return s.replace(/\s+ALTERNATIVA$/i, '') };
+  rot.forEach(q => { q.tipo = CAB.test(q.s) ? 'cab' : TRAFO.test(q.s) || ESTAI.test(q.s) || ehEstrutura(q.s) ? 'est' : COLA.test(q.s) ? 'cola' : '' });
+  const cand = rot.filter(q => q.tipo).sort((a, b) => a.y - b.y || a.x - b.x);
+  // blocos: pilha de rótulos (alinhados à esquerda ou centralizados) ou lado a lado na mesma linha ("N3" riscado + "N4" em caixa)
   const blocos = [];
   for (const c of cand) {
-    const b = blocos.find(b => Math.abs(b.x - c.x) < 6 && c.y - b.yUlt > 0 && c.y - b.yUlt < c.h * 2.8);
-    if (b) { b.itens.push(c); b.yUlt = c.y } else blocos.push({ x: c.x, yIni: c.y, yUlt: c.y, itens: [c] });
+    const b = blocos.find(b => b.itens.some(q => {
+      const dy = c.y - q.y, sob = Math.min(q.x + q.w, c.x + c.w) - Math.max(q.x, c.x);
+      if (Math.abs(dy) < c.h * .3) return Math.max(q.x, c.x) - Math.min(q.x + q.w, c.x + c.w) < c.h * 1.6;
+      return dy > 0 && dy < Math.max(c.h, q.h) * 2.8 && (Math.abs(q.x - c.x) < 6 || sob > Math.min(q.w, c.w) * .6);
+    }));
+    if (b) b.itens.push(c); else blocos.push({ itens: [c] });
   }
-  const segs = geo ? geo.segs : [];
+  blocos.forEach(b => { b.x0 = Math.min(...b.itens.map(i => i.x)); b.x1 = Math.max(...b.itens.map(i => i.x + i.w)); b.y0 = Math.min(...b.itens.map(i => i.y - i.h)); b.y1 = Math.max(...b.itens.map(i => i.y)); b.tem = b.itens.some(i => i.tipo === 'est'); b.cab = b.itens.map(i => i.s.match(CAB)).find(Boolean) });
+  // cada bloco vai para o poste mais perto (até 48 pontos; até 66 se o poste ficou sem nada e é mesmo o mais perto do bloco)
+  const pares = [];
   for (const b of blocos) {
-    // bloco com cabeçalho "POSTE-1": é desse poste, esteja onde estiver
-    const cab = b.itens.map(i => i.s.match(CAB)).find(Boolean);
-    const dono = cab && postes.find(p => p.n === +cab[1]);
-    if (dono) { dono.bloco = b; dono.blocoD = -1; continue }
-    // ponto do bloco mais próximo do poste
-    let best = null, bd = 1e9;
-    for (const p of postes) {
-      const bx = Math.max(b.x, Math.min(p.px, b.x + Math.max(...b.itens.map(i => i.w))));
-      const by = Math.max(b.yIni - b.itens[0].h, Math.min(p.py, b.yUlt));
-      const d = Math.hypot(bx - p.px, by - p.py); if (d < bd) { bd = d; best = p }
-    }
-    if (!best || bd > 45) continue;
-    if (best.bloco && best.blocoD <= bd) continue;
-    best.bloco = b; best.blocoD = bd;
+    if (!b.tem) continue;
+    const dono = b.cab && postes.find(p => p.n === +b.cab[1]);   // bloco com cabeçalho "POSTE-1": é desse poste, esteja onde estiver
+    if (dono) { pares.push({ b, p: dono, d: -1 }); continue }
+    for (const p of postes) { const d = Math.hypot(Math.max(b.x0 - p.px, 0, p.px - b.x1), Math.max(b.y0 - p.py, 0, p.py - b.y1)); if (d <= 66) pares.push({ b, p, d }) }
   }
+  pares.sort((a, b) => a.d - b.d);
+  const dado = new Set();
+  for (const { b, p, d } of pares) {
+    if (dado.has(b)) continue;
+    if (p.blocos && !(p.blocoD < 0) && d > 26) continue;                    // segundo bloco só se estiver colado no poste
+    if (d > 48 && pares.some(q => q.b === b && q.d < d - .1)) continue;
+    if (p.blocos && p.blocos.length >= 2) continue;
+    dado.add(b); (p.blocos = p.blocos || []).push(b); if (p.blocoD == null) p.blocoD = d;
+  }
+  // a folha usa caixa? então o que está sem marca é existente, mesmo num bloco sem nenhuma caixa
+  const usaCaixa = blocos.reduce((n, b) => n + b.itens.filter(i => i.tipo === 'est' && i.c && !i.r).length, 0) >= 2;
   for (const p of postes) {
-    const its = p.bloco ? p.bloco.itens.filter(i => !CAB.test(i.s)) : [];
-    // convenção do projeto: riscado = retirar; em caixa = instalar; sem marca = existente (fica).
-    // Projeto sem nenhuma caixa no bloco (modelo antigo): o que não está riscado é instalar.
-    const marc = its.map(i => ({ t: rotulo(i.s), r: riscado(i, segs), c: emCaixa(i, segs) }));
-    const temCaixa = marc.some(e => e.c);
-    const est = marc.map(e => e.r ? { t: e.t, r: true } : temCaixa && !e.c ? { t: e.t, r: false, ex: true } : { t: e.t, r: false });
+    const its = (p.blocos || []).flatMap(b => b.itens).filter(i => i.tipo === 'est');
+    const temCaixa = usaCaixa || its.some(e => e.c), vistos = new Set();
+    // Projeto sem nenhuma caixa (modelo antigo): o que não está riscado é instalar.
+    const est = its.map(e => e.r ? { t: rotulo(e.s), r: true } : temCaixa && !e.c ? { t: rotulo(e.s), r: false, ex: true } : { t: rotulo(e.s), r: false })
+      .filter(e => { const k = e.t + (e.r ? '-' : e.ex ? '=' : '+'); if (vistos.has(k)) return false; vistos.add(k); return true });
     p.estruturas = est;
     const mud = est.filter(e => !e.ex), ri = mud.filter(e => e.r).length;
-    p.acao = !mud.length ? '' : ri === mud.length ? 'retirar' : ri ? 'modificar' : 'instalar';
+    // só retirada e nada fica = retirar o poste; se alguma estrutura fica (existente), é modificação
+    p.acao = !mud.length ? '' : ri === mud.length ? (est.some(e => e.ex) ? 'modificar' : 'retirar') : ri ? 'modificar' : 'instalar';
     const L = f => mud.filter(f).map(e => e.t).join(' · ');
-    p.nota = mud.length ? (p.acao === 'retirar' ? 'Retirar: ' + L(e => e.r) :
-      p.acao === 'modificar' ? 'Instalar: ' + L(e => !e.r) + ' | Retirar: ' + L(e => e.r) : 'Instalar: ' + L(e => !e.r)) : '';
+    p.nota = [ri < mud.length && 'Instalar: ' + L(e => !e.r), ri && 'Retirar: ' + L(e => e.r)].filter(Boolean).join(' | ');
   }
   return postes.sort((a, b) => a.n - b.n).map(p => ({ n: p.n, x: +(p.px / W).toFixed(5), y: +(p.py / H).toFixed(5), nota: p.nota, acao: p.acao, estruturas: p.estruturas }));
 }
@@ -3180,15 +3236,16 @@ async function cardDocsObra(o) {
   if (!hist && I) $('#dresumo').innerHTML = parciais.length || novos.length
     ? `${parciais.length ? `<b>${parciais.length}</b> BMD parcial(is) emitido(s) · ` : ''}<b>${novos.length}</b> poste(s) aprovado(s) ainda sem BMD${novos.length ? ` (≈ ${fmtUs(Math.max(0, I.usMed - usUlt))} US)` : ''}`
     : '<span class="muted">Assim que o fiscal aprovar postes, já dá para emitir o BMD parcial.</span>';
-  dl.innerHTML = erro && !L.length ? esc(erro) : L.length ? L.map(d => `<div class="docrow" data-dv="${esc(d.id)}"><div style="flex:1;min-width:0"><b>${esc(nomeDoc(d))}</b> ${DOC_ST(d)}<div class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${dBR(String(d.enviadoEm).slice(0, 10))}${medTx(d)} · ${esc(d.nome)}${d.assinadoPor ? ' · ' + esc(d.assinadoPor) : ''}</div></div>
+  dl.innerHTML = erro && !L.length ? esc(erro) : L.length ? L.map(d => `<div class="docrow" data-dv="${esc(d.id)}"><div style="flex:1;min-width:0"><b>${esc(nomeDoc(d))}</b> ${DOC_ST(d)}<div class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${dBR(d.enviadoEm)}${medTx(d)} · ${esc(d.nome)}${d.assinadoPor ? ' · ' + esc(d.assinadoPor) : ''}</div></div>
     ${d.status === 'assinado' ? `<button class="btn sm pri" data-dl="${esc(d.id)}" data-v="assinado">Baixar</button>` : pode && d.tipo !== 'AES' ? `<button class="btn sm ghost" data-drm="${esc(d.id)}">Remover</button>` : ''}</div>`).join('') : (hist ? 'Nenhum documento enviado.' : 'Nenhum BMD ou documento enviado ainda.');
   dl.classList.toggle('muted', !L.length);
   ligarDocBtns(el, L);
   if (!pode) return;
   // TCO automático: obra com todos os postes aprovados e ainda sem termo → gera e manda para a empreiteira assinar
   if (!hist && !L.some(d => d.tipo === 'TCO')) {
-    if (pf.pronta && !TCO_FEITO.has(o.id)) { TCO_FEITO.add(o.id); gerarEnviarTco(o, true).then(d => d && fim('Termo de Conclusão de Obra (TCO) gerado e enviado para ' + o.empreiteira + ' assinar', [d])).then(() => cardDocsObra(o)) }
-    else if (I && I.exec >= I.tot && I.tot) dl.insertAdjacentHTML('afterend', `<button class="btn sm ghost" id="tcob" style="margin-top:8px;width:100%">Gerar o TCO agora (todos os postes executados)</button>`);
+    const fv = vaosFaltam(o);
+    if (pf.pronta && !fv && !TCO_FEITO.has(o.id)) { TCO_FEITO.add(o.id); gerarEnviarTco(o, true).then(d => d && fim('Termo de Conclusão de Obra (TCO) gerado e enviado para ' + o.empreiteira + ' assinar', [d])).then(() => cardDocsObra(o)) }
+    else if (I && I.exec >= I.tot && I.tot) dl.insertAdjacentHTML('afterend', `${fv ? `<div class="note" style="margin-top:8px">O TCO sai sozinho quando os ${fv} vão(s) que faltam tiverem o cabo marcado no campo.</div>` : ''}<button class="btn sm ghost" id="tcob" style="margin-top:8px;width:100%">${fv ? 'Gerar o TCO assim mesmo (a pendência vai escrita nele)' : 'Gerar o TCO agora (todos os postes executados)'}</button>`);
     $('#tcob') && ($('#tcob').onclick = async e => { e.currentTarget.disabled = true; const d = await gerarEnviarTco(o, false); if (d) { fim('TCO gerado e enviado para assinatura', [d]); cardDocsObra(o) } });
   }
   const arqs = {};
@@ -3788,7 +3845,7 @@ function detalhePde(d) {
   const acao = async (b, req) => { b.disabled = true; try { await api(s, 'analisarPde', Object.assign({ id: d.id }, req)); closeLayer(); toast(req.decisao === 'aprovar' ? 'Pedido aprovado' : 'Pedido devolvido à empreiteira'); await sincronizar(); vPdes($('#app')) } catch (e) { toast(msgServidor(e), 1); b.disabled = false } };
   $('#pcopy') && ($('#pcopy').onclick = () => telaPdeSistema(d));
   // complexo: 15 dias úteis contados do pedido; fora disso, oferece devolver já pedindo a nova data
-  const minCpx = () => somarUteis(String(d.solicitadoEm || '').slice(0, 10) || hoje(), prazos(d.pref).prazoComplexo, prazos(d.pref).feriadosExtras);
+  const minCpx = () => somarUteis(diaLocal(d.solicitadoEm) || hoje(), prazos(d.pref).prazoComplexo, prazos(d.pref).feriadosExtras);
   const devNova = m => `<div class="note" style="margin-top:8px;background:#fee2e2;border-color:#fecaca;color:#991b1b">Complexo pede a data a partir de <b>${dBR(m)}</b>; o pedido é para ${dBR(d.data)}.<button class="btn sm" id="pdevn" style="margin-top:8px;width:100%;background:var(--bad);color:#fff">Devolver pedindo nova data a partir de ${dBR(m)}</button></div>`;
   const ligarDevNova = m => $('#pdevn') && ($('#pdevn').onclick = e => acao(e.currentTarget, { decisao: 'devolver', motivo: `Desligamento complexo: precisa de ${prazos(d.pref).prazoComplexo} dias úteis. Escolha uma data a partir de ${dBR(m)}.` }));
   $('#pcpx') && ($('#pcpx').onchange = e => { const m = minCpx(); $('#pcpxn').innerHTML = e.target.checked && d.data < m ? devNova(m) : ''; $('#papr').disabled = e.target.checked && d.data < m; ligarDevNova(m) });
