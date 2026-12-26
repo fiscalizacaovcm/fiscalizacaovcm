@@ -130,9 +130,30 @@ function linhaDoTempo(L, op = {}) {
   const passo = b - a > 100 ? 30 : b - a > 45 ? 14 : 7, T = []; let d0 = new Date(a * 864e5 + 432e5); while (d0.getUTCDay() !== 1) d0 = new Date(d0.getTime() + 864e5);
   for (let d = dia(isoU(d0)), u = -99; d < b - 1; d += passo) if (Math.abs(X(d) - X(dia(hj))) > (op.cls ? 15 : 12) && X(d) - u > (op.cls ? 17 : 13) && X(d) < 97) { T.push([X(d), diaCurto(isoU(new Date(d * 864e5 + 432e5)))]); u = X(d) }
   return `<div class="ldt ${op.cls || ''}"><div class="ldt-eixo"><span></span><div class="ldt-t">${T.map(([x, t]) => `<i style="left:${x}%">${t}</i>`).join('')}<i class="hj" style="left:${X(dia(hj))}%">hoje</i></div><span></span></div>
-    ${L.map(V => { const x0 = X(dia(ini(V))), xh = X(dia(hj)), xf = X(dia(V.fim)), xp = V.prazo ? X(dia(V.prazo)) : null, pr = V.st === 'executada', se = V.sem;
-    return `<button type="button" class="ldt-l ${V.st}" data-o="${esc(V.o.id)}" title="${esc(prevFrase(V))}"><span class="ldt-n"><b>${esc(V.o.projeto)}</b><small>${esc(op.sub ? op.sub(V) : V.o.empreiteira || '')}</small></span>
+    ${L.map((V, i) => { const x0 = X(dia(ini(V))), xh = X(dia(hj)), xf = X(dia(V.fim)), xp = V.prazo ? X(dia(V.prazo)) : null, pr = V.st === 'executada', se = V.sem;
+    return `<button type="button" class="ldt-l ${V.st}" style="--i:${i}" data-o="${esc(V.o.id)}" title="${esc(prevFrase(V))}"><span class="ldt-n"><b>${esc(V.o.projeto)}</b><small>${esc(op.sub ? op.sub(V) : V.o.empreiteira || '')}</small></span>
       <span class="ldt-t"><u class="hj" style="left:${xh}%"></u><u class="fe${se ? ' tp' : ''}" style="left:${x0}%;width:${Math.max(.8, (pr ? xf : xh) - x0)}%"></u>${pr || se ? '' : `<u class="pv" style="left:${xh}%;width:${Math.max(1, xf - xh)}%"></u>`}${xp != null ? `<u class="pz" style="left:${xp}%"></u>` : ''}</span>
       <span class="ldt-f"><b>${pr ? 'pronta' : diaCurto(V.fim)}</b><small>${se && V.st !== 'vencida' ? (V.dias ? plural(V.dias, 'dia', 'dias') : 'hoje') : V.st === 'atrasa' ? '+' + V.atraso + ' d' : V.st === 'vencida' ? 'vencida' : V.st === 'justa' ? 'no limite' : V.st === 'ok' ? 'no prazo' : V.st === 'semprazo' ? 'sem prazo' : ''}</small></span></button>` }).join('')}
     <div class="ldt-leg">${so ? '<span><u class="fe tp"></u>desde o empenho</span>' : '<span><u class="fe"></u>já andou</span><span><u class="pv"></u>previsto</span>'}<span><u class="pz"></u>prazo</span></div></div>`;
+}
+
+/** A previsão em uma linha, para a tela; a explicação completa (ritmo, prazo) fica em prevFrase. */
+function prevCurta(V) {
+  if (!V) return ''; if (V.st === 'fim') return prevFrase(V);
+  if (V.sem) return V.st === 'semprazo' ? 'Sem prazo cadastrado.' : V.st === 'vencida' ? `<i class="r">O prazo venceu há ${plural(V.diasVenc, 'dia', 'dias')}.</i>` : `Vence em <b>${diaCurto(V.prazo)}</b>, ${V.dias ? 'daqui a ' + plural(V.dias, 'dia', 'dias') : 'hoje'}.`;
+  if (V.st === 'executada') return 'Todos os postes estão prontos.';
+  const q = `Termina por volta de <b>${diaCurto(V.fim)}</b>`;
+  return { vencida: `<i class="r">O prazo venceu há ${plural(V.diasVenc, 'dia', 'dias')}.</i> ${q}.`, atrasa: `${q}, <i class="r">${plural(V.atraso, 'dia', 'dias')} depois do prazo</i>.`, justa: `${q}, no limite do prazo.`, ok: `${q}, com ${plural(V.folga, 'dia útil', 'dias úteis')} de folga.` }[V.st] || q + '.';
+}
+
+/* Datas do eixo: em tela estreita elas se atropelavam. "Hoje" fica sempre; das outras, só as que cabem. */
+function arrumarEixos(todos) {
+  document.querySelectorAll(todos ? '.ldt' : '.ldt:not([data-ok])').forEach(l => {
+    const L = [...l.querySelectorAll('.ldt-eixo .ldt-t i')]; if (!L.length || !l.clientWidth) return; l.dataset.ok = 1; L.forEach(i => i.classList.remove('some'));
+    const R = []; [...L.filter(i => i.classList.contains('hj')), ...L.filter(i => !i.classList.contains('hj'))].forEach(i => { const r = i.getBoundingClientRect(), bate = R.some(k => r.left < k.right + 8 && r.right > k.left - 8); i.classList.toggle('some', bate); if (!bate) R.push(r) });
+  });
+}
+{
+  let espera = 0; const pede = todos => { if (espera) return; espera = requestAnimationFrame(() => { espera = 0; arrumarEixos(todos) }) };
+  new MutationObserver(() => pede()).observe(document.body, { childList: true, subtree: true }); addEventListener('resize', () => { cancelAnimationFrame(espera); espera = 0; pede(true) });
 }

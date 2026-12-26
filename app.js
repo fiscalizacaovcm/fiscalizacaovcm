@@ -3,7 +3,7 @@
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
 const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '2.0.0';
+const VERSAO_APP = '2.1.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -425,12 +425,15 @@ function render(fromData) {
   const app = $('#app');
   if (S.view === 'login') { vLogin(app); return }
   if (fromData && (S.view === 'nova' || S.view === 'conta' || S.view === 'historico' || S.view === 'hobra' || S.view === 'docs' || S.view === 'doc' || S.view === 'assinar' || S.view === 'assinatura' || S.view === 'fluxo' || S.view === 'pdes' || S.view === 'tv')) return;
+  if (fromData && S.view === 'inicio' && $('#agora')) { hjAtualiza(); return }
   if (fromData && S.view === 'fobra' && VIEWER && VIEWER.obraId === S.obraId) { VIEWER.refresh(); updFbot(); return }
   if (fromData && S.view === 'obra' && VIEWER && VIEWER.obraId === S.obraId) { VIEWER.refresh(); renderObraSide(); return }
   if (S.view === 'conta') { VIEWER = null; vConta(app); return }
   if (!S.carregado) { app.innerHTML = `<div class="empty">Carregando…</div>`; return }
-  if (VIEWER && VIEWER.fim) VIEWER.fim(); VIEWER = null;
+  if (VIEWER && VIEWER.fim) VIEWER.fim(); VIEWER = null; if (HJ.v) { HJ.v.fim(); HJ.v = null } clearTimeout(HJ.t);
   ({ painel: vPainel, mapa: vMapa, obras: vObras, nova: vNova, obra: vObra, flist: vFlist, fobra: vFobra, historico: vHistorico, hobra: vHObra, docs: vDocs, doc: vDoc, assinar: vAssinar, assinatura: vAssinatura, fluxo: vFluxo, pdes: vPdes, equipe: vEquipe, inicio: vInicio, tv: vTv }[S.view] || vInicio)(app);
+  // entrada animada só quando a tela troca; dado novo do servidor não mexe em nada
+  const tela = S.view + '|' + (S.obraId || ''); if (!fromData && render.tela !== tela && S.view !== 'painel') entrar(app); render.tela = tela;
 }
 function filtroDivHtml() {
   if (S.sess.length < 2) return '';
@@ -504,7 +507,7 @@ async function mapaPainel(el, obras, op = {}) {
   if (MAPA) { try { MAPA.stop(); MAPA.off(); MAPA.remove() } catch (e) { } MAPA = null }
   const P = prefMapa(); if (resumo) P.on = { mun: 1, proj: 1, desl: 1, mt: 1, bt: 1, pst: 1, ch: 1, tr: 1, gps: 0 };   // o Painel mostra sempre tudo (as camadas desligadas na página Mapa valem só lá)
   const salvar = () => { if (!resumo) lsSet('fisc.mapa', P) }; const copel = true;   // rede de 1 km liberada também para a empreiteira (o servidor só entrega a das obras dela)
-  if (!resumo) el.style.height = Math.max(innerWidth < 760 ? 340 : 460, innerHeight - (innerWidth < 760 ? 330 : 236)) + 'px';
+  el.classList.add('chega'); setTimeout(() => el.classList.remove('chega'), 3000);
   const m = MAPA = Lf.map(el, { preferCanvas: true, zoomControl: false, attributionControl: true, zoomSnap: .5, minZoom: 6, maxZoom: 19 });   // sem limite o zoom ia a 30 e a rede sumia
   Lf.control.zoom({ position: 'bottomright' }).addTo(m);
   Lf.control.scale({ imperial: false, position: 'bottomleft' }).addTo(m);
@@ -552,7 +555,7 @@ async function mapaPainel(el, obras, op = {}) {
     // etiqueta da obra ACIMA do projeto (não cobre os postes)
     const c = L.length > 1 ? [Math.max(...L.map(p => p[0])), L.reduce((a, p) => a + p[1], 0) / L.length] : L[0];
     const st = I.pct >= 1 ? 'ok' : I.exec > 0 ? 'and' : 'ini';
-    const ic = Lf.divIcon({ className: 'obpill', html: `<span class="pill pin ${st}${/^(atrasa|vencida)$/.test((previsao(o) || {}).st) ? ' atr' : ''}"><i></i><b>${esc(o.projeto)}</b>${mod('campo', o) ? `<em>${fmt(I.pct * 100)}%</em>` : ''}</span>`, iconSize: null, iconAnchor: [0, 0] });
+    const ic = Lf.divIcon({ className: 'obpill', html: `<span style="--i:${Object.keys(marcas).length}" class="pill pin ${st}${/^(atrasa|vencida)$/.test((previsao(o) || {}).st) ? ' atr' : ''}"><i></i><b>${esc(o.projeto)}</b></span>`, iconSize: null, iconAnchor: [0, 0] });
     marcas[o.id] = Lf.marker(c, { icon: ic, zIndexOffset: 1000, riseOnHover: true }).addTo(G.obras).on('click', () => op.obra ? 0 : resumo ? go('obra-' + o.id) : selecionar(o.id));
     // projeto encaixado: vãos (casca branca + linha) e postes numerados
     const PG = o.projGeo;
@@ -637,7 +640,7 @@ async function mapaPainel(el, obras, op = {}) {
     sel = id; const x = lista.find(y => y.o.id === id); if (!x) return;
     $$('.obpill .pill').forEach(p => p.classList.remove('sel')); const mk = marcas[id]; mk && mk.getElement() && mk.getElement().querySelector('.pill').classList.add('sel');
     const L = limites(x); m.flyToBounds(L.length > 1 ? L : [L[0], L[0]], { padding: [70, 70], maxZoom: 17, duration: .8 });
-    renderLista(); await desenhaRede(x.o); renderLista();
+    $('#mside') && $('#mside').classList.remove('aberto'); renderLista(); await desenhaRede(x.o); renderLista();
   };
   renderLista();
   // ---------- enquadramento e zoom ----------
@@ -1340,17 +1343,13 @@ function chaveHtml(c, curto) {
 }
 /** Números no menu lateral: o que espera ação de quem está logado (vermelho) e quantas obras estão em andamento. */
 function contadoresMenu() {
-  if (!$('#nb-obras')) return;
+  if (!$('#nb-pdes')) return;
   const set = (id, n) => { const el = $('#' + id); if (el) el.textContent = n ? String(n) : '' };
   try {
-    const A = S.carregado ? ativasIni() : [];
-    set('nb-obras', A.length);
     const copel = S.sess.some(s => ['gestor', 'fiscal'].includes(s.papel));
     const pdeP = copel ? pdesIni().filter(d => d.status === 'solicitado').length : 0;
     set('nb-pdes', pdeP);
     set('nb-docs', typeof docsPend === 'function' ? docsPend() : 0);
-    const acoes = modsPendentes().length + (copel ? A.filter(o => aFiscalizar(o).length).length : 0);
-    set('nb-inicio', acoes);
   } catch (e) { console.warn('contadores', e) }
 }
 
@@ -3275,20 +3274,19 @@ let PDE_CORRIGIR = null;
 async function vPdes(app) {
   if (S.mode === 'campo' || !souCopel()) return vPdesCampo(app);
   const nomes = S.sess.filter(s => s.papel !== 'empreiteira').map(s => s.responsavel).filter(Boolean);
-  app.innerHTML = `<h1>PDE e PLV</h1><div class="ob-f"><div class="seg" id="pseg">${[['solicitado', 'Para analisar'], ['aprovado', 'Aprovados'], ['devolvido', 'Devolvidos'], ['', 'Todos']].map(([k, x], i) => `<button type="button" data-ps="${k}" class="${i ? '' : 'on'}">${x}</button>`).join('')}</div>
-    <input class="i" id="pq" placeholder="Projeto, empreiteira ou data" style="flex:0 1 300px"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="pmeus" style="width:20px;height:20px" ${nomes.length && S.sess.some(x => x.papel === 'fiscal') ? 'checked' : nomes.length ? '' : 'disabled'}>Só os meus</label></div><div id="ptb"><p class="vazio">Carregando…</p></div>`;
+  app.innerHTML = `<div class="ob-h"><h1>PDE e PLV</h1><div class="seg" id="pseg">${[['solicitado', 'Para analisar'], ['aprovado', 'Aprovados'], ['devolvido', 'Devolvidos'], ['', 'Todos']].map(([k, x], i) => `<button type="button" data-ps="${k}" class="${i ? '' : 'on'}">${x}</button>`).join('')}</div></div>
+    <div class="ob-f" id="pfil"><input class="i" id="pq" type="search" placeholder="Buscar" aria-label="Buscar por projeto, empreiteira ou data" style="flex:0 1 240px"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="pmeus" style="width:20px;height:20px" ${nomes.length && S.sess.some(x => x.papel === 'fiscal') ? 'checked' : nomes.length ? '' : 'disabled'}>Só os meus</label></div><div id="ptb"><p class="vazio">Carregando…</p></div>`;
   let st = 'solicitado'; const { L, erro } = await listarPdes(); if (S.view !== 'pdes') return;
-  const draw = () => {
+  $('#pfil').hidden = L.length < 7 && !$('#pmeus').checked;   // com poucos pedidos, busca e filtro só atrapalham
+  const draw = ent => {
     const q = pgLimpa($('#pq').value || ''), meus = $('#pmeus').checked;
     const V = L.filter(d => (!st || d.status === st) && (!meus || nomes.includes(d.fiscal)) && (!q || pgLimpa([d.projeto, d.empreiteira, d.tipo, d.data, dBR(d.data), d.encarregado, d.operacional].join(' ')).includes(q))).sort((a, b) => String(a.data + a.horaIni).localeCompare(String(b.data + b.horaIni)));
-    $('#ptb').innerHTML = erro && !L.length ? `<p class="vazio">${esc(erro)}</p>` : V.length ? `<div class="obs">${V.map(d => { const o = getObra(d.obra); return `<div class="obl pdl" data-pd="${esc(d.id)}">${o ? tracado(o, { w: 170, h: 50, foco: new Set(d.postes) }) : '<span></span>'}
-      <div style="min-width:0"><b class="nu">${esc(d.projeto)}</b><span class="de">${esc(d.tipo)}${d.numeroPde ? ' ' + esc(d.numeroPde) : ''}, ${esc(postesTx(d.postes))}</span><small>${esc(d.municipio)}</small></div>
-      <div><b>${diaSem(d.data)}</b><small>${esc(d.horaIni)} às ${esc(d.horaFim)}</small></div><div class="qe" style="min-width:0"><span class="de">${esc(d.empreiteira)}</span><small>${esc(d.encarregado)}</small></div>
-      <div>${pdeChip(d)}<small>${esperaTx(d) || (d.status === 'aprovado' && d.tipo !== 'DEC Voluntário' && d.data >= hoje() ? `confirma até ${diaCurto(confirmarAte(d))}` : esc(d.fiscal || ''))}</small></div></div>` }).join('')}</div>`
+    $('#ptb').innerHTML = erro && !L.length ? `<p class="vazio">${esc(erro)}</p>` : V.length ? `<div class="obs">${V.map((d, i) => { const o = getObra(d.obra), espera = d.status === 'solicitado' && Date.now() - new Date(d.solicitadoEm) > 864e5; return `<button type="button" class="obc" data-pd="${esc(d.id)}" style="--i:${Math.min(i, 14)}">${!st ? pdeChip(d) : espera ? `<span class="chip alt">espera ${haTempo(d.solicitadoEm)}</span>` : ''}<span class="ds">${o ? tracado(o, { w: 300, h: 128, r: 7, foco: new Set(d.postes) }) : ic('raio', 54)}</span>
+      <b class="nu">${diaCurto(d.data)}</b><small>${esc(d.tipo)}, ${SEMANA_LONGA[new Date(d.data + 'T12:00:00').getDay()].toLowerCase()}, ${esc(d.horaIni)} às ${esc(d.horaFim)}</small><span class="av"><em>${esc(d.projeto)}, ${esc(d.empreiteira)}</em></span></button>` }).join('')}</div>`
       : `<p class="vazio" style="padding:26px 0">${st === 'solicitado' ? 'Nenhum pedido esperando análise.' : 'Nenhum pedido aqui.'}</p>`;
-    $$('[data-pd]', app).forEach(r => r.onclick = () => detalhePde(L.find(x => x.id === r.dataset.pd)));
+    $$('[data-pd]', app).forEach(r => r.onclick = () => detalhePde(L.find(x => x.id === r.dataset.pd))); if (ent === 1) entrar($('#ptb'));
   };
-  $$('#pseg button').forEach(b => b.onclick = () => { st = b.dataset.ps; $$('#pseg button').forEach(x => x.classList.toggle('on', x === b)); draw() }); $('#pmeus').onchange = draw; $('#pq').oninput = draw; draw();
+  $$('#pseg button').forEach(b => b.onclick = () => { st = b.dataset.ps; $$('#pseg button').forEach(x => x.classList.toggle('on', x === b)); draw(1) }); $('#pmeus').onchange = () => draw(1); $('#pq').oninput = () => draw(); draw(1);
 }
 function detalhePde(d) {
   const o = getObra(d.obra); const kv = (k, v) => v ? `<b>${k}</b><span>${v}</span>` : '';

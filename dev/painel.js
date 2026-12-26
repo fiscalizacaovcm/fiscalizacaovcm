@@ -1,13 +1,13 @@
 /* Barra do ambiente de desenvolvimento: versão, o que mudou, entrar como cada papel e reiniciar os dados de teste. */
 (function () {
   'use strict';
-  const css = `#devbar{position:fixed;left:16px;bottom:14px;z-index:300;font:14.5px/1.4 Atkinson,system-ui,sans-serif}
+  const css = `#devbar{position:fixed;left:16px;top:14px;z-index:300;font:14.5px/1.4 Atkinson,system-ui,sans-serif}
 #devbar>button{background:#fdf3d3;color:#7a5600;border:0;border-radius:8px;padding:8px 13px;font:inherit;font-weight:650;cursor:pointer}#devbar>button i{font-style:normal}
 body:not(:has(.login)) #devbar>button{display:none}
 .ambtag{cursor:pointer}
 @media(max-width:760px){body:not(:has(.login)) #devbar{left:50%;bottom:auto;top:0;transform:translateX(-50%)}body:not(:has(.login)) #devbar>button{display:block;font-size:11px;line-height:1.2;padding:1px 12px 3px;border-radius:0 0 8px 8px;background:#e0a100;color:#1e1e1c;white-space:nowrap}body:has(.cr) #devbar{display:none}}
 #devpn{display:none;position:fixed;right:16px;top:76px;width:min(420px,calc(100vw - 24px));max-height:calc(100vh - 100px);overflow:auto;background:#fff;color:#1e1e1c;border:1px solid #dededb;border-radius:14px;box-shadow:0 18px 50px -12px #0006;padding:16px;font:14.5px/1.4 Atkinson,system-ui,sans-serif;z-index:301}
-body:has(.login) #devpn{right:auto;left:16px;top:auto;bottom:64px}@media(max-width:760px){#devpn{right:12px;left:12px;top:72px;width:auto}}
+body:has(.login) #devpn{right:auto;left:16px;top:60px}@media(max-width:760px){#devpn{right:12px;left:12px;top:72px;width:auto}}
 #devpn.on{display:block}#devpn h4{margin:16px 0 6px;font-size:15.5px}#devpn h4:first-child{margin-top:0}
 #devpn ul{margin:0;padding-left:18px}#devpn li{margin:3px 0}
 #devpn .k{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:#f5f5f4;border:0;border-radius:8px;padding:9px 11px;margin:3px 0;cursor:pointer;font:inherit;color:inherit}

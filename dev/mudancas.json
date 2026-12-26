@@ -1,20 +1,16 @@
 {
- "versao": "2.0.0",
+ "versao": "2.1.0",
  "mudancas": [
-  "Visual novo: fundo branco, letras maiores e uma letra só, que não confunde 1 com l nem 0 com O. Cada obra aparece com o desenho do traçado dela, com os postes pintados pela situação.",
-  "Módulos: em Conta, o gestor liga e desliga Campo, PDE e PLV, Medição e documentos e Modificação de projeto, para todas as empreiteiras ou só para algumas. O que está desligado some da tela, e o servidor também recusa.",
-  "Só com Obras ligado o app já serve: empenho, painel com prazos, mapa, 3D, BDO e perguntas.",
-  "3D: na página da obra, a planta vira maquete. Dá para ver a obra subindo dia a dia, o que falta e o que a chave desliga.",
-  "Previsão: o app calcula quando cada obra termina pelo ritmo da equipe, em dias úteis, e avisa quais vão passar do prazo.",
-  "Pergunte em português: caixa no topo (Ctrl+K), também por voz. Exemplos: quais obras vão atrasar, quantos postes faltam na Serpa, onde tem trafo para instalar.",
-  "Campo pela câmera: botão laranja no celular. O GPS acha a obra e o poste, a pessoa tira a foto e responde como ficou. Dá para desfazer. A foto sai com obra, poste, data, hora, lugar e nome.",
-  "Modo TV: tela cheia que passa sozinha os números, os prazos e cada obra em 3D.",
-  "Início: uma frase com o retrato do dia e a lista do que precisa de você, na ordem de urgência.",
-  "Empenhar: a AES e os PDFs dos projetos entram juntos, o app reconhece cada um.",
-  "Mapa: obras muito próximas viram uma etiqueta só, que abre quando você toca.",
-  "Corrigido: bloquear e reativar encarregado dava sempre sem permissão.",
-  "Corrigido: depois das 21 h os registros apareciam com a data do dia seguinte.",
-  "Corrigido: leitura das estruturas do PDF (texto quebrado, trafo, estai e o que já existe).",
-  "Corrigido: o TCO saía sozinho com vão ainda sem cabo; agora espera ou sai com a pendência escrita."
+  "Menos informação por tela. O Início mostra uma pendência por vez, com a obra se montando ao lado; \"Depois\" traz a próxima e \"1 de 13\" abre a lista.",
+  "Painel com uma vista por vez (Prazos, Ritmo, Empreiteiras) e uma frase que já diz o resultado.",
+  "Obras em cartões, cada uma com o desenho dela. A etiqueta só aparece quando o prazo tem problema.",
+  "A página da obra abre no 3D, com o avanço, a previsão em uma linha e um botão. O resto está nas abas.",
+  "O mapa ocupa a tela toda; a lista só abre quando você busca.",
+  "Animações: os postes sobem, os cabos são lançados, os números contam, os pinos caem no mapa e a foto salva ganha um certo grande. Quem usa \"reduzir movimento\" no aparelho vê tudo parado.",
+  "Módulos: em Conta, o gestor liga e desliga cada parte, para todas as empreiteiras ou só algumas. Aqui no quadro de teste, \"Ver como fica em cada etapa\" troca com um toque.",
+  "Pergunte em português no topo (Ctrl+K), também por voz: quais obras vão atrasar, quantos postes faltam na Serpa.",
+  "Campo pela câmera: o GPS acha a obra e o poste, a pessoa tira a foto e diz como ficou.",
+  "Empenhar: a AES e os PDFs dos projetos entram juntos.",
+  "Corrigido: bloquear e reativar encarregado, data depois das 21 h, leitura das estruturas do PDF, TCO com vão sem cabo e município em branco."
  ]
 }

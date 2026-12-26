@@ -1,11 +1,11 @@
 /* Service worker · Fiscalização de Obras
  * Ao publicar uma versão nova do app, troque o número abaixo para os celulares atualizarem. */
-const VERSAO = 'v76';
+const VERSAO = 'v77';
 // a homologação (pasta /homolog/) tem o próprio cache, separado do da produção
 const PREFIXO = 'fisc-app-' + (/\/homolog\/$/.test(self.registration.scope) ? 'homolog-' : '');
 const APP = PREFIXO + VERSAO;
 const IMGS = 'fisc-imgs';
-const ARQUIVOS = ['./', 'index.html', 'css/app.css', 'assets/fonte/atkinson-next.woff2', 'visual.js', 'previsao.js', 'perguntas.js', 'modulos.js', 'telas.js', 'obra3d.js', 'foto.js', 'app.js', 'config.js', 'prmap.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const ARQUIVOS = ['./', 'index.html', 'css/app.css', 'assets/fonte/atkinson-next.woff2', 'visual.js', 'movimento.js', 'previsao.js', 'perguntas.js', 'modulos.js', 'telas.js', 'obra3d.js', 'foto.js', 'app.js', 'config.js', 'prmap.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(APP).then(c => c.addAll(ARQUIVOS)).then(() => self.skipWaiting()));

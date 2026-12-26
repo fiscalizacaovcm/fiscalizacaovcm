@@ -89,12 +89,13 @@ const imagem3d = (...us) => new Promise((ok, ko) => { const tenta = i => { if (i
 async function planta3d(o, f) { const w = Math.min(2400, Math.max(f.w, f.h)); try { return await imagem3d(driveImg2(f.id, w)) } catch (e) { const j = await api(sessObra(o), 'imagemPlanta', { id: o.id, arquivo: f.id }); return imagem3d('data:' + (j.mime || 'image/jpeg') + ';base64,' + j.b64) } }
 
 /* ---------- a maquete ---------- */
-/** Monta a obra em 3D dentro de host. op: { onPoste(key), getSel(), tv }. Devolve { refresh, irPara, fim }. */
+/** Monta a obra em 3D dentro de host. op: { onPoste(key), getSel(), tv, palco, foco, desliga, pronto(), lento() }. Devolve { refresh, irPara, fim }.
+ *  palco = cena do Início: sem botões, com a obra à direita do texto. */
 function maquete(host, o, op = {}) {
   const est = { vivo: true, api: {} }, R = { obraId: o.id, est, refresh: () => est.api.refresh && est.api.refresh(), irPara: k => est.api.irPara && est.api.irPara(k), focus() { }, fim() { est.vivo = false; est.api.limpa && est.api.limpa() } };
-  host.innerHTML = '<div class="car">Montando a maquete…</div>';
+  host.innerHTML = op.palco ? '' : '<div class="car">Montando a maquete…</div>';
   if (!temWebgl()) { host.innerHTML = '<div class="car">Este aparelho não abre 3D. Use a planta ou o mapa.</div>'; return R }
-  carregar3d().then(T => { if (est.vivo) montar3d(T, host, o, op, est) }).catch(e => { console.warn('3d', e); if (est.vivo) host.innerHTML = '<div class="car">A maquete não abriu. Use a planta ou o mapa.</div>' });
+  carregar3d().then(T => { if (est.vivo) montar3d(T, host, o, op, est) }).catch(e => { console.warn('3d', e); if (est.vivo) { if (op.palco) return op.lento && op.lento(); host.innerHTML = '<div class="car">A maquete não abriu. Use a planta ou o mapa.</div>' } });
   return R;
 }
 function montar3d(T, host, o, op, est) {
@@ -103,7 +104,7 @@ function montar3d(T, host, o, op, est) {
   const xs = N.map(p => pos[String(p.n)][0]), zs = N.map(p => pos[String(p.n)][1]), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cz = (Math.min(...zs) + Math.max(...zs)) / 2, ext = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs), H * 3.4);
   const quieto = parado3d(), lin = h => new T.Color(h).convertSRGBToLinear();
   host.innerHTML = '';
-  const rd = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }); rd.setPixelRatio(Math.min(window.devicePixelRatio || 1, op.tv ? 1.5 : 2)); rd.shadowMap.enabled = true; rd.shadowMap.type = T.PCFSoftShadowMap; rd.outputEncoding = T.sRGBEncoding; host.appendChild(rd.domElement);
+  const rd = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }); rd.setPixelRatio(Math.min(window.devicePixelRatio || 1, op.tv || op.palco ? 1.5 : 2)); rd.shadowMap.enabled = true; rd.shadowMap.type = T.PCFSoftShadowMap; rd.outputEncoding = T.sRGBEncoding; host.appendChild(rd.domElement);
   const cena = new T.Scene(), cam = new T.PerspectiveCamera(34, 1, 1, ext * 14); cena.background = lin(M3.fundo); cena.fog = new T.Fog(lin(M3.fundo), ext * 2.4, ext * 6.5);
   cena.add(new T.HemisphereLight(lin(0xffffff), lin(0xd9d6cd), .92)); const sol = new T.DirectionalLight(lin(0xfffaf0), 1.05); sol.position.set(cx - ext * .5, ext * .95, cz - ext * .38); sol.target.position.set(cx, 0, cz); sol.castShadow = true; sol.shadow.mapSize.set(2048, 2048); { const c = sol.shadow.camera, e = ext * .75 + H * 2; c.left = c.bottom = -e; c.right = c.top = e; c.near = 1; c.far = ext * 3 } sol.shadow.bias = -.0006; cena.add(sol, sol.target);
   const chao = new T.Mesh(new T.CircleGeometry(ext * 7, 48).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ color: lin(M3.fundo) })); chao.position.set(cx, -.35, cz); cena.add(chao);
@@ -185,7 +186,8 @@ function montar3d(T, host, o, op, est) {
     const D = mt.filter(q => q.off); if (!D.length) return; const fila = [[kx, kz, 0]], resta = new Set(D), cam3 = [];
     while (fila.length && resta.size) { fila.sort((a, b) => a[2] - b[2]); const [x, z, d0] = fila.shift(); for (const q of [...resta]) { const l = q.l, a = Math.hypot(l[0][0] - x, l[0][1] - z), u = l[l.length - 1], c = Math.hypot(u[0] - x, u[1] - z); if (Math.min(a, c) > (d0 ? 4 : 30)) continue; resta.delete(q); const k = a <= c ? l : l.slice().reverse(); let s = 0; const ac = k.map((p, i) => i ? s += Math.hypot(p[0] - k[i - 1][0], p[1] - k[i - 1][1]) : 0); cam3.push({ k, ac, L: s, d0 }); fila.push([...k[k.length - 1], d0 + s]) } }
     const passo = H * 3.2, tot = cam3.reduce((n, q) => n + Math.max(1, Math.ceil(q.L / passo)), 0), pu = new T.InstancedMesh(new T.SphereGeometry(H * .034, 10, 8), new T.MeshBasicMaterial({ color: lin(0xff7a1f) }), Math.min(600, tot)); pu.frustumCulled = false; cena.add(pu); rede.pul = { pu, cam3, passo, t: 0 };
-    if (!op.tv) { const bt3 = $('.o3', host), e = document.createElement('button'); e.type = 'button'; e.className = 'btn sm'; e.id = 'ch3'; const nt = D.length, nx = trf.filter(t => t.off).length, tx = () => { e.innerHTML = rede.off ? `${ic('raio', 18)}Religar a chave` : `${ic('chave', 18)}Desligar a chave`; e.classList.toggle('on', rede.off) }; tx(); bt3.appendChild(e); const av = document.createElement('div'); av.className = 'dica3'; av.hidden = true; bt3.appendChild(av); e.onclick = () => { rede.off = !rede.off; tx(); pinta(); av.hidden = !rede.off; av.innerHTML = `Com a chave <b>${esc(o.chave.chave)}</b> aberta, ${plural(nt, 'trecho de MT fica', 'trechos de MT ficam')}${nx ? ` e ${plural(nx, 'trafo', 'trafos')}` : ''} sem energia em volta da obra.` } }
+    if (op.palco) { if (op.desliga) setTimeout(() => { if (est.vivo) { rede.off = true; pinta() } }, 2600) }
+    else if (!op.tv) { const bt3 = $('.o3', host), e = document.createElement('button'); e.type = 'button'; e.className = 'btn sm'; e.id = 'ch3'; const nt = D.length, nx = trf.filter(t => t.off).length, tx = () => { e.innerHTML = rede.off ? `${ic('raio', 18)}Religar a chave` : `${ic('chave', 18)}Desligar a chave`; e.classList.toggle('on', rede.off) }; tx(); bt3.appendChild(e); const av = document.createElement('div'); av.className = 'dica3'; av.hidden = true; bt3.appendChild(av); e.onclick = () => { rede.off = !rede.off; tx(); pinta(); av.hidden = !rede.off; av.innerHTML = `Com a chave <b>${esc(o.chave.chave)}</b> aberta, ${plural(nt, 'trecho de MT fica', 'trechos de MT ficam')}${nx ? ` e ${plural(nx, 'trafo', 'trafos')}` : ''} sem energia em volta da obra.` } }
   }
 
   /* câmera: arrastar gira, dois dedos ou botão direito move, roda aproxima */
@@ -194,9 +196,9 @@ function montar3d(T, host, o, op, est) {
   const poeCam = (c, q) => { const ce = Math.cos(q.el); c.position.set(q.x + Math.sin(q.az) * ce * q.d, q.y + Math.sin(q.el) * q.d, q.z + Math.cos(q.az) * ce * q.d); c.lookAt(q.x, q.y, q.z); c.updateMatrixWorld() }, prova = new T.PerspectiveCamera(cam.fov, 1, .1, 1e5), v4 = new T.Vector3();
   /** Ajusta distância e centro até todos os postes caberem na área livre da tela. */
   const enquadra = voltas => {
-    const w = host.clientWidth || 700, h = host.clientHeight || 500, as = w / h, f = Math.tan(cam.fov * Math.PI / 360), tp = op.tv ? .86 : 1 - 2 * 74 / h, bx = op.tv ? -.8 : -1 + 2 * 104 / h, lx = 1 - 2 * 46 / w; prova.aspect = as; prova.updateProjectionMatrix(); A.y = H * .35;
+    const w = host.clientWidth || 700, h = host.clientHeight || 500, as = w / h, f = Math.tan(cam.fov * Math.PI / 360), lado = op.palco && w > 860, tp = op.tv ? .86 : op.palco ? .74 : 1 - 2 * 74 / h, bx = op.tv ? -.8 : op.palco ? lado ? -.6 : -.78 : -1 + 2 * 104 / h, xe = lado ? -.04 : -1 + 2 * 46 / w, xd = 1 - 2 * 46 / w; prova.aspect = as; prova.updateProjectionMatrix(); A.y = H * .35;
     for (let i = 0; i < (voltas || 14); i++) { poeCam(prova, A); let x0 = 9, x1 = -9, y0 = 9, y1 = -9, tras = false; N.forEach(p => { const [x, z] = pos[String(p.n)];[0, H * 1.25].forEach(y => { v4.set(x, y, z).project(prova); if (v4.z > 1) tras = true; x0 = Math.min(x0, v4.x); x1 = Math.max(x1, v4.x); y0 = Math.min(y0, v4.y); y1 = Math.max(y1, v4.y) }) }); if (tras) { A.d *= 1.5; continue }
-      const k = Math.max((x1 - x0) / (2 * lx), (y1 - y0) / (tp - bx)), dx = (x0 + x1) / 2, dy = (y0 + y1) / 2 - (tp + bx) / 2, sa = Math.sin(A.az), ca = Math.cos(A.az), r = dx * A.d * f * as, u = dy * A.d * f / Math.max(.2, Math.sin(A.el)); A.x += ca * r - sa * u; A.z += -sa * r - ca * u; A.d = Math.max(mn, A.d * (1 + (k - 1) * .8)) }
+      const k = Math.max((x1 - x0) / (xd - xe), (y1 - y0) / (tp - bx)), dx = (x0 + x1 - xe - xd) / 2, dy = (y0 + y1) / 2 - (tp + bx) / 2, sa = Math.sin(A.az), ca = Math.cos(A.az), r = dx * A.d * f * as, u = dy * A.d * f / Math.max(.2, Math.sin(A.el)); A.x += ca * r - sa * u; A.z += -sa * r - ca * u; A.d = Math.max(mn, A.d * (1 + (k - 1) * .8)) }
   };
   const quadro = () => { A.x = cx; A.z = cz; A.el = .4; A.d = ext * 1.6; let az = dir0 + Math.PI / 2; if (Math.cos(az) < -.1) az += Math.PI; A.az = az + .42; enquadra() };   // de frente para o traçado, meio de lado
   quadro(); Object.assign(C, A, { d: A.d * (quieto ? 1 : 1.35), az: A.az - (quieto ? 0 : .5) });
@@ -208,7 +210,7 @@ function montar3d(T, host, o, op, est) {
     on('pointerdown', e => { girando = false; tela.setPointerCapture(e.pointerId); P2.set(e.pointerId, [e.clientX, e.clientY]); mov = 0; if (P2.size === 2) { const [a, b] = [...P2.values()]; pin = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), D: A.d, m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; mov = 99 } });
     on('pointermove', e => { const q = P2.get(e.pointerId); if (!q) return; const dx = e.clientX - q[0], dy = e.clientY - q[1]; P2.set(e.pointerId, [e.clientX, e.clientY]); mov += Math.abs(dx) + Math.abs(dy); if (P2.size === 2 && pin) { const [a, b] = [...P2.values()], m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; A.d = Math.max(mn, Math.min(mx, pin.D * pin.d / Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])))); move(m[0] - pin.m[0], m[1] - pin.m[1]); pin.m = m } else if (e.buttons === 2 || e.shiftKey) move(dx, dy); else { A.az -= dx * .0062; A.el = Math.max(.08, Math.min(1.52, A.el + dy * .005)) } sujo = true });
     const solto = e => { const t = P2.delete(e.pointerId); pin = null; if (t && mov < 7 && e.type === 'pointerup') clica(e) }; on('pointerup', solto); on('pointercancel', solto); on('contextmenu', e => e.preventDefault());
-    on('wheel', e => { e.preventDefault(); girando = false; A.d = Math.max(mn, Math.min(mx, A.d * Math.exp(e.deltaY * .0011))); sujo = true }, { passive: false });
+    if (!op.palco) on('wheel', e => { e.preventDefault(); girando = false; A.d = Math.max(mn, Math.min(mx, A.d * Math.exp(e.deltaY * .0011))); sujo = true }, { passive: false });
   }
   const v3 = new T.Vector3(), naTela = (x, y, z) => { v3.set(x, y, z).project(cam); return [(v3.x * .5 + .5) * host.clientWidth, (-v3.y * .5 + .5) * host.clientHeight, v3.z] };
   function clica(e) { const r = tela.getBoundingClientRect(), X = e.clientX - r.left, Y = e.clientY - r.top; let m = null, md = 30; for (const n in post) { const q = post[n]; for (const y of [0, H * .5, H * .95, H * 1.2]) { const [a, b, c] = naTela(q.x, y, q.z), d = Math.hypot(a - X, b - Y); if (c < 1 && d < md) { md = d; m = q } } } if (m && op.onPoste) op.onPoste('P' + m.p.n) }
@@ -216,15 +218,15 @@ function montar3d(T, host, o, op, est) {
   /* controles */
   let D = datas3d(o), nd = dias3d(D.d0, D.d1), nh = dias3d(D.d0, D.hj), t = nh, toca = null; const dd = i => pgMais(D.d0, Math.round(i));
   const c3 = document.createElement('div'); c3.className = 'c3'; const temFilme = nd > 0 && Object.values(D.p).some(q => q.em);
-  c3.innerHTML = op.tv ? '<div class="dt"></div>' : `<button type="button" class="pl" aria-label="Ver a obra sendo feita">${ic('play', 22)}</button><div class="dt"></div><div class="rg"><input type="range" min="0" max="${nd}" step="1" value="${nh}" aria-label="Dia da obra"><i style="left:${nd ? nh / nd * 100 : 100}%"></i></div>`; if (temFilme) host.appendChild(c3);
-  const o3 = document.createElement('div'); o3.className = 'o3'; if (!op.tv) { o3.innerHTML = `<div class="seg">${[['projeto', 'Projeto'], ...(G.m ? [['satelite', 'Satélite']] : []), ['limpa', 'Limpo']].map(([k, x]) => `<button type="button" data-b3="${k}">${x}</button>`).join('')}</div><button type="button" class="btn sm" id="topo3">${ic('refaz', 18)}Ver de cima</button>`; host.appendChild(o3) }
-  $$('[data-b3]', host).forEach(b => b.onclick = () => trocaBase(b.dataset.b3)); { const b = $('#topo3', host); b && (b.onclick = () => { const cima = A.el < 1.3; girando = false; if (cima) { A.el = 1.5; A.az = 0; enquadra(); b.innerHTML = ic('cubo', 18) + 'Ver de lado' } else { quadro(); b.innerHTML = ic('refaz', 18) + 'Ver de cima' } sujo = true }) }
+  c3.innerHTML = op.tv ? '<div class="dt"></div>' : `<button type="button" class="pl" aria-label="Ver a obra sendo feita">${ic('play', 22)}</button><div class="dt"></div><div class="rg"><input type="range" min="0" max="${nd}" step="1" value="${nh}" aria-label="Dia da obra"><i style="left:${nd ? nh / nd * 100 : 100}%"></i></div>`; if (temFilme && !op.palco) host.appendChild(c3);
+  const o3 = document.createElement('div'); o3.className = 'o3'; if (!op.tv && !op.palco) { o3.innerHTML = `<details class="cam3"><summary class="btn sm" aria-label="Fundo e ângulo">${ic('camadas', 19)}</summary><div>${[['limpa', 'Chão limpo'], ['projeto', 'Desenho do projeto'], ...(G.m ? [['satelite', 'Satélite']] : [])].map(([k, x]) => `<button type="button" data-b3="${k}">${x}</button>`).join('')}<button type="button" id="topo3">Ver de cima</button></div></details>`; host.appendChild(o3) }
+  $$('[data-b3]', host).forEach(b => b.onclick = () => { trocaBase(b.dataset.b3); lsSet('fisc.base3d', b.dataset.b3); $('.cam3', host).open = false }); { const b = $('#topo3', host); b && (b.onclick = () => { const cima = A.el < 1.3; girando = false; if (cima) { A.el = 1.5; A.az = 0; enquadra(); b.textContent = 'Ver de lado' } else { quadro(); b.textContent = 'Ver de cima' } sujo = true }) }
   const rg = $('input', c3), bp = $('.pl', c3), dt = $('.dt', c3), tot = N.length;
   /** cor do poste no dia d */
   const classe = (q, d) => { if (q.real && q.em <= d) return q.fis && q.fisEm <= d ? (q.fis === 'aprovado' ? 'fis' : 'rep') : q.tipo; if (q.nao && d >= D.hj && !(q.em && q.em <= d && d > D.hj)) return 'bad'; return !q.real && q.em && q.em <= d && d > D.hj ? 'prev' : '' };
   const mostraDia = (i, ja) => {
     const d = dd(i); let n = 0, sel = op.getSel ? op.getSel() : null;
-    for (const k in post) { const q = post[k], c = classe(D.p[k] || {}, d), sobe = D.sem || c && c !== 'bad' ? 1 : 0; n += sobe; if (q.c !== c || ja) { q.c = c; q.m.material = c === 'prev' ? mat.prev : c === 'bad' ? mat.nao : mat.cheio; q.s.visible = !sobe; q.s.material = c === 'bad' ? mat.nao : mat.falta; q.d.geometry = c ? disco : anel; q.d.material.color.copy(lin(M3.cor[c])) } q.alvo = sobe; if (ja) q.v = sobe; q.b.className = c + (sel === 'P' + k ? ' sel' : '') + (q.t.ret ? ' ret' : '') }
+    for (const k in post) { const q = post[k], c = classe(D.p[k] || {}, d), sobe = D.sem || c && c !== 'bad' ? 1 : 0; n += sobe; if (q.c !== c || ja) { q.c = c; q.m.material = c === 'prev' ? mat.prev : c === 'bad' ? mat.nao : mat.cheio; q.s.visible = !sobe; q.s.material = c === 'bad' ? mat.nao : mat.falta; q.d.geometry = c ? disco : anel; q.d.material.color.copy(lin(M3.cor[c])) } q.alvo = sobe; if (ja) q.v = sobe; q.b.className = c + (sel === 'P' + k ? ' sel' : '') + (q.t.ret ? ' ret' : '') + (op.foco && op.foco.has('P' + k) ? ' foco' : '') }
     for (const w of vao) { const q = D.v[w.v.key] || {}, f = q.em && q.em <= d && (q.real || d > D.hj) ? 1 : 0; w.m.material = q.real ? cabo : caboPrev; w.alvo = f; if (ja) w.k = f; }
     if (dt) dt.innerHTML = `<b>${diaSem(d)}</b><small>${d === D.hj ? 'hoje, ' : d > D.hj ? 'previsto, ' : ''}${n} de ${tot} postes</small>`; if (rg && document.activeElement !== rg) rg.value = Math.round(i); sujo = true;
   };
@@ -232,9 +234,8 @@ function montar3d(T, host, o, op, est) {
   const tocar = (de, ate, seg, fim) => { toca = { de, ate, seg: Math.max(.4, seg), t: 0, fim }; icone() };
   if (bp) bp.onclick = () => { girando = false; if (toca) { toca = null; icone(); return } const ini = t >= nd - .5 || t === nh && !D.prev ? 0 : t === nh ? 0 : t; tocar(ini, nd, Math.min(11, 2.5 + (nd - ini) * .16)) };
   if (rg) { rg.oninput = () => { toca = null; icone(); girando = false; t = +rg.value; mostraDia(t) } }
-  mostraDia(0, true); if (quieto || !temFilme) { t = nh; mostraDia(nh, true) } else { t = 0; setTimeout(() => est.vivo && tocar(0, op.tv ? nd : nh, op.tv ? 13 : Math.min(3.4, 1.2 + nh * .07)), 650) }
-  if (!op.tv) { const dc = document.createElement('div'); dc.className = 'dica'; dc.textContent = 'Arraste para girar, role para aproximar e toque num poste. Postes maiores que o real.'; host.appendChild(dc); setTimeout(() => dc.remove(), 9000) }
-  trocaBase('projeto');
+  mostraDia(0, true); if (quieto || !temFilme) { t = nh; mostraDia(nh, true) } else { t = 0; setTimeout(() => est.vivo && tocar(0, op.tv ? nd : nh, op.tv ? 13 : op.palco ? Math.max(2.4, Math.min(5, 1.8 + nh * .08)) : Math.min(3.4, 1.2 + nh * .07)), op.palco ? 250 : 650) }
+  trocaBase(op.tv || op.palco ? 'limpa' : lsGet('fisc.base3d', 'limpa'));
 
   /* laço de desenho: só redesenha quando algo mudou */
   const mm = new T.Matrix4(), ajusta = () => { const w = host.clientWidth, h = host.clientHeight; if (!w || !h) return; rd.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); if (girando) quadro(); sujo = true }, ro = new ResizeObserver(ajusta); ro.observe(host); ajusta();
@@ -246,7 +247,7 @@ function montar3d(T, host, o, op, est) {
     for (const n in post) { const q = post[n]; if (q.v !== q.alvo) { q.v = q.alvo ? Math.min(1, q.v + dt_ * 1.5) : Math.max(0, q.v - dt_ * 3); sujo = true } const y = Math.max(.001, mola(q.v)); q.m.scale.y = y; q.m.visible = q.v > 0 }
     for (const w of vao) { if (w.k !== w.alvo) { w.k = w.alvo ? Math.min(1, w.k + dt_ * 1.3) : 0; sujo = true } w.m.visible = w.k > 0; w.tr.visible = w.k < 1; w.m.geometry.setDrawRange(0, Math.floor(w.n / 6 * w.k) * 6) }
     if (rede.pul && !rede.off && !quieto) { const Q = rede.pul; Q.t = (Q.t + dt_ * H * 1.9) % Q.passo; let i = 0; for (const q of Q.cam3) { let s = (Q.t - q.d0 % Q.passo + Q.passo) % Q.passo, j = 1; for (; s < q.L && i < Q.pu.instanceMatrix.count; s += Q.passo) { while (j < q.ac.length - 1 && q.ac[j] < s) j++; const f = (s - q.ac[j - 1]) / ((q.ac[j] - q.ac[j - 1]) || 1), a = q.k[j - 1], b = q.k[j]; Q.pu.setMatrixAt(i++, mm.makeTranslation(a[0] + (b[0] - a[0]) * f, H * .93, a[1] + (b[1] - a[1]) * f)) } } Q.pu.count = i; Q.pu.visible = true; Q.pu.instanceMatrix.needsUpdate = true; sujo = true } else if (rede.pul) Q0();
-    if (mex || sujo) { desenha(); sujo = false }
+    if (mex || sujo) { desenha(); sujo = false; if (op.pronto) { const f = op.pronto; op.pronto = null; f() } }
   }
   function Q0() { if (rede.pul.pu.visible) { rede.pul.pu.visible = false; sujo = true } }
   function desenha() {
@@ -256,7 +257,7 @@ function montar3d(T, host, o, op, est) {
     L.sort((a, b) => b.s - a.s || a.z - b.z); const oc = []; const W = host.clientWidth, HH = host.clientHeight; for (const q of L) { const fora = q.z > 1 || q.x < 8 || q.y < 8 || q.x > W - 8 || q.y > HH - 8, tapa = oc.some(p => Math.abs(p.x - q.x) < ((p.w || 0) + (q.w || 0) + 24) && Math.abs(p.y - q.y) < 21); if (fora || tapa && !q.s) { q.b.style.visibility = 'hidden'; continue } oc.push(q); q.b.style.visibility = ''; q.b.style.left = q.x.toFixed(1) + 'px'; q.b.style.top = q.y.toFixed(1) + 'px' }
   }
   // computador sem placa de vídeo: tira a sombra, desce a resolução e para o giro, para não travar
-  let lento = 0, quadros = 0, leve = false; const alivia = ms => { if (leve || ++quadros < 6 || quadros > 90) return; lento += ms; if (quadros === 45 && lento / 39 > 48) { leve = true; rd.shadowMap.enabled = false; sol.castShadow = false; somb.visible = false; rd.setPixelRatio(1); if (!op.tv) girando = false; cena.traverse(m => m.material && [].concat(m.material).forEach(x => x.needsUpdate = true)); ajusta() } };
+  let lento = 0, quadros = 0, leve = false; const alivia = ms => { if (leve || ++quadros < 6 || quadros > 90) return; lento += ms; if (quadros === 45 && lento / 39 > 48) { leve = true; if (op.palco && op.lento) return op.lento(); rd.shadowMap.enabled = false; sol.castShadow = false; somb.visible = false; rd.setPixelRatio(1); if (!op.tv) girando = false; cena.traverse(m => m.material && [].concat(m.material).forEach(x => x.needsUpdate = true)); ajusta() } };
   tela.addEventListener('webglcontextlost', e => { e.preventDefault(); if (!est.vivo) return; est.api.limpa(); host.innerHTML = '<div class="car">O 3D parou neste aparelho. Use a planta ou o mapa.</div>' });
   let ult = 0, raf = 0; const laco = ts => { if (!est.vivo) return; raf = requestAnimationFrame(laco); if (est.para) return; alivia(ts - ult); const q = Math.min(.05, (ts - ult) / 1000 || .016); ult = ts; if (host.isConnected) passo(q); else est.api.limpa() }; raf = requestAnimationFrame(laco);
   est.api = {
