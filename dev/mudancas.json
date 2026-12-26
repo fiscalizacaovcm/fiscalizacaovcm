@@ -1,6 +1,7 @@
 {
- "versao": "2.2.0",
+ "versao": "2.3.0",
  "mudancas": [
+  "Obras abre dentro do app de Assinaturas, para quem é da Copel, sem outro link e sem outro código.",
   "Mais rápido. O servidor pede à planilha só o que mudou: atualizar a tela depois que alguém salva caiu de 53 idas ao Google para 9, e o que chega no aparelho, de 1,4 MB para 9 KB (com 300 obras de teste).",
   "Empenhar não segura mais a tela. A obra segue para o servidor sozinha e você já confere o próximo projeto. Se a internet cair, ela fica guardada e vai depois.",
   "Aprovar postes aparece na hora e o envio segue sozinho.",

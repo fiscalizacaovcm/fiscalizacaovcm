@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '2.1';
+const VERSAO_SERVIDOR = '2.2';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -320,6 +320,7 @@ function processar(req) {
   try {
     estruturaEmDia();
     abrir(['chaves', 'config'].concat(ABAS_ACAO[req.acao] || []));
+    if (req.acao === 'entrarAssinaturas') return entrarAssinaturas(req);
     const p = perfil(req.chave);
     if (!p) return { ok: false, erro: 'código de acesso inválido ou bloqueado', codigo: 'chave' };
     if (p.papel === 'empreiteira' && MODULO_ACAO[req.acao] && !moduloLigado(MODULO_ACAO[req.acao], p.empresa)) return { ok: false, erro: 'esta parte do app ainda não foi liberada para a sua empresa' };
@@ -1394,6 +1395,28 @@ function pedirAssinaturas(corpo) {
   if (!j.ok) throw new Error('app de Assinaturas: ' + (j.erro || 'erro'));
   return j;
 }
+/** Quem é da Copel e já entrou no Assinaturas entra aqui sem digitar outro código: o Assinaturas confirma quem é (passe de uso único).
+ *  Usa o código que a pessoa já tem nesta planilha (mesmo nome e papel) ou cria um. Bloqueado aqui continua bloqueado. */
+function entrarAssinaturas(req) {
+  if (!assinaturasLigado()) return { ok: false, erro: 'o app de Obras ainda não está ligado ao de Assinaturas' };
+  const x = pedirAssinaturas({ acao: 'conferirPasse', passe: String(req.passe || '') });
+  if (['gestor', 'fiscal'].indexOf(x.papel) < 0) return { ok: false, erro: 'sem permissão' };
+  const nome = String(x.responsavel || '').trim() || (x.papel === 'gestor' ? 'Gestor' : 'Fiscal'), igual = function (v) { return String(v || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); };
+  let chave = '', bloq = false;
+  comTrava(function () {
+    const L = linhas('chaves').filter(function (r) { return r[0] && GRUPO_FUNCAO[normFuncao(r[1], r[2])] === x.papel && igual(r[3]) === igual(nome); });
+    const boa = L.filter(function (r) { return !/^N[AÃ]O$/i.test(String(r[4]).trim()); })[0];
+    if (boa) { chave = String(boa[0]); return; }
+    if (L.length) { bloq = true; return; }
+    const pre = lerConfig().prefixo || 'CEP', tem = {}; linhas('chaves').forEach(function (r) { tem[r[0]] = 1; });
+    do { chave = pre + '-' + sorteio(4) + '-' + sorteio(4); } while (tem[chave]);
+    anexar('chaves', { chave: chave, papel: x.papel, empresa: 'Copel', responsavel: nome, ativa: 'SIM', criadaEm: agoraIso(), ultimoUso: '' });
+  });
+  if (bloq) return { ok: false, erro: 'o seu acesso a Obras está bloqueado: fale com o gestor' };
+  const p = perfil(chave); marcarUso(p);
+  return { ok: true, chave: chave, perfil: publico(p), dados: dados(p, { v: 2 }) };
+}
+function sorteio(n) { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let t = ''; Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid()).slice(0, n).forEach(function (b) { t += A.charAt(b & 31); }); return t; }
 function novidadesAssinaturas(p, req) {
   if (p.papel === 'empreiteira') return { ok: false, erro: 'sem permissão' };
   if (!assinaturasLigado()) return { ok: true, ligado: false, aes: [], docs: [] };

@@ -32,6 +32,6 @@ function ligarModulos(app) {
 /** Tira do menu o que ainda não foi liberado. */
 function aplicarModulos() {
   const vis = (id, v) => { const e = $(id); if (e) e.classList.toggle('hidden', !v) };
-  vis('#nav [data-v=pdes]', mod('pde')); vis('#nav [data-v=docs]', mod('medicao')); vis('#naveq', mod('campo') && S.sess.some(x => ['dono', 'supervisor_emp'].includes(funcaoDe(x))));
+  vis('#nav [data-v=pdes]', mod('pde')); vis('#nav [data-v=docs]', QUADRO || mod('medicao')); vis('#naveq', mod('campo') && S.sess.some(x => ['dono', 'supervisor_emp'].includes(funcaoDe(x))));
   const soCampo = S.sess.length && !souCopel() && innerWidth < 760; $$('.top .modesw').forEach(m => m.classList.toggle('hidden', !!soCampo || !mod('campo') || innerWidth < 760));
 }

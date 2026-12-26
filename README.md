@@ -100,3 +100,8 @@ O código fica só na aba `config` (`chaveAssinaturas`) e só lê: não assina, 
 - Os arquivos (plantas, fotos e PDFs) ficam no Drive da divisão, compartilhados **só por link**. Quem não tem o link não encontra os arquivos.
 - O app lê automaticamente os postes numerados dos PDFs do GEO. Se algum PDF vier como imagem (escaneado), os postes são marcados à mão na tela de conferência.
 - As US executadas são estimadas proporcionalmente aos postes executados.
+
+## Obras dentro do app de Assinaturas (pasta copel/)
+A Copel usa Obras pelo link do Assinaturas. O servidor dele busca `copel/obras.html`, `copel/versao.json` e `copel/lib/` na branch `main` e abre num quadro da própria página.
+- **Atualizar a tela:** `python3 dev/monta_copel.py <saída> <pasta com pdf.min.js e pdf.worker.min.js>`, copiar a saída para `copel/` na `main` e enviar. Vale para todos na segunda vez que abrirem, sem mexer no Apps Script. É produção: só com aprovação.
+- **Entrar:** o Assinaturas dá um passe de uso único (2 minutos) e o servidor de Obras confere o passe com o código da ligação.

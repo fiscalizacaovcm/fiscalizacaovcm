@@ -2,8 +2,15 @@
 'use strict';
 const CFG = window.FISC_CONFIG || { divisoes: {} };
 /* homologação e produção podem rodar no mesmo endereço (github.io): cada ambiente guarda os dados separados */
-const NS = CFG.ambiente ? CFG.ambiente + ':' : '';
-const VERSAO_APP = '2.2.0';
+const AMB_DADOS = CFG.guarda || CFG.ambiente, NS = AMB_DADOS ? AMB_DADOS + ':' : '';
+/* dentro do app de Assinaturas (quadro): quem abre a página é ele, que entrega as bibliotecas, confirma quem entrou e cuida do Sair */
+const QUADRO = CFG.quadro ? window.parent.PONTE_OBRAS : null;
+/* no quadro o endereço da página não é nosso: a rota fica na memória */
+let ROTA_Q = 'inicio';
+const rotaAtual = () => QUADRO ? ROTA_Q : (location.hash || '').slice(1);
+function irPara(h) { h = String(h || '').replace(/^#/, ''); if (!QUADRO) { location.hash = h; return } if (h === 'docs' || h === 'assinar') return QUADRO.assinaturas(); ROTA_Q = h; dispatchEvent(new Event('hashchange')) }
+if (QUADRO) document.addEventListener('click', e => { const l = e.target.closest && e.target.closest('a[href^="#"]'); if (l) { e.preventDefault(); irPara(l.getAttribute('href')) } });
+const VERSAO_APP = '2.3.0';
 /* base do pdf.js: cdnjs por padrão (GitHub Pages); o pacote local define CFG.pdfjsBase
    para servir tudo do disco e não depender de liberar a CDN na rede. */
 const PDFJS_BASE = CFG.pdfjsBase || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
@@ -81,7 +88,7 @@ function divisaoDoCodigo(c) {
 /* ================= armazenamento local (IndexedDB) ================= */
 const IDB = {
   db: null,
-  open() { if (this.db) return Promise.resolve(this.db); return new Promise((ok, ko) => { const r = indexedDB.open('fiscalizacao' + (CFG.ambiente ? '-' + CFG.ambiente : ''), 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => { this.db = r.result; ok(r.result) }; r.onerror = () => ko(r.error) }) },
+  open() { if (this.db) return Promise.resolve(this.db); return new Promise((ok, ko) => { const r = indexedDB.open('fiscalizacao' + (AMB_DADOS ? '-' + AMB_DADOS : ''), 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => { this.db = r.result; ok(r.result) }; r.onerror = () => ko(r.error) }) },
   async tx(mode, fn) { const db = await this.open(); return new Promise((ok, ko) => { const t = db.transaction('kv', mode); const st = t.objectStore('kv'); const q = fn(st); t.oncomplete = () => ok(q && q.result); t.onerror = () => ko(t.error) }) },
   get(k) { return this.tx('readonly', s => s.get(k)) },
   set(k, v) { return this.tx('readwrite', s => s.put(v, k)) },
@@ -406,13 +413,14 @@ function vConta(app) {
   const PAPEL = { gestor: 'Gestor', fiscal: 'Fiscal', empreiteira: 'Empreiteira' }, g = S.sess.filter(s => s.papel === 'gestor');
   app.innerHTML = `<div class="${S.mode === 'campo' ? 'hini campo' : ''}" style="max-width:860px"><div class="${S.mode === 'campo' ? 'fhead' : ''}"><h1 style="margin-bottom:14px">Conta</h1></div><div class="${S.mode === 'campo' ? 'hcol' : ''}">
    ${S.sess.map(s => `<div class="acc"><div><b style="font-size:18px">${esc(s.div)}</b> <span class="chip">${esc(FUNC_NOME[funcaoDe(s)] || PAPEL[s.papel] || s.papel)}</span><div class="muted">${esc([s.empresa, s.responsavel].filter(Boolean).join(', '))}</div></div><button class="btn sm" data-sair="${esc(s.pref)}">Sair</button></div>`).join('')}
-   ${souCopel() ? '<button class="btn sm" id="maisdiv" style="margin-top:6px">Conectar outra divisão</button>' : ''}
+   ${souCopel() && !QUADRO ? '<button class="btn sm" id="maisdiv" style="margin-top:6px">Conectar outra divisão</button>' : ''}
    ${souCopel() && innerWidth < 760 && mod('campo') ? `<label class="f">Tela do celular</label><div class="modesw seg"><button data-m="gestao" class="${S.mode === 'gestao' ? 'on' : ''}">Gestão</button><button data-m="campo" class="${S.mode === 'campo' ? 'on' : ''}">Campo</button></div>` : ''}
    <div style="max-width:460px"><label class="f" for="nm" style="margin-top:22px">Seu nome, que vai junto com cada registro de campo</label><input class="i" id="nm" value="${esc(S.nome)}">${S.sess.some(s => s.papel === 'empreiteira') ? `<label class="f" for="tl">Seu telefone com DDD, usado nos pedidos de PDE e PLV</label><input class="i" id="tl" type="tel" inputmode="numeric" value="${esc(lsGet('fisc.tel', ''))}">` : ''}</div>
    <p class="muted" style="margin-top:18px">${S.fila.length ? `${plural(S.fila.length, 'registro esperando', 'registros esperando')} sinal. <button class="btn sm" id="envf">Enviar agora</button>` : 'Tudo enviado.'} Versão ${VERSAO_APP}.</p>${velocidadeHtml()}
    ${g.map(modulosHtml).join('')}</div></div>`;
   ligarModulos(app); $$('.modesw button', app).forEach(b => b.onclick = () => { lsSet('fisc.modo', b.dataset.m); go('inicio') });
   $$('[data-sair]', app).forEach(b => b.onclick = () => {
+    if (QUADRO) return QUADRO.sair();
     const s = sessDe(b.dataset.sair); if (S.fila.some(f => f.pref === s.pref) && !b.dataset.conf) { b.dataset.conf = 1; b.textContent = 'Há registros não enviados. Sair mesmo?'; return }
     S.sess = S.sess.filter(x => x !== s); salvarSess(); IDB.del('cache:' + s.pref).catch(() => { }); delete S.raw[s.pref];
     S.obras = S.obras.filter(o => o.pref !== s.pref); S.regs = S.regs.filter(r => r.pref !== s.pref); reindex(); route();
@@ -425,14 +433,14 @@ function vConta(app) {
 
 /* ================= roteamento ================= */
 function route() {
-  let h = (location.hash || '').slice(1); if (S.view === 'tv' && h !== 'tv') pararTv();
+  let h = rotaAtual(); if (S.view === 'tv' && h !== 'tv') pararTv();
   { const m = h.match(/^((?:obra|hist)-[^/]+)\/(\w+)$/); S.sub = m ? m[2] : ''; if (m) h = m[1] }   // obra-<id>/3d, /mapa, /campo, /docs…
   // empreiteira: no celular só a tela de campo; no PC (tela larga) também a de gestão (Início, Painel, Mapa, Obras…), só com as obras dela
   const soCampo = S.sess.length && !souCopel() && innerWidth < 760;
   // sem o módulo Campo liberado não há tela de campo: todo mundo usa as telas de acompanhamento
   const temCampo = S.sess.length && (mod('campo') || mod('pde')), modoPadrao = () => temCampo ? lsGet('fisc.modo', innerWidth < 760 ? 'campo' : 'gestao') : 'gestao';
   let m = h.match(/^(campo)(?:-(.+))?$/);
-  if (!S.sess.length) { S.view = 'login' }
+  if (!S.sess.length) { if (QUADRO) return QUADRO.renovar(); S.view = 'login' }
   else if (h === 'conta') { S.view = 'conta'; S.mode = S.mode || (soCampo ? 'campo' : 'gestao') }
   else if (h === 'assinar' || /^doc-/.test(h)) { S.mode = soCampo ? 'campo' : (h === 'assinar' ? 'campo' : (S.mode || 'gestao')); S.view = h === 'assinar' ? 'assinar' : 'doc'; S.docId = h.slice(4) }
   else if (h === 'docs' && !soCampo) { S.mode = 'gestao'; S.view = souCopel() ? 'docs' : 'assinar' }
@@ -464,7 +472,7 @@ function route() {
   $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.v === S.view || (S.view === 'obra' && a.dataset.v === 'obras') || (S.view === 'hobra' && a.dataset.v === 'historico') || (S.view === 'doc' && a.dataset.v === 'docs') || (S.view === 'assinar' && a.dataset.v === 'docs')));
   closeLayer(); scrollTo(0, 0); render();
 }
-function go(h) { if (location.hash === '#' + h) route(); else location.hash = h }
+function go(h) { if (rotaAtual() === h) route(); else irPara(h) }
 $$('.top .modesw button').forEach(b => b.onclick = () => { lsSet('fisc.modo', b.dataset.m); go('inicio') });
 addEventListener('hashchange', route);
 
@@ -494,7 +502,8 @@ function ligarFiltroDiv() { $('#fdiv') && ($('#fdiv').onchange = e => { S.divFil
 /* ===== Painel: uma tela só, sem rolar nem filtrar — abre e lê ===== */
 /* ===== Mapa completo: lista das obras, camadas, rede e área desligada ===== */
 /* ===== mapa do Painel: obras (postes executados) + rede Copel até 1 km de cada obra ===== */
-function loadCss(href) { if ([...document.styleSheets].some(x => x.href && x.href.includes(href.replace('./', '')))) return; const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; document.head.appendChild(l) }
+function loadCss(href) { if (QUADRO) return;   // no quadro o estilo do mapa já vem junto
+  if ([...document.styleSheets].some(x => x.href && x.href.includes(href.replace('./', '')))) return; const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; document.head.appendChild(l) }
 async function carregarMunicipios() { if (window.MUN_PR) return window.MUN_PR; try { await loadScript(LIB.municipios); return window.MUN_PR } catch (e) { console.warn('municipios', e); return null } }
 /** Município de um ponto, pelos limites do IBGE que já estão no app: é aquele cujo centro se liga ao ponto sem cruzar nenhum limite. */
 async function municipioDoPonto(lat, lon) {
@@ -1083,7 +1092,9 @@ function vNova(app) {
   $$('[data-rmaes]', app).forEach(b => b.onclick = async () => { if (!b.dataset.conf) { b.dataset.conf = 1; b.textContent = 'Confirmar remoção'; return } b.disabled = true; try { await api(sessDe(b.dataset.pref), 'removerAes', { aes: b.dataset.rmaes }); toast('AES removida'); await sincronizar(); vNova(app) } catch (e) { toast(msgServidor(e), 1); b.disabled = false } });
 }
 let FILA_PDF = [];
-function loadScript(src){return new Promise((ok,ko)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>ko(new Error('não carregou '+src));document.head.appendChild(s)})}
+async function loadScript(src){
+ if(QUADRO){const n=Object.keys(LIB).find(k=>LIB[k]===src)||(/three/.test(src)?'three':''),t=await QUADRO.lib(n),s=document.createElement('script');s.textContent=t;document.head.appendChild(s);return}
+ return new Promise((ok,ko)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>ko(new Error('não carregou '+src));document.head.appendChild(s)})}
 /* ===== localização da obra pelo QR code do projeto ===== */
 /** Extrai lat/lon de link do Google Maps, "geo:" ou "lat, lon" (mesma regra do servidor). */
 function coordsDeTexto(t) {
@@ -1397,7 +1408,7 @@ function contadoresMenu() {
     const copel = S.sess.some(s => ['gestor', 'fiscal'].includes(s.papel));
     const pdeP = copel ? pdesIni().filter(d => d.status === 'solicitado').length : 0;
     set('nb-pdes', pdeP);
-    set('nb-docs', typeof docsPend === 'function' ? docsPend() : 0);
+    set('nb-docs', typeof docsPend === 'function' && !QUADRO ? docsPend() : 0);
   } catch (e) { console.warn('contadores', e) }
 }
 
@@ -1408,7 +1419,7 @@ function vEquipe(app) {
   if (!s) { app.innerHTML = '<div class="fcard empty" style="margin:16px">Só o dono ou o supervisor da empreiteira gerencia a equipe.</div>'; return }
   const E = (S.raw[s.pref] || {}).equipe || [], ativos = E.filter(e => e.ativo);
   const obras = ativasIni().filter(o => o.pref === s.pref).sort((a, b) => String(a.projeto).localeCompare(String(b.projeto)));
-  const link = location.origin + location.pathname;
+  const link = CFG.linkApp || location.origin + location.pathname;
   const msg = e => encodeURIComponent(`Olá, ${e.nome.split(' ')[0]}! Seu acesso ao app Fiscalização de Obras (${s.empresa}):\n${link}\nCódigo: ${e.chave}\nNo celular, abra o link, entre com o código e use "Adicionar à tela inicial".`);
   app.innerHTML = `<div class="hini ${S.mode === 'campo' ? 'campo' : 'gestao'}"><div class="${S.mode === 'campo' ? 'fhead' : ''}"><h1 style="margin-bottom:${S.mode === 'campo' ? 4 : 18}px">Equipe da ${esc(s.empresa)}</h1></div><div class="${S.mode === 'campo' ? 'hcol' : 'hgrid'}">
    <div class="hsec"><div class="hsec-t">Encarregados</div>
@@ -2625,7 +2636,7 @@ function aplicarAmbiente() {
   if (b && !document.querySelector('#topo .ambtag')) { const t = document.createElement('span'); t.className = 'ambtag'; t.textContent = nome; b.after(t); }
   document.title = '[' + nome + '] ' + document.title;
 }
-if ('serviceWorker' in navigator && location.protocol === 'https:') {
+if (!QUADRO && 'serviceWorker' in navigator && location.protocol === 'https:') {
   const sw = navigator.serviceWorker, jaTinha = !!sw.controller; let mexeu = false, recarregou = false;
   ['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, () => { mexeu = true }, { once: true, capture: true }));
   // o app abriu com a versão guardada e a nova terminou de baixar: troca sozinho se a pessoa ainda não começou a usar; senão, avisa
@@ -2636,10 +2647,19 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   });
   sw.register('sw.js').catch(() => { });
 }
+/** Entra com o passe que o Assinaturas entrega (só na primeira vez neste computador, ou se o código guardado deixou de valer). */
+async function entrarQuadro() {
+  if (S.sess.length) return;
+  const [pref, d] = Object.entries(CFG.divisoes)[0], j = await api({ url: d.url }, 'entrarAssinaturas', { passe: await QUADRO.passe() });
+  if (j.dados && j.dados.ok !== false) PRE_DADOS[pref] = j.dados;
+  S.sess = [{ pref, div: j.perfil.divisao || d.sigla, url: d.url, chave: j.chave, papel: j.perfil.papel, funcao: j.perfil.funcao, empresa: j.perfil.empresa, responsavel: j.perfil.responsavel }];
+  salvarSess(); garantirNome();
+}
 (async () => {
   montarMoldura(); aplicarAmbiente(); await conferirServidor(); garantirNome();
   // mostra o que já está no aparelho, depois atualiza
   for (const s of S.sess) { const raw = await carregarRaw(s.pref); if (raw.desde || Object.keys(raw.obras).length) S.carregado = true }
+  if (QUADRO) { try { await entrarQuadro() } catch (e) { return QUADRO.erro(e.message) } }
   montar(); await carregarFila(); reindex();
   route();
   carregarEnvios();

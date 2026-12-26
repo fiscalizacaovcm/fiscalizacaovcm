@@ -1,7 +1,7 @@
 /* Service worker · Fiscalização de Obras
  * O app abre na hora com os arquivos guardados no aparelho, mesmo com sinal fraco; antes ele esperava a internet para conferir
  * cada arquivo. TODA versão publicada troca o número abaixo: é ele que faz o aparelho buscar os arquivos novos. */
-const VERSAO = 'v79';
+const VERSAO = 'v80';
 // a homologação (pasta /homolog/) tem o próprio cache, separado do da produção
 const PREFIXO = 'fisc-app-' + (/\/homolog\/$/.test(self.registration.scope) ? 'homolog-' : '');
 const APP = PREFIXO + VERSAO;

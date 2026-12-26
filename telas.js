@@ -84,14 +84,14 @@ function vLogin(app, adicionando) {
       S.sess.push({ pref: d.pref, div: j.perfil.divisao || d.sigla, url: d.url, chave: c, papel: j.perfil.papel, funcao: j.perfil.funcao, empresa: j.perfil.empresa, responsavel: j.perfil.responsavel });
       salvarSess(); garantirNome();
       if (j.perfil.papel === 'empreiteira') lsSet('fisc.modo', innerWidth < 760 ? 'campo' : 'gestao');
-      location.hash = 'inicio';
+      irPara('inicio');
       await sincronizar(); route();
     } catch (e) { entrando = false; $('#entrar').disabled = false; $('#entrar').textContent = 'Entrar'; msg.textContent = e.rede ? 'Sem conexão com o servidor. Tente de novo com sinal.' : e.message }
   };
   $('#entrar').onclick = go_;
   $('#cod').oninput = e => { const i = e.target, v = fmtCodigo(i.value); if (v !== i.value) i.value = v };   // o traço entra sozinho: CEP-XXXX-XXXX
   $('#cod').onkeydown = e => { if (e.key === 'Enter') go_() };
-  $('#canc') && ($('#canc').onclick = () => { location.hash = 'painel'; route() });
+  $('#canc') && ($('#canc').onclick = () => { irPara('painel'); route() });
   setTimeout(() => $('#cod') && $('#cod').focus(), 50);
 }
 
@@ -493,7 +493,7 @@ function atualizarAbas() {
   tb.classList.toggle('hidden', !mostra); document.body.classList.toggle('tabs', !!mostra); if (!mostra) return;
   const f = minhaFuncao(), emp = !souCopel(), pde = mod('pde') && ['pdes', 'raio', 'PDE'], conta = ['conta', 'pessoa', 'Conta'], at = { flist: 'campo', obra: 'obras', hobra: 'obras', historico: 'obras' }[S.view] || S.view;
   const a = campo ? [['inicio', 'casa', 'Início'], ['campo', 'poste', 'Obras']] : [['inicio', 'casa', 'Início'], ['obras', 'poste', 'Obras']];
-  const b = (!campo ? [['mapa', 'mapa', 'Mapa'], pde && souCopel() ? pde : ['painel', 'painel', 'Painel']] : f === 'encarregado' ? [conta] : emp ? [pde, mod('medicao') ? ['assinar', 'assinar', 'Assinar'] : conta] : [pde, conta]).filter(Boolean), li = ([h, i, l]) => `<a href="#${h}" class="${at === h ? 'on' : ''}">${ic(i, 25)}${l}</a>`;
+  const b = (!campo ? [['mapa', 'mapa', 'Mapa'], QUADRO ? ['docs', 'assinar', 'Assinaturas'] : pde && souCopel() ? pde : ['painel', 'painel', 'Painel']] : f === 'encarregado' ? [conta] : emp ? [pde, mod('medicao') ? ['assinar', 'assinar', 'Assinar'] : conta] : [pde, conta]).filter(Boolean), li = ([h, i, l]) => `<a href="#${h}" class="${at === h ? 'on' : ''}">${ic(i, 25)}${l}</a>`;
   tb.innerHTML = a.map(li).join('') + (campo && mod('campo') ? `<button type="button" id="tbcam"><i>${ic('camera', 31)}</i>Fotografar</button>` : '') + b.map(li).join('');
   $('#tbcam') && ($('#tbcam').onclick = () => abrirCamera());
 }
