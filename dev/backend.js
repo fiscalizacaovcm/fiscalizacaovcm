@@ -115,7 +115,10 @@ const CACHE_GS = new Map();
       // aba nova na semente (ex.: bdo de exemplo) que o estado salvo ainda não tem: entra sem apagar o resto
       for (const [k, d] of Object.entries(seed.sheets)) if (!sheets[k]) sheets[k] = mkSheet(k, JSON.parse(JSON.stringify(d)));
     } else {   // primeira vez (ou dados de teste novos): carrega a semente
-      for (const [k, d] of Object.entries(seed.sheets)) sheets[k] = mkSheet(k, JSON.parse(JSON.stringify(d)));
+      // os dados de teste andam com o calendário (semanas inteiras, para o dia da semana não mudar)
+      const hj = new Date(), base = seed.base ? Math.floor((Date.UTC(hj.getFullYear(), hj.getMonth(), hj.getDate()) - Date.parse(seed.base)) / 6048e5) * 7 : 0;
+      const anda = v => typeof v === 'string' && base > 0 ? v.replace(/\b(20\d\d-\d\d-\d\d)(?!\d)/g, d => { const t = Date.parse(d); return isNaN(t) ? d : new Date(t + base * 864e5).toISOString().slice(0, 10) }) : v;
+      for (const [k, d] of Object.entries(seed.sheets)) sheets[k] = mkSheet(k, d.map((r, i) => i ? r.map(anda) : r.slice()));
       props = Object.assign({}, seed.props || {}); fid = seed.fid || 0; files = {};
       for (const [id, f] of Object.entries(seed.files || {})) files[id] = { b: b64d(f.b), t: f.t, n: f.n, pasta: f.pasta };
       agendarSalvar();

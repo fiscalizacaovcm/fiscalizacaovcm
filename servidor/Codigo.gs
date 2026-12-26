@@ -7,7 +7,7 @@
  * Para atualizar o código depois: Implantar > Gerenciar implantações > ✏️ > Versão: Nova versão > Implantar.
  * NUNCA use "Nova implantação" de novo, porque o endereço muda e o app perde a conexão.
  */
-const VERSAO_SERVIDOR = '1.44';
+const VERSAO_SERVIDOR = '2.0';
 
 const COLS_OBRAS = ['id', 'projeto', 'ose', 'descricao', 'cliente', 'local', 'municipio', 'projetista', 'empreiteira', 'aes', 'us',
   'empenhoEm', 'prazo', 'status', 'lat', 'lon', 'locOrigem', 'plantaId', 'plantaW', 'plantaH', 'pdfId', 'pdfNome',
@@ -34,6 +34,30 @@ const MAX_ANX = 15 * 1024 * 1024;
 /* BDO (Boletim Diário de Obra) puxado do app Diário de Obra (apiexterna.diariodeobra.app, header "token") */
 const COLS_BDO = ['id', 'obra', 'projeto', 'obraDO', 'data', 'numero', 'status', 'resumo', 'empreiteira', 'buscadoEm', 'alteradoEm'];
 const API_DO = 'https://apiexterna.diariodeobra.app/v1/';
+/* ---------- módulos: o app sobe aos poucos. Obras (empenho, painel, mapa) está sempre ligado; os outros o gestor libera
+ * na tela Conta, para todas as empreiteiras ou só para algumas. Fica no item "modulos" da aba config:
+ * {"campo":"todas","pde":["Serpa"],"medicao":"","mods":""}. ---------- */
+const MODULOS = ['campo', 'pde', 'medicao', 'mods'];
+const MODULO_ACAO = { registrar: 'campo', solicitarPde: 'pde', proporModificacao: 'mods', assinarDocumento: 'medicao' };
+function lerModulos() {
+  let m = null; try { m = JSON.parse(lerConfig().modulos || 'null'); } catch (e) { }
+  const o = {}; MODULOS.forEach(function (k) { const v = m ? m[k] : 'todas'; o[k] = v === 'todas' ? 'todas' : Array.isArray(v) ? v : ''; });
+  return o;
+}
+function moduloLigado(k, empresa) { const v = lerModulos()[k]; return v === 'todas' || (Array.isArray(v) && v.some(function (e) { return norm(e) === norm(empresa); })); }
+/** A empreiteira recebe só a situação dela; a Copel recebe tudo (para a tela que liga e desliga). */
+function modulosDe(p) {
+  if (p.papel !== 'empreiteira') return lerModulos();
+  const o = {}; MODULOS.forEach(function (k) { o[k] = moduloLigado(k, p.empresa) ? 'todas' : ''; }); return o;
+}
+function salvarModulos(p, req) {
+  if (p.papel !== 'gestor') return { ok: false, erro: 'só o gestor libera os módulos' };
+  const m = req.modulos || {}, o = {};
+  MODULOS.forEach(function (k) { const v = m[k]; o[k] = v === 'todas' ? 'todas' : Array.isArray(v) ? v.map(String).filter(Boolean).slice(0, 60) : ''; if (Array.isArray(o[k]) && !o[k].length) o[k] = ''; });
+  salvarConfig('modulos', JSON.stringify(o)); marcarAlteracao();
+  return { ok: true, modulos: o };
+}
+
 /* ---------- prazos de PDE/PLV (MIT 160806) em dias úteis: sem sábado, domingo e feriados nacionais + PR ---------- */
 const PRAZOS_PDE_PADRAO = { prazoPde: 10, prazoPlv: 5, prazoComplexo: 15, confirmarAntes: 3 };
 function prazosPde() {
@@ -205,6 +229,8 @@ function garantirEstrutura() {
   const cfg = lerConfig();
   Object.keys(PRAZOS_PDE_PADRAO).forEach(function (k) { if (cfg[k] === undefined) salvarConfig(k, PRAZOS_PDE_PADRAO[k]); });
   if (cfg.feriadosExtras === undefined) salvarConfig('feriadosExtras', '');
+  // módulos: planilha que já tem registro de campo ou PDE continua com tudo ligado; planilha nova começa só com Obras
+  if (cfg.modulos === undefined) { const usa = ler('registros').length || ler('pde').length; const m = {}; MODULOS.forEach(function (k) { m[k] = usa ? 'todas' : ''; }); salvarConfig('modulos', JSON.stringify(m)); }
   // nº de projeto lido com letra grudada (ex.: 1756608I) volta aos 7 dígitos: senão a ponte não acha na simulação
   ler('obras').forEach(function (o) { const n = numProjeto(o.projeto); if (n !== String(o.projeto || '')) atualizarLinha('obras', o.id, { projeto: n }); });
   // fiscal responsável: obra antiga sem fiscal recebe o fiscal que mais aparece nos PDE/PLV dela
@@ -263,6 +289,7 @@ function doPost(e) {
     estruturaEmDia();
     const p = perfil(req.chave);
     if (!p) return json({ ok: false, erro: 'código de acesso inválido ou bloqueado', codigo: 'chave' });
+    if (p.papel === 'empreiteira' && MODULO_ACAO[req.acao] && !moduloLigado(MODULO_ACAO[req.acao], p.empresa)) return json({ ok: false, erro: 'esta parte do app ainda não foi liberada para a sua empresa' });
     switch (req.acao) {
       case 'login': marcarUso(p); return json({ ok: true, perfil: publico(p), versao: VERSAO_SERVIDOR, dados: req.comDados ? dadosRapido(p, {}) : undefined });   // login já leva os dados: 1 ida ao servidor a menos
       case 'dados': return json(dadosRapido(p, req));
@@ -318,6 +345,8 @@ function doPost(e) {
       case 'cadastrarAssinante': return json(cadastrarAssinante(p, req));
       case 'imgAssinante': return json(imgAssinante(p, req));
       case 'revogarAssinante': return json(revogarAssinante(p, req));
+      case 'salvarModulos': return json(salvarModulos(p, req));
+      case 'imagemPlanta': return json(imagemPlanta(p, req));
       default: return json({ ok: false, erro: 'ação desconhecida' });
     }
   } catch (err) {
@@ -391,6 +420,7 @@ function dados(p, req) {
   out.anexos = anexosVisiveis(p, idsObras);
   out.bdo = bdoVisiveis(p, idsObras);
   out.perfil = publico(p);
+  out.modulos = modulosDe(p);
   if (p.papel === 'empreiteira') out.encarregados = listaEncarregados(p.empresa);
   if (p.funcao === 'dono' || p.funcao === 'supervisor_emp') out.equipe = equipeEmpresa(p.empresa);
   out.sim = lerSimMap();
@@ -1904,6 +1934,14 @@ function obraVisivel(p, id) {
   if (!o) return null;
   if (p.papel === 'empreiteira' && norm(o.empreiteira) !== norm(p.empresa)) return null;
   return o;
+}
+/** Imagem de uma folha da planta, para a vista 3D (o navegador não deixa usar no 3D a imagem que vem direto do Drive). */
+function imagemPlanta(p, req) {
+  const o = obraVisivel(p, req.id); if (!o) return { ok: false, erro: 'obra não encontrada' };
+  let ids = [o.plantaId]; try { ids = ids.concat((JSON.parse(o.folhas || '[]') || []).map(function (f) { return f.id; })); } catch (e) { }
+  if (ids.indexOf(req.arquivo) < 0) return { ok: false, erro: 'folha não encontrada' };
+  const b = DriveApp.getFileById(req.arquivo).getBlob();
+  return { ok: true, mime: b.getContentType(), b64: Utilities.base64Encode(b.getBytes()) };
 }
 function enviarAnexo(p, req) {
   const o = obraVisivel(p, req.obra);

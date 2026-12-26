@@ -1,29 +1,34 @@
 /* Barra do ambiente de desenvolvimento: versão, o que mudou, entrar como cada papel e reiniciar os dados de teste. */
 (function () {
   'use strict';
-  const css = `#devbar{position:fixed;left:10px;bottom:10px;z-index:99999;font:13px/1.4 Inter,system-ui,sans-serif}@media(max-width:640px){#devbar{bottom:84px;left:8px;opacity:.92}#devbar #devbt{padding:4px 9px!important;font-size:11px!important}}
-#devbar>button{background:#111827;color:#fff;border:0;border-radius:999px;padding:8px 14px;font-weight:700;box-shadow:0 4px 14px #0004;cursor:pointer}
-#devbar>button i{font-style:normal;color:#fbbf24}
-#devpn{display:none;position:absolute;left:0;bottom:44px;width:min(380px,92vw);max-height:72vh;overflow:auto;background:#fff;color:#111827;border-radius:14px;box-shadow:0 12px 40px #0005;padding:14px}
-#devpn.on{display:block}#devpn h4{margin:12px 0 6px;font-size:13px}#devpn h4:first-child{margin-top:0}
+  const css = `#devbar{position:fixed;left:16px;bottom:14px;z-index:300;font:14.5px/1.4 Atkinson,system-ui,sans-serif}
+#devbar>button{background:#fdf3d3;color:#7a5600;border:0;border-radius:8px;padding:8px 13px;font:inherit;font-weight:650;cursor:pointer}#devbar>button i{font-style:normal}
+body:not(:has(.login)) #devbar>button{display:none}
+.ambtag{cursor:pointer}
+@media(max-width:760px){body:not(:has(.login)) #devbar{left:50%;bottom:auto;top:0;transform:translateX(-50%)}body:not(:has(.login)) #devbar>button{display:block;font-size:11px;line-height:1.2;padding:1px 12px 3px;border-radius:0 0 8px 8px;background:#e0a100;color:#1e1e1c;white-space:nowrap}body:has(.cr) #devbar{display:none}}
+#devpn{display:none;position:fixed;right:16px;top:76px;width:min(420px,calc(100vw - 24px));max-height:calc(100vh - 100px);overflow:auto;background:#fff;color:#1e1e1c;border:1px solid #dededb;border-radius:14px;box-shadow:0 18px 50px -12px #0006;padding:16px;font:14.5px/1.4 Atkinson,system-ui,sans-serif;z-index:301}
+body:has(.login) #devpn{right:auto;left:16px;top:auto;bottom:64px}@media(max-width:760px){#devpn{right:12px;left:12px;top:72px;width:auto}}
+#devpn.on{display:block}#devpn h4{margin:16px 0 6px;font-size:15.5px}#devpn h4:first-child{margin-top:0}
 #devpn ul{margin:0;padding-left:18px}#devpn li{margin:3px 0}
-#devpn .k{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:#f3f4f6;border:0;border-radius:8px;padding:7px 9px;margin:3px 0;cursor:pointer;font:inherit;color:inherit}
-#devpn .k b{font-family:ui-monospace,monospace;font-size:12px}#devpn .k span{color:#6b7280;font-size:12px}
+#devpn .k{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:#f5f5f4;border:0;border-radius:8px;padding:9px 11px;margin:3px 0;cursor:pointer;font:inherit;color:inherit}
+#devpn .k b{font-size:14px}#devpn .k span{color:#5d5f60;font-size:13.5px}
 #devpn .rz{margin-top:12px;width:100%;background:#fee2e2;color:#991b1b;border:0;border-radius:8px;padding:9px;font-weight:700;cursor:pointer}
-#devpn .nt{color:#6b7280;font-size:12px;margin-top:8px}`;
+#devpn .nt{color:#5d5f60;font-size:13px;margin-top:8px}`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const el = document.createElement('div'); el.id = 'devbar';
-  el.innerHTML = `<button id="devbt" type="button">DESENVOLVIMENTO <i>v${esc(window.VERSAO_DEV || '')}</i></button><div id="devpn"></div>`;
-  document.body.appendChild(el);
-  const pn = el.querySelector('#devpn');
-  el.querySelector('#devbt').onclick = () => { pn.classList.toggle('on'); if (pn.classList.contains('on')) montar() };
+  el.innerHTML = `<button id="devbt" type="button">Ambiente de teste <i>v${esc(window.VERSAO_DEV || '')}</i></button>`;
+  document.body.appendChild(el); const pn = document.createElement('div'); pn.id = 'devpn'; document.body.appendChild(pn);   // fora do botão: o celular desloca a barra e levaria o quadro junto
+  const abre = () => { pn.classList.toggle('on'); if (pn.classList.contains('on')) montar() };
+  el.querySelector('#devbt').onclick = abre;
+  const tag = document.querySelector('#topo .ambtag'); if (tag) { tag.textContent = 'Ambiente de teste v' + (window.VERSAO_DEV || ''); tag.title = 'O que mudou, entrar como outro perfil e reiniciar os dados'; tag.onclick = abre }
+  document.addEventListener('pointerdown', e => { if (pn.classList.contains('on') && !pn.contains(e.target) && !el.contains(e.target) && e.target !== tag) pn.classList.remove('on') });
   async function montar() {
     let M = { versao: '', mudancas: [] }; try { M = await (await fetch('./dev/mudancas.json', { cache: 'no-store' })).json() } catch (e) { }
     await DEV.pronto;
     const ch = (DEV.sheet('chaves') || []).slice(1).filter(r => r[0] && String(r[4] || 'SIM').toUpperCase() !== 'NÃO');
-    pn.innerHTML = `<h4>Nesta versão (${esc(M.versao)})</h4><ul>${(M.mudancas || []).map(m => `<li>${esc(m)}</li>`).join('')}</ul>
-      <h4>Entrar como</h4>${ch.map(r => `<button class="k" type="button" data-c="${esc(r[0])}"><b>${esc(r[0])}</b><span>${esc(r[3] || r[2] || '')} · ${esc(r[1])}${r[2] && r[3] ? ' · ' + esc(r[2]) : ''}</span></button>`).join('')}
+    pn.innerHTML = `<h4>Entrar como</h4>${ch.map(r => `<button class="k" type="button" data-c="${esc(r[0])}"><b>${esc(r[0])}</b><span>${esc(r[3] || r[2] || '')} · ${esc(r[1])}${r[2] && r[3] ? ' · ' + esc(r[2]) : ''}</span></button>`).join('')}
+      <h4>O que mudou na ${esc(M.versao)}</h4><ul>${(M.mudancas || []).slice(0, 14).map(m => `<li>${esc(m)}</li>`).join('')}</ul>
       <h4>Rede Copel (ponte)</h4>
       <div class="nt" style="margin-top:0">As obras de teste já vêm com a rede. Para obras que você empenhar aqui: 1) copie o pedido; 2) no PC da Copel rode <b>python ponte.py --dev</b> na pasta da ponte; 3) importe o arquivo <b>resposta_dev.json</b> que ela gerar.</div>
       <button class="k" type="button" id="devped"><b>1. Copiar pedido para a ponte</b><span id="devpedn"></span></button>
@@ -58,6 +63,14 @@
       b.textContent = 'Reiniciando…'; await DEV.reiniciar();
     };
   }
+  // tela de entrada: atalhos para testar como cada pessoa
+  const atalhos = () => {
+    const cx = document.querySelector('.login .card'); if (!cx || cx.querySelector('#devat')) return;
+    const d = document.createElement('div'); d.id = 'devat'; d.style.cssText = 'margin-top:26px;border-top:1px solid #dededb;padding-top:18px';
+    d.innerHTML = '<p style="font-weight:650;margin-bottom:10px">Ambiente de teste: entre como</p>' + [['CEP-GEST-0001', 'Gestora'], ['CEP-FISC-0001', 'Fiscal'], ['CEP-SUPE-0001', 'Supervisora da empreiteira'], ['CEP-ENCA-0001', 'Encarregado']].map(([c, t]) => `<button type="button" class="btn sm" style="width:auto;margin:0 8px 8px 0" data-at="${c}">${t}</button>`).join('');
+    cx.appendChild(d); d.querySelectorAll('[data-at]').forEach(b => b.onclick = () => { const i = document.getElementById('cod'); i.value = b.dataset.at; document.getElementById('entrar').click() });
+  };
+  new MutationObserver(atalhos).observe(document.getElementById('app'), { childList: true }); atalhos();
   // entra sozinho com o código escolhido em "Entrar como"
   let c = null; try { c = sessionStorage.getItem('devLogin') } catch (e) { }
   if (c) {
