@@ -191,7 +191,7 @@ function hjCena(x) {
   const p = $('#hjp'); if (!p) return; clearTimeout(HJ.t); [...p.children].forEach(a => { a.classList.add('sai'); setTimeout(() => a.remove(), 450) }); if (HJ.v) { const v = HJ.v; HJ.v = null; setTimeout(() => v.fim(), 460) }
   const c = document.createElement('div'), r = p.getBoundingClientRect(), larga = r.width > 860; c.className = 'hj-c entra'; p.appendChild(c); setTimeout(() => c.classList.remove('entra'), 2200);
   if (!x || !x.o) { c.innerHTML = cenaSem(x); return }
-  const n = pontosObra(x.o).length || 1, w = Math.round(larga ? r.width * .5 : r.width - 40), h = Math.round(r.height * (larga ? .56 : .74)); c.innerHTML = tracado(x.o, { w, h, r: Math.max(9, Math.min(19, w / n / 3)), num: true, foco: x.foco && x.foco.length ? new Set(x.foco) : null });
+  const n = pontosObra(x.o).length || 1, w = Math.round(larga ? r.width * .47 : r.width - 40), h = Math.round(r.height * (larga ? .56 : .74)); c.innerHTML = tracado(x.o, { w, h, r: Math.max(9, Math.min(19, w / n / 3)), num: true, foco: x.foco && x.foco.length ? new Set(x.foco) : null });
   if (HJ.sem3d || semMov() || !temWebgl()) return;
   HJ.t = setTimeout(() => {
     if (!c.isConnected || S.view !== 'inicio') return; const h3 = document.createElement('div'); h3.className = 'p3d palco3'; c.appendChild(h3);
